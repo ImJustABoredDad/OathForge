@@ -1,6 +1,5 @@
 import { app, BrowserWindow, net, protocol, shell } from 'electron'
 import {
-  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -25,7 +24,7 @@ import type {
 import type { PluginQuerySetGroup } from '@shared/queries'
 import { errorText } from '@shared/text'
 import { DatabasePool, type WorldDatabase } from '../database/pool'
-import { legacyPluginsFolder, pluginsFolder } from '../folders'
+import { pluginsFolder } from '../folders'
 import type { SettingsStore } from '../settings/store'
 import { createAppWindow } from '../window'
 import { NodeScripts } from './node-scripts'
@@ -98,26 +97,10 @@ export class PluginHost {
     private readonly world: WorldDatabase
   ) {
     this.folder = pluginsFolder().path
-    this.copyLegacyPlugins()
     this.dataFolder = join(app.getPath('userData'), 'plugin-data')
     this.dbc = new DatabasePool(settings, (cfg) => cfg.dbcDatabase)
     this.querySets = new PluginQuerySets(settings)
     this.nodeScripts = new NodeScripts((request) => this.query(request))
-  }
-
-  /**
-   * Plugins used to live in the app's data folder (%APPDATA%\Oath Forge\plugins). The first time a
-   * Plugins folder next to Oath Forge is used, they're copied into it (the old folder is left alone),
-   * so they keep working and stay turned on.
-   */
-  private copyLegacyPlugins(): void {
-    const old = legacyPluginsFolder()
-    if (old === this.folder || existsSync(this.folder) || !existsSync(old)) return
-    try {
-      cpSync(old, this.folder, { recursive: true })
-    } catch (err) {
-      console.error(`Could not copy the plugins from ${old} to ${this.folder}:`, err)
-    }
   }
 
   /** Serves plugin:// and starts watching the plugins folder (call once the app is ready). */
@@ -164,7 +147,7 @@ export class PluginHost {
     return shell.openPath(id && ID.test(id) ? join(this.folder, id) : this.folder)
   }
 
-  /** A new plugin from the template (plugin.json, plugin.js, README, types). Returns its id. */
+  /** A new plugin from the template (plugin.json, plugin.js, types). Returns its id. */
   create(name: string, template: PluginTemplate): string {
     const base =
       name

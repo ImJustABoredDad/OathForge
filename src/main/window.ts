@@ -1,4 +1,4 @@
-import { BrowserWindow, nativeTheme, screen, shell, type BrowserWindowConstructorOptions } from 'electron'
+import { app, BrowserWindow, nativeTheme, screen, shell, type BrowserWindowConstructorOptions } from 'electron'
 import { join } from 'node:path'
 import type { WindowSettings } from '@shared/settings'
 import type { SettingsStore } from './settings/store'
@@ -33,7 +33,10 @@ function appWindow(options: BrowserWindowConstructorOptions, hash?: string): Bro
     return { action: 'deny' }
   })
 
-  void win.loadFile(join(__dirname, '../renderer/index.html'), hash ? { hash } : {})
+  // `npm run dev` serves the renderer from electron-vite's dev server (hot reload); the packaged app loads the built file.
+  const devUrl = process.env['ELECTRON_RENDERER_URL']
+  if (!app.isPackaged && devUrl) void win.loadURL(hash ? `${devUrl}#${hash}` : devUrl)
+  else void win.loadFile(join(__dirname, '../renderer/index.html'), hash ? { hash } : {})
   return win
 }
 

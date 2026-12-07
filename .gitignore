@@ -1,10 +1,13 @@
 # Installed by `npm install`
 node_modules/
 
-# Compiled output (`npm run build`) and packaged exes (package.bat)
+# Compiled output (`npm run build`) and packaged exes (Build.bat)
 /out/
 /dist/
 /build/
+
+# My own build script (builds into a folder outside the project)
+CustomBuild.bat
 
 # Made next to the app while it runs: exports and installed plugins
 /Exports/

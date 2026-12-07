@@ -1,12 +1,15 @@
-// Compiles Oath Forge and packages it as a Windows exe in build\Oath Forge-<version>_<date>_<time>\,
-// a new folder for every build, so older builds are kept. Run it with package.bat.
+// Compiles Oath Forge and packages it as a Windows exe in <builds folder>\Oath Forge-<version>_<date>_<time>\,
+// a new folder for every build, so older builds are kept. The builds folder is the first argument
+// (default: build\ in the project). Run it with Build.bat (or CustomBuild.bat).
 import { packager } from '@electron/packager'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+// Resolved before changing directory, so a relative argument means relative to where it was run.
+const buildsFolder = process.argv[2] ? resolve(process.argv[2]) : join(root, 'build')
 process.chdir(root)
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
 
@@ -15,7 +18,7 @@ const now = new Date()
 const stamp =
   `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_` +
   `${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`
-const out = join('build', `Oath Forge-${pkg.version}_${stamp}`)
+const out = join(buildsFolder, `Oath Forge-${pkg.version}_${stamp}`)
 
 function run(step, command) {
   console.log(`\n== ${step} ==`)

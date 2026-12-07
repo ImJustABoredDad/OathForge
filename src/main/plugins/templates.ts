@@ -5,7 +5,6 @@ import { EXTEND_TARGETS, type PluginTemplate } from '@shared/plugins'
 import editorScript from './template/editor.js?raw'
 import extendScript from './template/extend.js?raw'
 import extendExamples from './template/extend-examples.js?raw'
-import templateReadme from './template/README.md?raw'
 
 /**
  * What "New Plugin" writes, and the types every plugin folder gets: the app's shared sources
@@ -90,10 +89,8 @@ export function createFromTemplate(dir: string, id: string, name: string, templa
     author: '',
     apiVersion: PLUGIN_API_VERSION
   }
-  const fill = (text: string): string => text.replaceAll('{{name}}', name.replaceAll('`', "'"))
   writeFileSync(join(dir, 'plugin.json'), JSON.stringify(manifest, null, 2) + '\n')
   writeFileSync(join(dir, 'plugin.js'), script(template, name))
-  writeFileSync(join(dir, 'README.md'), fill(templateReadme))
   writePluginTypes(dir)
 }
 

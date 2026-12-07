@@ -423,7 +423,7 @@ function newPlugin(): void {
       h(
         'p',
         { class: 'muted' },
-        'Makes a folder in the plugins folder with plugin.json, plugin.js (a working example to change), the API types and a README, turns it on and opens the folder. Saving plugin.js reloads it.'
+        'Makes a folder in the plugins folder with plugin.json, plugin.js (a working example to change), and the API types, turns it on and opens the folder. Saving plugin.js reloads it.'
       )
     ),
     buttons: [

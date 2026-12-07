@@ -44,11 +44,6 @@ export function pluginsFolder(): { path: string; fallback: boolean } {
   return { path: join(app.getPath('userData'), 'plugins'), fallback: true }
 }
 
-/** The system's default plugins folder (what was used before the Plugins folder next to Oath Forge). */
-export function legacyPluginsFolder(): string {
-  return join(app.getPath('userData'), 'plugins')
-}
-
 /** The data folder the app used under its earlier name (%APPDATA%\BuildBuddy). */
 const LEGACY_DATA_FOLDER_NAME = 'BuildBuddy'
 
