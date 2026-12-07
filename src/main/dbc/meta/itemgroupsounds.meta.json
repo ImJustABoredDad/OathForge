@@ -1,0 +1,14 @@
+{
+  "file": "ItemGroupSounds.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "sound", "type": "int32", "count": 4 }
+  ]
+}

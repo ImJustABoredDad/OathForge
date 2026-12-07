@@ -1,0 +1,16 @@
+{
+  "file": "FactionGroup.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "mask_id", "type": "int32" },
+    { "name": "internal_name", "type": "string" },
+    { "name": "name", "type": "Loc" }
+  ]
+}

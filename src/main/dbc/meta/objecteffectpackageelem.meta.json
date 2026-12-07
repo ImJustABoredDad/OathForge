@@ -1,0 +1,16 @@
+{
+  "file": "ObjectEffectPackageElem.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "object_effect_package_id", "type": "int32" },
+    { "name": "object_effect_group_id", "type": "int32" },
+    { "name": "state_type", "type": "int32" }
+  ]
+}

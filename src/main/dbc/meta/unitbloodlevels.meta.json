@@ -1,0 +1,14 @@
+{
+  "file": "UnitBloodLevels.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "violencelevel", "type": "int32", "count": 3 }
+  ]
+}

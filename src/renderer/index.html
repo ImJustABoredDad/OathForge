@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' plugin:; style-src 'self' plugin:; style-src-attr 'unsafe-inline'; img-src 'self' data: plugin:; font-src 'self' plugin:; connect-src 'self' plugin:"
+    />
+    <title>Oath Forge</title>
+    <!-- Stylesheets are linked here, not imported from TS: importing CSS can produce inline
+         <style> tags, which the CSP above blocks. -->
+    <link rel="stylesheet" href="./src/styles/index.css" />
+  </head>
+  <body>
+    <div class="app">
+      <nav id="sidebar" class="sidebar"></nav>
+      <main id="page" class="page"></main>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

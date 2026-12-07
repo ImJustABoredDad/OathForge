@@ -1,0 +1,687 @@
+/* Record editor: split page, header, tabs, issue list and content (pages/creatures/editor.ts). */
+
+.page-body.split {
+  flex-direction: row;
+  overflow: hidden;
+}
+
+.editor-pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.editor-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  min-width: 0;
+}
+
+.entry-badge {
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  padding: 2px 7px;
+  border-radius: var(--radius);
+  background: var(--bg-chip);
+  color: var(--text-muted);
+}
+
+.editor-title {
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-subname {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.editor-header .chip {
+  height: 22px;
+  padding: 0 9px;
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.editor-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--gap);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  background: var(--bg);
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+
+.tab-intro {
+  padding: 0 2px;
+}
+
+/* ── Tabs ────────────────────────────────────────────────── */
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+  /* A second row rather than a scrollbar: a tab scrolled out of sight is easy to miss. */
+  flex-wrap: wrap;
+}
+
+.tab {
+  position: relative;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab.active {
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent-hover);
+}
+
+.tab-mark {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: none;
+}
+
+.tab.dirty .tab-mark {
+  display: block;
+  background: var(--warn);
+}
+
+.tab.has-error .tab-mark {
+  display: block;
+  background: var(--error);
+}
+
+/* ── Issues ──────────────────────────────────────────────── */
+.issues:empty {
+  display: none;
+}
+
+.issues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.issue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.issue.error {
+  color: var(--error);
+  border-color: var(--error-line);
+}
+
+.issue.warning {
+  color: var(--warn);
+  border-color: var(--warn-line);
+}
+
+.issue:hover {
+  background: var(--bg-hover);
+}
+
+/* ── Empty states ────────────────────────────────────────── */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 28px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+}
+
+.empty-state.large {
+  flex: 1;
+  justify-content: center;
+  border: none;
+}
+
+.empty-state.large > .icon {
+  font-size: 40px;
+  opacity: 0.4;
+}
+
+/* ── Sub-tabs under a page header (Loot tables) ──────────── */
+.subtabs {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-header);
+  border-bottom: 1px solid var(--border);
+}
+
+.subtabs .tabs {
+  border-bottom: none;
+}
+
+/* ── Data grid (one line per row, e.g. loot rows) ────────── */
+.grid-scroll {
+  overflow-x: auto;
+}
+
+.data-grid {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.data-grid th {
+  padding: 6px 6px;
+  text-align: left;
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+  cursor: help;
+}
+
+.data-grid th .field-column {
+  display: block;
+  margin: 0;
+}
+
+.data-grid td {
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--row-line);
+  vertical-align: middle;
+}
+
+.data-grid tbody tr:hover {
+  background: var(--row-hover);
+}
+
+/* Fixed widths; Item takes what is left. Below min-width the grid scrolls sideways. */
+.data-grid {
+  table-layout: fixed;
+  min-width: 900px;
+}
+
+.data-grid .cell-index {
+  width: 26px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  text-align: right;
+}
+
+.data-grid .cell-Reference {
+  width: 104px;
+}
+
+.data-grid .cell-Chance {
+  width: 64px;
+}
+
+.data-grid .cell-QuestRequired {
+  width: 46px;
+  text-align: center;
+}
+
+.data-grid .cell-LootMode {
+  width: 158px;
+}
+
+.data-grid .cell-GroupId,
+.data-grid .cell-MinCount,
+.data-grid .cell-MaxCount {
+  width: 50px;
+}
+
+.data-grid .cell-Comment {
+  width: 100px;
+}
+
+.data-grid th.cell-drop,
+.data-grid td.cell-drop {
+  width: 84px;
+}
+
+.data-grid th:last-child {
+  width: 40px;
+}
+
+.data-grid .field-column {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.data-grid .cell-drop {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--ok);
+  font-size: 12px;
+}
+
+.group-summary:empty {
+  display: none;
+}
+
+.group-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.group-line b {
+  color: var(--text);
+  margin-right: 4px;
+}
+
+.group-line.warn {
+  color: var(--warn);
+}
+
+/* A note under a panel's fields (e.g. NPC text: texts differ from the broadcast text). */
+.panel > .callout {
+  margin: 0 12px 12px;
+}
+
+/* A heading between groups of sections in one tab (Quests → Quest giver). */
+.tab-subtitle {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* Link lists (components/record/row-list.ts): one reference field per row, with Open and Remove. */
+.link-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.link-row {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+
+.link-row > .field {
+  flex: 1;
+  max-width: 520px;
+}
+
+/* ── Professions: recipe grid and recipe dialog ──────────── */
+.recipe-grid {
+  min-width: 980px;
+}
+
+.recipe-grid th.level,
+.recipe-grid td.level {
+  width: 68px;
+}
+
+.recipe-grid th.orange {
+  color: var(--level-orange);
+}
+
+.recipe-grid th.yellow {
+  color: var(--level-yellow);
+}
+
+.recipe-grid th.green {
+  color: var(--level-green);
+}
+
+.recipe-grid th.grey {
+  color: var(--level-grey);
+}
+
+.recipe-grid td.level.green {
+  text-align: center;
+  color: var(--level-green);
+  font-variant-numeric: tabular-nums;
+}
+
+.recipe-grid .cell-spell {
+  width: 96px;
+}
+
+.recipe-grid .cell-learned {
+  width: 150px;
+}
+
+.recipe-info {
+  line-height: 1.3;
+  overflow: hidden;
+}
+
+.recipe-title {
+  display: block;
+  font-weight: 500;
+}
+
+.recipe-sub {
+  display: block;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recipe-badge {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--warn, #e0a030);
+  border: 1px solid currentColor;
+}
+
+.recipe-missing {
+  color: var(--warn, #e0a030);
+  font-size: 12px;
+}
+
+.recipe-detail td {
+  background: var(--recess);
+}
+
+.recipe-detail-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+}
+
+.recipe-filter {
+  width: 220px;
+}
+
+.recipe-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.recipe-field,
+.recipe-count {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.recipe-make,
+.recipe-reagent {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.recipe-make > .field,
+.recipe-reagent > .field {
+  flex: 1;
+}
+
+.recipe-count input {
+  width: 72px;
+}
+
+.recipe-reagents {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.recipe-reagents-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.recipe-reagents-head .btn {
+  margin-left: auto;
+}
+
+.rule-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  padding: 10px 12px 12px;
+}
+
+.rule-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.rule-numbers {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+/* ── Spells page ───────────────────────────────────────────────── */
+.spell-icon-button {
+  position: relative;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.spell-icon-button:hover .spell-icon-img,
+.spell-icon-button:focus-visible .spell-icon-img {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.spell-icon-button::after {
+  content: 'Change';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 1px 0;
+  font-size: 10px;
+  text-align: center;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.65);
+  border-radius: 0 0 4px 4px;
+  opacity: 0;
+}
+.spell-icon-button:hover::after {
+  opacity: 1;
+}
+.spell-text-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 12px;
+  align-items: start;
+}
+.spell-text-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.spell-preview {
+  position: sticky;
+  top: 0;
+}
+.spell-tt-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.spell-icon-img {
+  width: 56px;
+  height: 56px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-input, #111);
+}
+.spell-tt-name {
+  font-weight: 600;
+  color: #ffd100;
+}
+.spell-tt-rank,
+.spell-tt-note {
+  color: var(--text-muted, #8a8f98);
+}
+.spell-tt-line {
+  display: flex;
+  justify-content: space-between;
+}
+.spell-tt-desc {
+  margin-top: 8px;
+  color: #ffd100;
+  white-space: pre-wrap;
+}
+.spell-tt-aura {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  white-space: pre-wrap;
+}
+.spell-tt-note {
+  margin-top: 10px;
+  font-size: 12px;
+}
+.spell-effects {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.spell-attributes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.spell-attr-filter {
+  margin-bottom: 8px;
+}
+.spell-icon-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.spell-icon-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.spell-icon-bar input {
+  flex: 1;
+}
+.spell-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 44px);
+  gap: 4px;
+}
+.spell-icon-cell {
+  width: 44px;
+  height: 44px;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.spell-icon-cell canvas {
+  width: 40px;
+  height: 40px;
+  display: block;
+}
+.spell-icon-cell.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* ── Recipe spells and rank spells ─────────────────────────────── */
+.spell-icon-small {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-input);
+}
+.recipe-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.recipe-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.recipe-extras {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.recipe-icon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rank-spells {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rank-spell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rank-tier {
+  width: 110px;
+  color: var(--text-muted);
+}

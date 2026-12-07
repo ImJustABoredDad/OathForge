@@ -1,0 +1,216 @@
+import type { PoolConnection, RowDataPacket } from 'mysql2/promise'
+import {
+  LOOT_TABLES,
+  lootTemplate,
+  type LootListItem,
+  type LootRecord,
+  type LootTableId,
+  type LootTableInfo,
+  type LootUsage
+} from '@shared/loot/tables'
+import type { Row } from '@shared/schema'
+import { ClientDataUnavailable, type ClientData, type NamedMap } from '../dbc/client-data'
+import type { WorldDatabase } from './pool'
+import { pickRow, sanitizeRow } from './rows'
+import { sql } from './queries'
+import { checkEntry, readNumber, type Queryable } from './repository'
+
+/** Who uses an entry: the first name found and how many there are. */
+interface Source {
+  name: string
+  count: number
+}
+
+/** creature_template column that points at each creature loot table. */
+const CREATURE_COLUMN: Partial<Record<LootTableId, string>> = {
+  creature: 'lootid',
+  pickpocketing: 'pickpocketloot',
+  skinning: 'skinloot'
+}
+
+/**
+ * The 12 *_loot_template tables. An entry is all rows with the same Entry; it is saved by
+ * replacing those rows in one transaction. Table names only ever come from LOOT_TABLES.
+ */
+export class LootRepository {
+  constructor(
+    private readonly db: WorldDatabase,
+    private readonly client: ClientData
+  ) {}
+
+  async list(id: LootTableId): Promise<LootListItem[]> {
+    const info = tableInfo(id)
+    const [rows] = await this.db.pool().query<RowDataPacket[]>(sql('loot.list', { table: info.table }))
+    const sources = await this.sources(this.db.pool(), info)
+    return rows.map((r) => {
+      const source = sources.get(Number(r.entry))
+      return { entry: Number(r.entry), name: source?.name ?? '', rows: Number(r.n), users: source?.count ?? 0 }
+    })
+  }
+
+  async load(id: LootTableId, entry: number, conn: Queryable = this.db.pool()): Promise<LootRecord | null> {
+    const info = tableInfo(id)
+    const [rows] = await conn.query<RowDataPacket[]>(sql('loot.load', { table: info.table }), [entry])
+    if (!rows.length) return null
+    return { ...(await this.describe(conn, info, entry)), rows: rows.map((r) => pickRow(lootTemplate, r)) }
+  }
+
+  async save(id: LootTableId, record: LootRecord): Promise<LootRecord> {
+    const info = tableInfo(id)
+    const entry = checkEntry(record.entry)
+    const rows = prepareRows(record.rows, entry)
+    return this.db.transaction(async (conn) => {
+      await conn.query(sql('loot.delete_entry', { table: info.table }), [entry])
+      await insertRows(conn, info, rows)
+      return (await this.load(id, entry, conn))!
+    })
+  }
+
+  async create(id: LootTableId, entry: number, copyFrom?: number): Promise<LootRecord> {
+    const info = tableInfo(id)
+    checkEntry(entry)
+    const [existing] = await this.db
+      .pool()
+      .query<RowDataPacket[]>(sql('loot.entry_exists', { table: info.table }), [entry])
+    if (existing[0]) throw new Error(`Entry ${entry} already has loot in ${info.table}.`)
+
+    // A new, empty entry isn't written: it only exists once rows are saved.
+    if (copyFrom === undefined) return { ...(await this.describe(this.db.pool(), info, entry)), rows: [] }
+
+    const source = await this.load(id, copyFrom)
+    if (!source) throw new Error(`Entry ${copyFrom} has no loot in ${info.table}.`)
+    const rows = prepareRows(source.rows, entry)
+    return this.db.transaction(async (conn) => {
+      await insertRows(conn, info, rows)
+      return (await this.load(id, entry, conn))!
+    })
+  }
+
+  async delete(id: LootTableId, entry: number): Promise<void> {
+    const info = tableInfo(id)
+    await this.db.pool().query(sql('loot.delete_entry', { table: info.table }), [entry])
+  }
+
+  async nextEntry(id: LootTableId): Promise<number> {
+    const info = tableInfo(id)
+    return readNumber(this.db.pool(), sql('loot.next_entry', { table: info.table }), [], 'next')
+  }
+
+  /** What uses the entry. Only asked for when the user deletes it. */
+  async usage(id: LootTableId, entry: number): Promise<LootUsage> {
+    const info = tableInfo(id)
+    const pool = this.db.pool()
+    const source = (await this.sources(pool, info, [entry])).get(entry)
+    const referencedBy: LootUsage['referencedBy'] = []
+    if (id === 'reference') {
+      const counts = await Promise.all(
+        LOOT_TABLES.map((other) => readNumber(pool, sql('loot.count_references', { table: other.table }), [entry]))
+      )
+      LOOT_TABLES.forEach((other, i) => {
+        if (counts[i]! > 0) referencedBy.push({ table: other.table, rows: counts[i]! })
+      })
+    }
+    return { users: source ? [source.name].filter(Boolean) : [], userCount: source?.count ?? 0, referencedBy }
+  }
+
+  // ── What uses an entry ───────────────────────────────────────────
+
+  private async describe(conn: Queryable, info: LootTableInfo, entry: number): Promise<Omit<LootRecord, 'rows'>> {
+    const source = (await this.sources(conn, info, [entry])).get(entry)
+    return { entry, name: source?.name ?? '', users: source?.count ?? 0 }
+  }
+
+  /** For every entry (or only `ids`): the name of what uses it and how many do. */
+  private async sources(conn: Queryable, info: LootTableInfo, ids?: number[]): Promise<Map<number, Source>> {
+    const result = new Map<number, Source>()
+    const add = (rows: RowDataPacket[]): void => {
+      for (const r of rows) {
+        const id = Number(r.id)
+        const current = result.get(id)
+        result.set(id, { name: current?.name || String(r.name ?? ''), count: (current?.count ?? 0) + Number(r.n) })
+      }
+    }
+    const read = async (text: string, column: string, extraWhere = ''): Promise<RowDataPacket[]> => {
+      const filter = ids ? ` AND ${column} IN (?)` : ''
+      const [rows] = await conn.query<RowDataPacket[]>(
+        text.replace('{where}', `${extraWhere}${filter}`).replace('{group}', column),
+        ids ? [ids] : []
+      )
+      return rows
+    }
+    const query = async (text: string, column: string, extraWhere = ''): Promise<void> =>
+      add(await read(text, column, extraWhere))
+
+    const creatureColumn = CREATURE_COLUMN[info.id]
+    if (creatureColumn) {
+      await query(sql('loot.sources_creature', { creatureColumn }), creatureColumn)
+    } else if (info.id === 'gameobject') {
+      await query(sql('loot.sources_gameobject'), 'Data1')
+    } else if (info.id === 'item' || info.id === 'prospecting' || info.id === 'milling') {
+      await query(sql('loot.sources_item'), 'entry', ids ? '' : ` AND entry IN (SELECT Entry FROM ${info.table})`)
+    } else if (info.id === 'disenchant') {
+      await query(sql('loot.sources_disenchant'), 'DisenchantID')
+    } else if (info.id === 'mail') {
+      await query(sql('loot.sources_quest_mail'), 'a.RewardMailTemplateID')
+      await query(sql('loot.sources_achievement_mail'), 'MailTemplateID')
+      await query(sql('loot.sources_level_mail'), 'mailTemplateId')
+    } else if (info.id === 'reference') {
+      // Named after its most likely items; counted by the rows that include it.
+      await query(sql('loot.sources_reference'), 'r.Entry')
+      // All tables at once; added in table order, so the name picked doesn't depend on timing.
+      const referencing = await Promise.all(
+        LOOT_TABLES.map((other) => read(sql('loot.sources_referencing', { table: other.table }), 'Reference'))
+      )
+      referencing.forEach(add)
+    } else if (info.id === 'fishing' || info.id === 'spell') {
+      const map = this.optional(() => (info.id === 'fishing' ? this.client.areas() : this.client.spells()))
+      if (map) {
+        for (const [id, named] of map) {
+          if (!ids || ids.includes(id)) result.set(id, { name: named.label, count: 1 })
+        }
+      }
+    }
+    return result
+  }
+
+  private optional(load: () => NamedMap): NamedMap | null {
+    try {
+      return load()
+    } catch (err) {
+      if (err instanceof ClientDataUnavailable) return null
+      throw err
+    }
+  }
+}
+
+/** Only table ids from LOOT_TABLES are accepted, so table names are never taken from outside. */
+export function tableInfo(id: LootTableId): LootTableInfo {
+  const info = LOOT_TABLES.find((t) => t.id === id)
+  if (!info) throw new Error(`Unknown loot table "${id}".`)
+  return info
+}
+
+/**
+ * Validates the rows, forces their Entry, and checks the (Entry, Item) primary key.
+ * `allowEmpty`: no rows is fine (a loot box may only hold money).
+ */
+export function prepareRows(rows: Row[], entry: number, allowEmpty = false): Row[] {
+  if (!rows.length && !allowEmpty) throw new Error('Add at least one row. To remove the loot, use Delete.')
+  const clean = rows.map((row) => sanitizeRow(lootTemplate, { ...row, Entry: entry }))
+  const seen = new Set<number>()
+  for (const row of clean) {
+    const item = Number(row.Item)
+    if (seen.has(item)) throw new Error(`Item ${item} is listed twice; each Item must be unique within an entry.`)
+    seen.add(item)
+  }
+  return clean
+}
+
+export async function insertRows(conn: PoolConnection, info: LootTableInfo, rows: Row[]): Promise<void> {
+  if (!rows.length) return
+  const columns = lootTemplate.fields.map((f) => f.column)
+  await conn.query(sql('loot.insert_rows', { table: info.table }), [
+    columns,
+    rows.map((row) => columns.map((c) => row[c]))
+  ])
+}

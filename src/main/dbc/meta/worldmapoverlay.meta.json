@@ -1,0 +1,26 @@
+{
+  "file": "WorldMapOverlay.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "map_area_id", "type": "int32" },
+    { "name": "area_id", "type": "int32", "count": 4 },
+    { "name": "map_point_x", "type": "int32" },
+    { "name": "map_point_y", "type": "int32" },
+    { "name": "texture_name", "type": "string" },
+    { "name": "texture_width", "type": "int32" },
+    { "name": "texture_height", "type": "int32" },
+    { "name": "offset_x", "type": "int32" },
+    { "name": "offset_y", "type": "int32" },
+    { "name": "hit_rect_top", "type": "int32" },
+    { "name": "hit_rect_left", "type": "int32" },
+    { "name": "hit_rect_bottom", "type": "int32" },
+    { "name": "hit_rect_right", "type": "int32" }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "file": "NamesProfanity.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "name", "type": "string" },
+    { "name": "language", "type": "int32" }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "file": "DeclinedWordCases.dbc",
+  "primaryKeys": [],
+  "uniqueKeys": [["id"]],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "declined_word_id", "type": "int32" },
+    { "name": "case_index", "type": "int32" },
+    { "name": "declined_word", "type": "string" }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "file": "FootstepTerrainLookup.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "creature_footstep_id", "type": "int32" },
+    { "name": "terrain_sound_id", "type": "int32" },
+    { "name": "sound_id", "type": "int32" },
+    { "name": "sound_id_splash", "type": "int32" }
+  ]
+}

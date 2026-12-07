@@ -1,0 +1,21 @@
+{
+  "file": "WorldChunkSounds.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "chunk_x", "type": "int32" },
+    { "name": "chunk_y", "type": "int32" },
+    { "name": "subchunk_x", "type": "int32" },
+    { "name": "subchunk_y", "type": "int32" },
+    { "name": "zone_intro_music_id", "type": "int32" },
+    { "name": "zone_music_id", "type": "int32" },
+    { "name": "sound_ambience_id", "type": "int32" },
+    { "name": "sound_provider_preferences_id", "type": "int32" }
+  ]
+}

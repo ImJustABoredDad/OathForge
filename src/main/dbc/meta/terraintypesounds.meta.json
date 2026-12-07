@@ -1,0 +1,11 @@
+{
+  "file": "TerrainTypeSounds.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [{ "name": "id", "type": "int32" }]
+}

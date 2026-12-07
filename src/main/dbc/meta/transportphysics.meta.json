@@ -1,0 +1,23 @@
+{
+  "file": "TransportPhysics.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "wave_amp", "type": "float" },
+    { "name": "wave_time_scale", "type": "float" },
+    { "name": "roll_amp", "type": "float" },
+    { "name": "roll_time_scale", "type": "float" },
+    { "name": "pitch_amp", "type": "float" },
+    { "name": "pitch_time_scale", "type": "float" },
+    { "name": "max_bank", "type": "float" },
+    { "name": "max_bank_turn_speed", "type": "float" },
+    { "name": "speed_damp_thresh", "type": "float" },
+    { "name": "speed_damp", "type": "float" }
+  ]
+}

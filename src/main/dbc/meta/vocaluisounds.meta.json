@@ -1,0 +1,17 @@
+{
+  "file": "VocalUISounds.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "vocal_ui_enum", "type": "int32" },
+    { "name": "race_id", "type": "int32" },
+    { "name": "normal_sound_id", "type": "int32", "count": 2 },
+    { "name": "pissed_sound_id", "type": "int32", "count": 2 }
+  ]
+}

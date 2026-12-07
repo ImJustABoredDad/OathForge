@@ -1,0 +1,29 @@
+{
+  "file": "SoundSamplePreferences.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "field_0_6_0_3592_001", "type": "int32" },
+    { "name": "field_0_6_0_3592_002", "type": "int32" },
+    { "name": "eax2_sample_room", "type": "int32" },
+    { "name": "field_0_6_0_3592_004", "type": "int32" },
+    { "name": "field_0_6_0_3592_005", "type": "int32" },
+    { "name": "field_0_6_0_3592_006", "type": "float" },
+    { "name": "field_0_6_0_3592_007", "type": "int32" },
+    { "name": "eax2_sample_occlusion_lf_ratio", "type": "float" },
+    { "name": "eax2_sample_occlusion_room_ratio", "type": "float" },
+    { "name": "field_0_6_0_3592_010", "type": "int32" },
+    { "name": "eax1_effect_level", "type": "float" },
+    { "name": "field_0_6_0_3592_012", "type": "int32" },
+    { "name": "field_0_6_0_3592_013", "type": "float" },
+    { "name": "eax3_sample_exclusion", "type": "float" },
+    { "name": "field_0_6_0_3592_015", "type": "float" },
+    { "name": "field_0_6_0_3592_016", "type": "int32" }
+  ]
+}

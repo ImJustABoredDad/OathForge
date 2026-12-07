@@ -1,0 +1,17 @@
+{
+  "file": "LoadingScreenTaxiSplines.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "path_id", "type": "int32" },
+    { "name": "locx", "type": "float", "count": 8 },
+    { "name": "locy", "type": "float", "count": 8 },
+    { "name": "leg_index", "type": "int32" }
+  ]
+}

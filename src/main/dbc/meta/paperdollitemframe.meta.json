@@ -1,0 +1,9 @@
+{
+  "file": "PaperDollItemFrame.dbc",
+  "primaryKeys": [],
+  "fields": [
+    { "name": "item_button_name", "type": "string" },
+    { "name": "slot_icon", "type": "string" },
+    { "name": "slot_number", "type": "int32" }
+  ]
+}

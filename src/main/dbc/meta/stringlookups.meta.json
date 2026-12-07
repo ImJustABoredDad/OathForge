@@ -1,0 +1,14 @@
+{
+  "file": "StringLookups.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "string", "type": "string" }
+  ]
+}

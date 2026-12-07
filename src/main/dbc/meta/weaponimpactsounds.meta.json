@@ -1,0 +1,17 @@
+{
+  "file": "WeaponImpactSounds.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "weapon_sub_class_id", "type": "int32" },
+    { "name": "parry_sound_type", "type": "int32" },
+    { "name": "impact_sound_id", "type": "int32", "count": 10 },
+    { "name": "crit_impact_sound_id", "type": "int32", "count": 10 }
+  ]
+}

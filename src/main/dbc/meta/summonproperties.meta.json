@@ -1,0 +1,18 @@
+{
+  "file": "SummonProperties.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "control", "type": "int32" },
+    { "name": "faction", "type": "int32" },
+    { "name": "title", "type": "int32" },
+    { "name": "slot", "type": "int32" },
+    { "name": "flags", "type": "int32" }
+  ]
+}

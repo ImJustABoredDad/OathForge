@@ -1,0 +1,30 @@
+{
+  "name": "oath-forge-trinitycore",
+  "productName": "Oath Forge",
+  "version": "0.1.1",
+  "description": "Editor for a TrinityCore 3.3.5 server",
+  "main": "out/main/index.js",
+  "private": true,
+  "scripts": {
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "dependencies": {
+    "@fortawesome/fontawesome-svg-core": "^7.3.1",
+    "@fortawesome/free-solid-svg-icons": "^7.3.1",
+    "mysql2": "^3.24.6",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "@types/node": "^24.0.0",
+    "@types/three": "^0.187.0",
+    "electron": "^45.5.0",
+    "electron-vite": "^6.0.0",
+    "prettier": "^3.10.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
+  }
+}

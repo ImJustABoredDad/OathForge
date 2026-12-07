@@ -1,0 +1,18 @@
+{
+  "file": "GameObjectDisplayInfo.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "model_name", "type": "string" },
+    { "name": "sound", "type": "int32", "count": 10 },
+    { "name": "geo_box_min", "type": "float", "count": 3 },
+    { "name": "geo_box_max", "type": "float", "count": 3 },
+    { "name": "object_effect_package_id", "type": "int32" }
+  ]
+}

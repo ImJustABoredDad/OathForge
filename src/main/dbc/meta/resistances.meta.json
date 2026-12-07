@@ -1,0 +1,16 @@
+{
+  "file": "Resistances.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "flags", "type": "int32" },
+    { "name": "fizzle_sound_id", "type": "int32" },
+    { "name": "name", "type": "Loc" }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "file": "GroundEffectTexture.dbc",
+  "primaryKeys": [],
+  "uniqueKeys": [["id"]],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "doodad_id", "type": "int32", "count": 4 },
+    { "name": "doodad_weight", "type": "int32", "count": 4 },
+    { "name": "density", "type": "int32" },
+    { "name": "sound", "type": "int32" }
+  ]
+}

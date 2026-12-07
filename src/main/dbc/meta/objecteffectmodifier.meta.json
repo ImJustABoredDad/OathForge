@@ -1,0 +1,17 @@
+{
+  "file": "ObjectEffectModifier.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "input_type", "type": "int32" },
+    { "name": "map_type", "type": "int32" },
+    { "name": "output_type", "type": "int32" },
+    { "name": "param", "type": "float", "count": 4 }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "file": "VideoHardware.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "vendor_id", "type": "int32" },
+    { "name": "device_id", "type": "int32" },
+    { "name": "farclip_idx", "type": "int32" },
+    { "name": "terrain_lod_dist_idx", "type": "int32" },
+    { "name": "terrain_shadow_lod", "type": "int32" },
+    { "name": "detail_doodad_density_idx", "type": "int32" },
+    { "name": "detail_doodad_alpha", "type": "int32" },
+    { "name": "animating_doodad_idx", "type": "int32" },
+    { "name": "trilinear", "type": "int32" },
+    { "name": "num_lights", "type": "int32" },
+    { "name": "specularity", "type": "int32" },
+    { "name": "water_lod_idx", "type": "int32" },
+    { "name": "particle_density_idx", "type": "int32" },
+    { "name": "unit_draw_dist_idx", "type": "int32" },
+    { "name": "small_cull_dist_idx", "type": "int32" },
+    { "name": "resolution_idx", "type": "int32" },
+    { "name": "base_mip_level", "type": "int32" },
+    { "name": "ogl_overrides", "type": "string" },
+    { "name": "d3d_overrides", "type": "string" },
+    { "name": "fix_lag", "type": "int32" },
+    { "name": "multisample", "type": "int32" },
+    { "name": "atlasdisable", "type": "int32" }
+  ]
+}

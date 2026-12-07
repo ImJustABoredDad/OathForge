@@ -1,0 +1,15 @@
+{
+  "file": "DungeonMap.dbc",
+  "primaryKeys": [],
+  "uniqueKeys": [["id"]],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "map_id", "type": "int32" },
+    { "name": "floor_index", "type": "int32" },
+    { "name": "min_x", "type": "float" },
+    { "name": "max_x", "type": "float" },
+    { "name": "min_y", "type": "float" },
+    { "name": "max_y", "type": "float" },
+    { "name": "parent_world_map_id", "type": "int32" }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "file": "RandPropPoints.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "epic", "type": "int32", "count": 5 },
+    { "name": "superior", "type": "int32", "count": 5 },
+    { "name": "good", "type": "int32", "count": 5 }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "file": "SoundWaterType.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "sound_type", "type": "int32" },
+    { "name": "sound_subtype", "type": "int32" },
+    { "name": "sound_id", "type": "int32" }
+  ]
+}

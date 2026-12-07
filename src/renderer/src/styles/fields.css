@@ -1,0 +1,301 @@
+/* Database field editors (components/fields.ts): grid, labels, flags, references, chips. */
+
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px var(--gap);
+  align-items: start;
+}
+
+/* Wide editors take a whole row. */
+.field-grid > .field-flags,
+.field-grid > .field-idList {
+  grid-column: 1 / -1;
+}
+
+.field-grid > .field-bool {
+  align-self: end;
+  min-height: var(--control-h);
+  justify-content: center;
+}
+
+.field-label {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.field-info {
+  font-size: 10px;
+  opacity: 0.7;
+  cursor: help;
+}
+
+.field-column {
+  margin-left: auto;
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.field-bool .field-column {
+  margin-left: 4px;
+}
+
+.field-error:empty {
+  display: none;
+}
+
+.field-error {
+  font-size: 11.5px;
+  color: var(--error);
+}
+
+.field.invalid input,
+.field.invalid select {
+  border-color: var(--error);
+}
+
+/* A value that differs from the saved one. */
+.field.changed > .field-label,
+.field.changed .check > span:first-of-type {
+  color: var(--warn);
+}
+
+.field.changed input:not([type='checkbox']),
+.field.changed select {
+  border-left: 2px solid var(--warn);
+}
+
+/* ── References ──────────────────────────────────────────── */
+.field-ref input,
+.field-money input {
+  flex: 0 0 88px !important;
+}
+
+.ref-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ref-name.none {
+  color: var(--text-muted);
+}
+
+.ref-name.missing {
+  color: var(--error);
+}
+
+.ref-name.warn {
+  color: var(--warn);
+}
+
+/* ── Flags ───────────────────────────────────────────────── */
+.flags {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.flags-value {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.flags-value input {
+  width: 130px;
+}
+
+.flags-hex {
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.flags-other {
+  font-size: 12px;
+  color: var(--warn);
+}
+
+.flags-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 2px 8px;
+}
+
+.flag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  user-select: none;
+}
+
+.flag:hover {
+  background: var(--bg-hover);
+}
+
+.flag.on {
+  background: var(--accent-soft);
+}
+
+.flag > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flag-bit {
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+/* ── Id lists (auras) ────────────────────────────────────── */
+.id-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chips:empty {
+  display: none;
+}
+
+.chips .chip {
+  height: 24px;
+  padding: 0 4px 0 9px;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.chips .chip.missing {
+  color: var(--error);
+}
+
+.chip-remove {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.chip-remove:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* "All" checkbox in front of a flag grid (e.g. AllowableClass -1). */
+.flag.flag-all {
+  font-weight: 600;
+}
+
+/* Fixed columns (repeated groups like stat type + value): every field takes one cell. */
+.field-grid.fixed > .field {
+  grid-column: auto;
+}
+
+/* ── Compact fields (grid cells) ─────────────────────────── */
+.field.compact {
+  gap: 0;
+}
+
+/* In grid cells the name goes on its own line under the id, so it gets the whole cell width. */
+.field.compact.field-ref .input-row {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.field.compact.field-ref input {
+  flex: 1 1 0 !important;
+  min-width: 52px;
+  max-width: 90px;
+}
+
+.field.compact .ref-name {
+  flex-basis: 100%;
+  font-size: 12px;
+}
+
+.field.compact.invalid {
+  outline: 1px solid var(--error);
+  outline-offset: 1px;
+  border-radius: var(--radius);
+}
+
+.flag-toggles {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+
+.flag-toggle {
+  height: 24px;
+  min-width: 23px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.flag-toggle.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* Long texts (control multiline): a whole row, growing with the text. */
+.field-grid > .field:has(textarea) {
+  grid-column: 1 / -1;
+}
+
+textarea {
+  display: block;
+  width: 100%;
+  min-height: var(--control-h);
+  padding: 5px 8px;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font: inherit;
+  line-height: 1.45;
+  outline: none;
+  resize: vertical;
+}
+
+textarea:focus {
+  border-color: var(--border-focus);
+}

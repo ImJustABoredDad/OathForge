@@ -1,0 +1,14 @@
+{
+  "file": "MovieFileData.dbc",
+  "primaryKeys": ["file_data_id"],
+  "sortOrder": [
+    {
+      "name": "file_data_id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "file_data_id", "type": "int32" },
+    { "name": "resolution", "type": "int32" }
+  ]
+}

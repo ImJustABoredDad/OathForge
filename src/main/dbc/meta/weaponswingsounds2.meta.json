@@ -1,0 +1,16 @@
+{
+  "file": "WeaponSwingSounds2.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "swing_type", "type": "int32" },
+    { "name": "crit", "type": "int32" },
+    { "name": "sound_id", "type": "int32" }
+  ]
+}

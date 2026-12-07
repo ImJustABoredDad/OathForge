@@ -1,0 +1,31 @@
+{
+  "file": "ScalingStatValues.dbc",
+  "primaryKeys": [],
+  "uniqueKeys": [["id"]],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "charlevel", "type": "int32" },
+    { "name": "shoulder_budget", "type": "int32" },
+    { "name": "trinket_budget", "type": "int32" },
+    { "name": "weapon_budget1_h", "type": "int32" },
+    { "name": "ranged_budget", "type": "int32" },
+    { "name": "cloth_shoulder_armor", "type": "int32" },
+    { "name": "leather_shoulder_armor", "type": "int32" },
+    { "name": "mail_shoulder_armor", "type": "int32" },
+    { "name": "plate_shoulder_armor", "type": "int32" },
+    { "name": "weapon_dps1_h", "type": "int32" },
+    { "name": "weapon_dps2_h", "type": "int32" },
+    { "name": "spellcaster_dps1_h", "type": "int32" },
+    { "name": "spellcaster_dps2_h", "type": "int32" },
+    { "name": "ranged_dps", "type": "int32" },
+    { "name": "wand_dps", "type": "int32" },
+    { "name": "spell_power", "type": "int32" },
+    { "name": "primary_budget", "type": "int32" },
+    { "name": "tertiary_budget", "type": "int32" },
+    { "name": "cloth_cloak_armor", "type": "int32" },
+    { "name": "cloth_chest_armor", "type": "int32" },
+    { "name": "leather_chest_armor", "type": "int32" },
+    { "name": "mail_chest_armor", "type": "int32" },
+    { "name": "plate_chest_armor", "type": "int32" }
+  ]
+}

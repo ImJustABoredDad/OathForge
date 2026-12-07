@@ -1,0 +1,26 @@
+{
+  "file": "SpellItemEnchantment.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "charges", "type": "int32" },
+    { "name": "effect", "type": "int32", "count": 3 },
+    { "name": "effect_points_min", "type": "int32", "count": 3 },
+    { "name": "effect_points_max", "type": "int32", "count": 3 },
+    { "name": "effect_arg", "type": "int32", "count": 3 },
+    { "name": "name", "type": "Loc" },
+    { "name": "item_visual", "type": "int32" },
+    { "name": "flags", "type": "int32" },
+    { "name": "src_item_id", "type": "int32" },
+    { "name": "condition_id", "type": "int32" },
+    { "name": "required_skill_id", "type": "int32" },
+    { "name": "required_skill_rank", "type": "int32" },
+    { "name": "min_level", "type": "int32" }
+  ]
+}

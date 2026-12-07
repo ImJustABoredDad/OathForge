@@ -1,0 +1,16 @@
+{
+  "file": "PetPersonality.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "name", "type": "Loc" },
+    { "name": "happiness_threshold", "type": "int32", "count": 3 },
+    { "name": "happiness_damage", "type": "float", "count": 3 }
+  ]
+}

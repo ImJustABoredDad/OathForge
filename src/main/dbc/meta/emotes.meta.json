@@ -1,0 +1,19 @@
+{
+  "file": "Emotes.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "emote_slash_command", "type": "string" },
+    { "name": "anim_id", "type": "int32" },
+    { "name": "emote_flags", "type": "int32" },
+    { "name": "emote_spec_proc", "type": "int32" },
+    { "name": "emote_spec_proc_param", "type": "int32" },
+    { "name": "event_sound_id", "type": "int32" }
+  ]
+}

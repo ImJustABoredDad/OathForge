@@ -1,0 +1,14 @@
+{
+  "file": "TeamContributionPoints.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "data", "type": "float" }
+  ]
+}

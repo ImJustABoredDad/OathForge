@@ -1,0 +1,36 @@
+{
+  "file": "SoundProviderPreferences.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "description", "type": "string" },
+    { "name": "flags", "type": "int32" },
+    { "name": "eax_environment_selection", "type": "int32" },
+    { "name": "eax_decay_time", "type": "float" },
+    { "name": "eax2_environment_size", "type": "float" },
+    { "name": "eax2_environment_diffusion", "type": "float" },
+    { "name": "eax2_room", "type": "int32" },
+    { "name": "eax2_room_hf", "type": "int32" },
+    { "name": "eax2_decay_hf_ratio", "type": "float" },
+    { "name": "eax2_reflections", "type": "int32" },
+    { "name": "eax2_reflections_delay", "type": "float" },
+    { "name": "eax2_reverb", "type": "int32" },
+    { "name": "eax2_reverb_delay", "type": "float" },
+    { "name": "eax2_room_rolloff", "type": "float" },
+    { "name": "eax2_air_absorption", "type": "float" },
+    { "name": "eax3_room_lf", "type": "int32" },
+    { "name": "eax3_decay_lf_ratio", "type": "float" },
+    { "name": "eax3_echo_time", "type": "float" },
+    { "name": "eax3_echo_depth", "type": "float" },
+    { "name": "eax3_modulation_time", "type": "float" },
+    { "name": "eax3_modulation_depth", "type": "float" },
+    { "name": "eax3_hf_reference", "type": "float" },
+    { "name": "eax3_lf_reference", "type": "float" }
+  ]
+}

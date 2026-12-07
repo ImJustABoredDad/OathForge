@@ -1,0 +1,288 @@
+import { BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
+import { mkdirSync } from 'node:fs'
+import { exportFolders } from './exports'
+import { recorder } from './database/recorder'
+import type { GameObjectRepository } from './database/gameobjects'
+import { IpcChannel, RECORD_APIS, recordChannel, type RecordApiName } from '@shared/ipc'
+import type { LookupKind } from '@shared/lookups'
+import type { MySqlSettings, Settings, SettingsSection } from '@shared/settings'
+import { testConnection } from './database/connection-test'
+import type { CreatureRepository } from './database/creatures'
+import type { ItemRepository } from './database/items'
+import type { LootRepository } from './database/loot'
+import type { QuestRepository } from './database/quests'
+import type { NpcTextRepository } from './database/npc-text'
+import type { NpcVendorRepository } from './database/npc-vendor'
+import type { CharTitleRepository } from './dbc/titles'
+import type { ProfessionRepository } from './dbc/professions'
+import type { SpellRepository } from './dbc/spells'
+import type { DbcDatabase } from './dbc/database'
+import type { DbcExportOptions, DbcImportOptions, ItemSyncOptions } from '@shared/dbc-database'
+import type { DisplayKind, ItemSceneOptions, ItemTooltipRequest } from '@shared/model'
+import type { DisplayCatalog } from './client/displays'
+import type { DisplayRepository } from './database/displays'
+import { ClientData } from './dbc/client-data'
+import { ClientFiles, ClientFilesUnavailable } from './client/client-files'
+import { launchClient } from './client/launch'
+import type { ModelService } from './client/models'
+import type { Tooltips } from './client/tooltips'
+import type { Lookups } from './lookups'
+import type { WorldService } from './world/service'
+import type { ServerData } from './server-data'
+import type { NavMode } from '@shared/server-data'
+import type { MapObjectRepository } from './world/objects'
+import type { ModelRef, WorldTextureRequest } from '@shared/world'
+import type { WorldEdits } from '@shared/world-edit'
+import type { SettingsStore } from './settings/store'
+import type { PluginHost } from './plugins/host'
+import type { QueryCatalog } from './database/queries'
+import type { PluginQueryRequest, PluginTemplate, PluginWindowRequest } from '@shared/plugins'
+import { errorText } from '@shared/text'
+
+export interface Services {
+  settings: SettingsStore
+  creatures: CreatureRepository
+  gameobjects: GameObjectRepository
+  items: ItemRepository
+  loot: LootRepository
+  quests: QuestRepository
+  npcText: NpcTextRepository
+  npcVendor: NpcVendorRepository
+  titles: CharTitleRepository
+  professions: ProfessionRepository
+  spells: SpellRepository
+  lookups: Lookups
+  dbcDatabase: DbcDatabase
+  models: ModelService
+  tooltips: Tooltips
+  displays: DisplayCatalog
+  displayUsers: DisplayRepository
+  world: WorldService
+  serverData: ServerData
+  mapObjects: MapObjectRepository
+  plugins: PluginHost
+  queries: QueryCatalog
+}
+
+/** Every IPC handler lives here, one per channel in IpcChannel. */
+export function registerIpc({
+  settings,
+  creatures,
+  gameobjects,
+  items,
+  loot,
+  quests,
+  npcText,
+  npcVendor,
+  titles,
+  professions,
+  spells,
+  lookups,
+  dbcDatabase,
+  models,
+  tooltips,
+  displays,
+  displayUsers,
+  mapObjects,
+  world,
+  serverData,
+  plugins,
+  queries
+}: Services): void {
+  ipcMain.handle(IpcChannel.settingsGet, () => settings.get())
+  ipcMain.handle(IpcChannel.settingsUpdate, async (_e, section: SettingsSection, value: Settings[SettingsSection]) => {
+    const result = await settings.update(section, value)
+    // The window frame and the native controls follow the theme.
+    if (section === 'appearance') nativeTheme.themeSource = result.appearance.theme
+    return result
+  })
+
+  ipcMain.handle(IpcChannel.mysqlTest, (_e, config: MySqlSettings) => testConnection(config))
+  ipcMain.handle(IpcChannel.dbcCheck, (_e, path: string) => ClientData.check(path))
+  ipcMain.handle(IpcChannel.pickFolder, async (e, title: string, defaultPath?: string) => {
+    const window = BrowserWindow.fromWebContents(e.sender)
+    const options = { title, defaultPath: defaultPath || undefined, properties: ['openDirectory' as const] }
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  })
+
+  // Every record editor's channels: list, load, save, create, delete, nextEntry…
+  const records = {
+    creatures,
+    gameobjects,
+    items,
+    loot,
+    quests,
+    titles,
+    professions,
+    spells,
+    npcText,
+    npcVendor
+  }
+  for (const [api, { prefix, methods }] of Object.entries(RECORD_APIS)) {
+    const repo = records[api as RecordApiName] as unknown as Record<string, (...args: unknown[]) => unknown>
+    for (const method of methods) ipcMain.handle(recordChannel(prefix, method), (_e, ...args) => repo[method]!(...args))
+  }
+
+  ipcMain.handle(IpcChannel.lookupResolve, (_e, kind: LookupKind, ids: (number | string)[]) =>
+    lookups.resolve(kind, ids)
+  )
+  ipcMain.handle(IpcChannel.lookupSearch, (_e, kind: LookupKind, query: string) => lookups.search(kind, query))
+
+  ipcMain.handle(IpcChannel.clientCheck, (_e, path: string) => {
+    const data = ClientFiles.dataFolder(path)
+    if (!data)
+      return { ok: false, archives: 0, error: path ? 'No Data folder with .MPQ archives here.' : 'No folder set.' }
+    const files = new ClientFiles(() => path)
+    try {
+      files.has('(listfile)')
+      return { ok: true, archives: files.count(), error: files.problems().join('; ') || undefined }
+    } catch (err) {
+      return { ok: false, archives: 0, error: errorText(err) }
+    } finally {
+      files.close()
+    }
+  })
+  ipcMain.handle(IpcChannel.clientLaunch, () => launchClient(settings.section('clientData')))
+  ipcMain.handle(IpcChannel.modelCreature, (_e, displayId: number, equipment: number[]) =>
+    models.creatureScene(displayId, equipment)
+  )
+  ipcMain.handle(IpcChannel.modelItem, (_e, displayId: number, inventoryType: number, options: ItemSceneOptions) =>
+    models.itemScene(displayId, inventoryType, options)
+  )
+  ipcMain.handle(IpcChannel.modelAnimation, (_e, path: string, sequence: number) => models.animation(path, sequence))
+  ipcMain.handle(IpcChannel.modelTexture, (_e, path: string) => models.texture(path))
+  ipcMain.handle(IpcChannel.tooltipItem, (_e, request: ItemTooltipRequest) => {
+    try {
+      return tooltips.item(request)
+    } catch (err) {
+      if (err instanceof ClientFilesUnavailable) return { unavailable: err.message }
+      throw err
+    }
+  })
+  ipcMain.handle(IpcChannel.tooltipCreature, (_e, factionTemplate: number) => {
+    try {
+      return tooltips.creature(factionTemplate)
+    } catch {
+      return null
+    }
+  })
+
+  ipcMain.handle(IpcChannel.displayList, (_e, kind: DisplayKind) => displays.list(kind))
+  ipcMain.handle(IpcChannel.displayDetails, (_e, kind: DisplayKind, id: number) => displays.details(kind, id))
+  ipcMain.handle(IpcChannel.displayScene, (_e, kind: DisplayKind, id: number, options: ItemSceneOptions) =>
+    displays.scene(kind, id, options)
+  )
+  ipcMain.handle(IpcChannel.displayUsers, (_e, kind: DisplayKind, id: number) =>
+    kind === 'spell' ? displays.spellUsers(id) : displayUsers.users(kind, id)
+  )
+
+  ipcMain.handle(IpcChannel.worldMaps, () => world.maps())
+  ipcMain.handle(IpcChannel.worldMap, (_e, id: number) => world.map(id))
+  ipcMain.handle(IpcChannel.worldTile, (_e, mapId: number, x: number, y: number) => world.tile(mapId, x, y))
+  ipcMain.handle(IpcChannel.worldModel, (_e, ref: ModelRef) => world.model(ref))
+  ipcMain.handle(IpcChannel.worldObjects, (_e, mapId: number) => mapObjects.load(mapId))
+  ipcMain.handle(IpcChannel.worldObjectDetails, (_e, kind: 'creature' | 'gameobject', guid: number) =>
+    mapObjects.details(kind, guid)
+  )
+  ipcMain.handle(IpcChannel.worldAreas, (_e, mapId: number) => world.areas(mapId))
+  ipcMain.handle(IpcChannel.worldSpawnTemplate, (_e, kind: 'creature' | 'gameobject', entry: number) =>
+    mapObjects.template(kind, entry)
+  )
+  ipcMain.handle(
+    IpcChannel.worldTemplateList,
+    (_e, kind: 'creature' | 'gameobject', query: string, descending: boolean, offset: number, limit: number) =>
+      mapObjects.templateList(kind, query, descending, offset, limit)
+  )
+  ipcMain.handle(IpcChannel.worldSaveEdits, (_e, edits: WorldEdits) => mapObjects.save(edits))
+  ipcMain.handle(IpcChannel.worldDeleteImpact, (_e, deleted: WorldEdits['deleted']) => mapObjects.deleteImpact(deleted))
+  ipcMain.handle(IpcChannel.worldWmo, (_e, path: string) => world.wmo(path))
+  ipcMain.handle(IpcChannel.worldTexture, (_e, request: WorldTextureRequest) => world.texture(request))
+  ipcMain.handle(IpcChannel.worldLiquid, (_e, pattern: string) => world.liquidFrames(pattern))
+
+  ipcMain.handle(IpcChannel.serverDataStatus, (_e, mapId: number | null) => serverData.status(mapId))
+  ipcMain.handle(
+    IpcChannel.serverDataHeights,
+    (_e, mapId: number, points: [number, number, number][], depth?: number) => serverData.heights(mapId, points, depth)
+  )
+  ipcMain.handle(
+    IpcChannel.serverDataPath,
+    (_e, mapId: number, from: [number, number, number], to: [number, number, number], mode: NavMode, step?: number) =>
+      serverData.path(mapId, from, to, mode, step)
+  )
+  ipcMain.handle(
+    IpcChannel.serverDataRaycast,
+    (_e, mapId: number, a: [number, number, number], b: [number, number, number]) => serverData.raycast(mapId, a, b)
+  )
+  ipcMain.handle(IpcChannel.serverDataNavmesh, (_e, mapId: number, gx: number, gy: number) =>
+    serverData.navmesh(mapId, gx, gy)
+  )
+  ipcMain.handle(
+    IpcChannel.serverDataLineOfSight,
+    (_e, mapId: number, a: [number, number, number], b: [number, number, number]) => serverData.lineOfSight(mapId, a, b)
+  )
+
+  ipcMain.handle(IpcChannel.dbcDbStatus, () => dbcDatabase.status())
+  ipcMain.handle(IpcChannel.dbcDbImport, (_e, options: DbcImportOptions) => dbcDatabase.import(options))
+  ipcMain.handle(IpcChannel.dbcDbExport, (_e, options: DbcExportOptions) => dbcDatabase.export(options))
+  ipcMain.handle(IpcChannel.dbcDbCompare, (_e, tables?: string[]) => dbcDatabase.compare(tables))
+  ipcMain.handle(IpcChannel.dbcDbDelete, () => dbcDatabase.delete())
+  ipcMain.handle(IpcChannel.dbcItemStatus, () => dbcDatabase.itemSyncStatus())
+  ipcMain.handle(IpcChannel.dbcItemSync, (_e, options: ItemSyncOptions) => dbcDatabase.syncItems(options))
+
+  ipcMain.handle(IpcChannel.pluginList, () => plugins.list())
+  ipcMain.handle(IpcChannel.pluginSetEnabled, (_e, id: string, on: boolean) => plugins.setEnabled(id, on))
+  ipcMain.handle(IpcChannel.pluginOpenFolder, async (_e, id?: string) => {
+    const error = await plugins.openFolder(id)
+    if (error) throw new Error(error)
+  })
+  ipcMain.handle(IpcChannel.pluginCreate, (_e, name: string, template: PluginTemplate) =>
+    plugins.create(name, template)
+  )
+  ipcMain.handle(IpcChannel.pluginWriteTypes, (_e, id: string) => plugins.writeTypes(id))
+  ipcMain.handle(IpcChannel.pluginReadData, (_e, id: string) => plugins.readData(id))
+  ipcMain.handle(IpcChannel.pluginWriteData, (_e, id: string, value: unknown) => plugins.writeData(id, value))
+  ipcMain.handle(IpcChannel.pluginOpenWindow, (_e, request: PluginWindowRequest) => plugins.openWindow(request))
+  ipcMain.handle(IpcChannel.pluginEmit, (_e, event: string, data: unknown) => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IpcChannel.pluginEvent, event, data)
+  })
+  ipcMain.handle(IpcChannel.pluginCheck, (_e, id: string) => plugins.check(id))
+  ipcMain.handle(IpcChannel.pluginQuery, (_e, request: PluginQueryRequest) => plugins.query(request))
+  ipcMain.handle(IpcChannel.pluginQuerySets, () => plugins.listQuerySets())
+  ipcMain.handle(IpcChannel.pluginCopyQuerySet, (_e, id: string) => plugins.copyQuerySet(id))
+  ipcMain.handle(IpcChannel.pluginQueryFolder, (_e, id: string) => plugins.openQueryFolder(id))
+  ipcMain.handle(IpcChannel.pluginWriteFile, (_e, id: string, path: string, text: string) =>
+    plugins.writeFile(id, path, text)
+  )
+  ipcMain.handle(IpcChannel.pluginNodeStart, (_e, id: string, restart: boolean) => plugins.nodeStart(id, restart))
+  ipcMain.handle(IpcChannel.pluginNodeStop, (_e, id: string) => plugins.nodeStop(id))
+  ipcMain.handle(IpcChannel.pluginNodeCall, (_e, id: string, name: string, args: unknown[]) =>
+    plugins.nodeCall(id, name, args)
+  )
+  ipcMain.handle(IpcChannel.pluginDevTools, (e) => e.sender.openDevTools({ mode: 'detach' }))
+
+  // The Record button: writes go to every window as they're recorded.
+  // Sessions go to <Exports>\Sessions (see exports.ts).
+  const sessionsFolder = (): string => exportFolders(settings).sessions
+  ipcMain.handle(IpcChannel.exportFolders, () => exportFolders(settings))
+  recorder.onChange((state) => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IpcChannel.recordingChanged, state)
+  })
+  ipcMain.handle(IpcChannel.recordingState, () => recorder.state)
+  ipcMain.handle(IpcChannel.recordingStart, () => recorder.start())
+  ipcMain.handle(IpcChannel.recordingStop, () => recorder.stop(sessionsFolder()))
+  ipcMain.handle(IpcChannel.recordingOpenFolder, async (_e, path?: string) => {
+    const folder = path || sessionsFolder()
+    mkdirSync(folder, { recursive: true })
+    const error = await shell.openPath(folder)
+    if (error) throw new Error(error)
+  })
+
+  ipcMain.handle(IpcChannel.queryList, () => queries.list())
+  ipcMain.handle(IpcChannel.queryExport, (_e, id: string) => queries.exportBuiltIn(id))
+  ipcMain.handle(IpcChannel.queryOpenFolder, async () => {
+    mkdirSync(queries.folder, { recursive: true })
+    const error = await shell.openPath(queries.folder)
+    if (error) throw new Error(error)
+  })
+}

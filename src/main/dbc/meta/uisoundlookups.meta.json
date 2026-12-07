@@ -1,0 +1,15 @@
+{
+  "file": "UISoundLookups.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "sound_id", "type": "int32" },
+    { "name": "sound_name", "type": "string" }
+  ]
+}

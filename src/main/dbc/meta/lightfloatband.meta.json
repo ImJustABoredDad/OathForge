@@ -1,0 +1,16 @@
+{
+  "file": "LightFloatBand.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "num", "type": "int32" },
+    { "name": "time", "type": "int32", "count": 16 },
+    { "name": "data", "type": "float", "count": 16 }
+  ]
+}

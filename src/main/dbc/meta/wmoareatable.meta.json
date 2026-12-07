@@ -1,0 +1,19 @@
+{
+  "file": "WMOAreaTable.dbc",
+  "primaryKeys": [],
+  "uniqueKeys": [["id"]],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "wmoid", "type": "int32" },
+    { "name": "name_set_id", "type": "int32" },
+    { "name": "wmo_group_id", "type": "int32" },
+    { "name": "sound_provider_pref", "type": "int32" },
+    { "name": "sound_provider_pref_underwater", "type": "int32" },
+    { "name": "ambience_id", "type": "int32" },
+    { "name": "zone_music", "type": "int32" },
+    { "name": "intro_sound", "type": "int32" },
+    { "name": "flags", "type": "int32" },
+    { "name": "area_table_id", "type": "int32" },
+    { "name": "area_name", "type": "Loc" }
+  ]
+}

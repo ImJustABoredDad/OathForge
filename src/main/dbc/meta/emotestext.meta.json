@@ -1,0 +1,16 @@
+{
+  "file": "EmotesText.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "name", "type": "string" },
+    { "name": "emote_id", "type": "int32" },
+    { "name": "emote_text", "type": "int32", "count": 16 }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "file": "DanceMoves.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "type", "type": "int32" },
+    { "name": "param", "type": "int32" },
+    { "name": "fallback", "type": "int32" },
+    { "name": "racemask", "type": "int32" },
+    { "name": "internal_name", "type": "string" },
+    { "name": "name", "type": "Loc" },
+    { "name": "lock_id", "type": "int32" }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "file": "WorldStateZoneSounds.dbc",
+  "primaryKeys": [],
+  "fields": [
+    { "name": "world_state_id", "type": "int32" },
+    { "name": "world_state_value", "type": "int32" },
+    { "name": "area_id", "type": "int32" },
+    { "name": "wmo_area_id", "type": "int32" },
+    { "name": "zone_intro_music_id", "type": "int32" },
+    { "name": "zone_music_id", "type": "int32" },
+    { "name": "sound_ambience_id", "type": "int32" },
+    { "name": "sound_provider_preferences_id", "type": "int32" }
+  ]
+}

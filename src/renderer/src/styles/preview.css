@@ -1,0 +1,372 @@
+/* Preview panel right of the Creatures and Items editors: tooltip and 3D model. */
+
+.preview-pane {
+  width: 380px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-height: 0;
+}
+
+.preview-pane[hidden] {
+  display: none;
+}
+
+.btn.ghost.active {
+  color: var(--accent-text);
+}
+
+/* ── Tooltip ─────────────────────────────────────────────── */
+.preview-tooltip {
+  flex-shrink: 1;
+  min-height: 0;
+  max-height: 55%;
+  overflow-y: auto;
+  /* Under the 3D view: don't let the browser scroll it when the view above changes size. */
+  overflow-anchor: none;
+}
+
+.preview-tooltip:empty {
+  display: none;
+}
+
+.tooltip-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.tt-icon {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border: 1px solid #4a4f5a;
+  border-radius: 4px;
+  background: #0b0c10;
+}
+
+.wow-tooltip {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #5b6170;
+  border-radius: 5px;
+  background: rgba(8, 9, 24, 0.94);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  color: #fff;
+  font-size: 12.5px;
+  line-height: 1.38;
+}
+
+.tt-line {
+  overflow-wrap: anywhere;
+}
+
+.tt-name {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 1px;
+}
+
+.tt-pair {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tt-green {
+  color: #1eff00;
+}
+
+.tt-yellow {
+  color: #ffd100;
+}
+
+.tt-red {
+  color: #ff2020;
+}
+
+.tt-grey {
+  color: #9d9d9d;
+}
+
+.tt-indent {
+  padding-left: 10px;
+}
+
+.tt-gap {
+  height: 6px;
+}
+
+.tt-small {
+  font-size: 11.5px;
+}
+
+.tt-hostile {
+  color: #ff3a3a;
+}
+
+.tt-neutral {
+  color: #ffd100;
+}
+
+.tt-friendly {
+  color: #3ddc3d;
+}
+
+.tt-socket {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #9d9d9d;
+}
+
+.socket-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid #777;
+}
+
+.socket-meta .socket-dot {
+  background: #8a8a8a;
+  border-radius: 50%;
+}
+
+.socket-red .socket-dot {
+  background: #c8262b;
+}
+
+.socket-yellow .socket-dot {
+  background: #d8b628;
+}
+
+.socket-blue .socket-dot {
+  background: #2f6ad8;
+}
+
+.tt-money {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.coin::after {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-left: 3px;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+
+.coin.gold::after {
+  background: #e8c13b;
+}
+
+.coin.silver::after {
+  background: #c4c8cc;
+}
+
+.coin.copper::after {
+  background: #c27a44;
+}
+
+/* ── 3D view ─────────────────────────────────────────────── */
+.preview-model {
+  flex: 1;
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.preview-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.preview-toolbar > .icon {
+  color: var(--text-muted);
+}
+
+.preview-toolbar select {
+  width: auto;
+  max-width: 130px;
+  height: 26px;
+}
+
+.preview-extra {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.preview-extra[hidden],
+.preview-toolbar select[hidden] {
+  display: none;
+}
+
+.preview-view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: radial-gradient(ellipse at 50% 40%, #2a2e38 0%, #16171b 75%);
+}
+
+.model-view {
+  position: absolute;
+  inset: 0;
+}
+
+.model-view[hidden] {
+  display: none;
+}
+
+.model-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.model-canvas:active {
+  cursor: grabbing;
+}
+
+.preview-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.preview-tooltip > .preview-message {
+  position: static;
+  padding: 8px;
+}
+
+.preview-message[hidden] {
+  display: none;
+}
+
+.preview-notes:empty {
+  display: none;
+}
+
+.preview-notes {
+  margin: 0;
+  padding: 6px 10px 6px 26px;
+  border-top: 1px solid var(--border);
+  color: var(--warn);
+  font-size: 11.5px;
+  max-height: 80px;
+  overflow-y: auto;
+}
+/* Titles page: the Preview tab (character with the title over its head). */
+.tp-layout {
+  display: flex;
+  gap: var(--gap);
+  align-items: stretch;
+  min-height: 520px;
+}
+
+.tp-controls {
+  width: 260px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tp-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tp-controls input,
+.tp-controls select {
+  width: 100%;
+}
+
+.tp-controls .tp-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.tp-view {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 520px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: radial-gradient(ellipse at 50% 35%, #2c3440 0%, #181b21 70%);
+}
+
+.tp-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+
+.tp-canvas:active {
+  cursor: grabbing;
+}
+
+/* The name plate, drawn as the game does: bold, outlined, centred over the head. */
+.tp-plate {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  text-align: center;
+  white-space: nowrap;
+  font-family: 'Friz Quadrata TT', 'Friz Quadrata', 'Palatino Linotype', Georgia, serif;
+  font-weight: 700;
+  line-height: 1.15;
+  text-shadow:
+    1px 1px 0 #000,
+    -1px 1px 0 #000,
+    1px -1px 0 #000,
+    -1px -1px 0 #000,
+    0 0 3px #000;
+}
+
+.tp-name {
+  font-size: 17px;
+}
+
+.tp-guild {
+  font-size: 15px;
+  color: #ffffff;
+}
+
+.tp-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-muted);
+}

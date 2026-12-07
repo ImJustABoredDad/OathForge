@@ -1,0 +1,249 @@
+/* The DBC page (pages/dbc.ts): summary, job progress and the table list. */
+
+.dbc-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dbc-summary p {
+  margin: 0;
+}
+
+.dbc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dbc-actions .form-divider {
+  height: 20px;
+  align-self: center;
+}
+
+.warn-text {
+  color: var(--warn);
+}
+
+/* ── Job ─────────────────────────────────────────────────── */
+.job-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.progress {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-input);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.15s;
+}
+
+.progress[data-kind='done'] .progress-fill {
+  background: var(--ok);
+}
+
+.progress[data-kind='error'] .progress-fill {
+  background: var(--error);
+}
+
+.job-log {
+  max-height: 180px;
+  overflow: auto;
+  padding: 6px 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.job-log:empty {
+  display: none;
+}
+
+.log-line {
+  white-space: pre-wrap;
+  color: var(--text-muted);
+}
+
+.log-line.ok {
+  color: var(--text);
+}
+
+.log-line.warning {
+  color: var(--warn);
+}
+
+.log-line.error {
+  color: var(--error);
+}
+
+/* ── Tables ──────────────────────────────────────────────── */
+.dbc-tables {
+  flex: 1;
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
+}
+
+.dbc-filter {
+  width: 240px;
+}
+
+.dbc-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.dbc-grid {
+  min-width: 860px;
+}
+
+.dbc-grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-panel);
+  cursor: default;
+}
+
+.dbc-grid th:first-child,
+.dbc-grid td:first-child {
+  padding-left: 12px;
+}
+
+.dbc-grid td {
+  height: 32px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dbc-grid .col-file {
+  width: 230px;
+}
+
+.dbc-grid .col-table {
+  width: 200px;
+}
+
+.dbc-grid .col-num {
+  width: 100px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.dbc-grid th.col-exported,
+.dbc-grid td.col-exported {
+  width: 72px;
+  text-align: center;
+}
+
+.dbc-grid td.col-exported {
+  color: var(--ok);
+}
+
+.dbc-grid th.col-actions,
+.dbc-grid td.col-actions {
+  width: 104px;
+}
+
+.dbc-grid .col-state {
+  padding-left: 16px;
+}
+
+.dbc-grid .row-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.icon-btn.small {
+  width: 26px;
+  height: 26px;
+}
+
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
+}
+
+.state-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  vertical-align: 1px;
+}
+
+.state-dot.imported {
+  background: var(--ok);
+}
+
+.state-dot.edited {
+  background: var(--warn);
+}
+
+.state-dot.blocked,
+.state-dot.nofile {
+  background: var(--error);
+}
+
+.dbc-grid tr[data-state='nofile'] td:not(.col-actions) {
+  color: var(--text-muted);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ── Items tab ───────────────────────────────────────────── */
+.item-sync-grid {
+  min-width: 960px;
+}
+
+.item-sync-grid .col-entry {
+  width: 80px;
+  font-variant-numeric: tabular-nums;
+}
+
+.item-sync-grid .col-change {
+  width: 110px;
+}
+
+.item-sync-grid .col-value,
+.item-sync-grid th.col-value:last-child {
+  width: 84px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.item-sync-grid th:last-child,
+.item-sync-grid td:last-child {
+  padding-right: 12px;
+}
+
+.item-sync-grid td.col-value.changed {
+  color: var(--warn);
+}
+
+.item-sync-grid .was {
+  margin-left: 6px;
+  color: var(--text-muted);
+  text-decoration: line-through;
+}

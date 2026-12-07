@@ -1,0 +1,12 @@
+{
+  "file": "TerrainType.dbc",
+  "primaryKeys": [],
+  "fields": [
+    { "name": "terrain_id", "type": "int32" },
+    { "name": "terrain_desc", "type": "string" },
+    { "name": "footstep_spray_run", "type": "int32" },
+    { "name": "footstep_spray_walk", "type": "int32" },
+    { "name": "sound_id", "type": "int32" },
+    { "name": "flags", "type": "int32" }
+  ]
+}

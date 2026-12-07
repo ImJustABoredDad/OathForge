@@ -1,0 +1,15 @@
+{
+  "file": "LiquidMaterial.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "lvf", "type": "int32" },
+    { "name": "flags", "type": "int32" }
+  ]
+}

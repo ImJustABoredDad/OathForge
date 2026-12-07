@@ -1,0 +1,11 @@
+{
+  "file": "SpellDuration.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [{ "name": "id", "direction": "ASC" }],
+  "fields": [
+    { "name": "id", "type": "uint32" },
+    { "name": "base_duration", "type": "uint32" },
+    { "name": "per_level", "type": "int32" },
+    { "name": "max_duration", "type": "int32" }
+  ]
+}

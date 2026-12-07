@@ -1,0 +1,22 @@
+{
+  "file": "ObjectEffect.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "name", "type": "string" },
+    { "name": "object_effect_group_id", "type": "int32" },
+    { "name": "trigger_type", "type": "int32" },
+    { "name": "event_type", "type": "int32" },
+    { "name": "effect_rec_type", "type": "int32" },
+    { "name": "effect_rec_id", "type": "int32" },
+    { "name": "attachment", "type": "int32" },
+    { "name": "offset", "type": "float", "count": 3 },
+    { "name": "object_effect_modifier_id", "type": "int32" }
+  ]
+}

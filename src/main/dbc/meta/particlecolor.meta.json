@@ -1,0 +1,16 @@
+{
+  "file": "ParticleColor.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "start", "type": "int32", "count": 3 },
+    { "name": "mid", "type": "int32", "count": 3 },
+    { "name": "end", "type": "int32", "count": 3 }
+  ]
+}

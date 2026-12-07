@@ -1,0 +1,165 @@
+/* App frame: sidebar, page header, page body and panels. */
+
+.app {
+  display: flex;
+  height: 100vh;
+}
+
+/* ── Sidebar ─────────────────────────────────────────────── */
+.sidebar {
+  width: 176px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border);
+}
+
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sidebar-brand .icon {
+  color: var(--accent-text);
+  font-size: 16px;
+}
+
+/* A heading over a group of pages (Client, Database), with a rule above it. */
+.sidebar-group {
+  margin: 12px 0 4px;
+  padding: 10px 10px 0;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.sidebar-btn {
+  position: relative;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-btn .icon {
+  width: 16px;
+  font-size: 14px;
+}
+
+.sidebar-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.sidebar-btn.active {
+  background: var(--bg-active);
+  color: var(--text);
+}
+
+.sidebar-btn.active::before {
+  content: '';
+  position: absolute;
+  left: -8px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent-hover);
+}
+
+/* Top right of a plugin's sidebar item. */
+.sidebar-btn .icon.sidebar-plugin-badge {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  width: 9px;
+  font-size: 9px;
+  color: var(--accent-text);
+  opacity: 0.85;
+}
+
+/* ── Page ────────────────────────────────────────────────── */
+.page {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.page-header {
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 16px;
+  background: var(--bg-header);
+  border-bottom: 1px solid var(--border);
+}
+
+.page-header > .icon {
+  color: var(--text-muted);
+}
+
+.page-body {
+  flex: 1;
+  overflow: auto;
+  padding: var(--gap);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.page-body > .muted {
+  padding: 4px;
+}
+
+/* ── Panels ──────────────────────────────────────────────── */
+.panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.panel-header {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.panel-header > .icon {
+  color: var(--text-muted);
+}
+
+.panel-header > .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panel-body {
+  padding: var(--gap) var(--gap) 14px;
+}

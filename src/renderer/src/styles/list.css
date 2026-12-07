@@ -1,0 +1,206 @@
+/* Searchable record list on the left of an editor page (pages/creatures/list.ts). */
+
+.list {
+  width: 320px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.list-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.list-search input {
+  border-color: transparent;
+  background: transparent;
+  padding: 0 2px;
+}
+
+.list-search input:focus {
+  border-color: transparent;
+}
+
+/* Sort buttons and reload */
+.list-sort {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sort-group {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.sort-btn {
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: none;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sort-btn:last-child {
+  border-right: none;
+}
+
+.sort-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.sort-btn.active {
+  background: var(--bg-active);
+  color: var(--text);
+}
+
+.sort-btn.active .icon {
+  color: var(--accent-text);
+}
+
+.icon-btn.small {
+  width: 26px;
+  height: 26px;
+}
+
+.icon-btn.spinning .icon {
+  animation: fa-spin 1s linear infinite;
+}
+
+/* Virtual scrolling: the spacer gives the full height, the layer holds the visible rows. */
+.list-rows {
+  position: relative;
+  flex: 1;
+  overflow-y: auto;
+}
+
+.list-spacer {
+  width: 1px;
+}
+
+.list-layer {
+  position: absolute;
+  top: 0;
+  left: 4px;
+  right: 4px;
+}
+
+/* Height must match ROW_HEIGHT in pages/creatures/list.ts. */
+.list-row {
+  width: 100%;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.list-row:hover {
+  background: var(--bg-hover);
+}
+
+.list-row.active {
+  background: var(--bg-active);
+  box-shadow: inset 2px 0 0 var(--accent-hover);
+}
+
+.list-entry {
+  width: 48px;
+  flex-shrink: 0;
+  font-family: Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.list-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.list-name,
+.list-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.list-meta {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.list-rank {
+  color: var(--warn);
+}
+
+.list-footer {
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+}
+
+/* Item quality colours (list rows and the editor title). */
+.quality-0 {
+  color: #9d9d9d;
+}
+
+.quality-1 {
+  color: var(--quality-1);
+}
+
+.quality-2 {
+  color: #1eff00;
+}
+
+.quality-3 {
+  color: #3d9bff;
+}
+
+.quality-4 {
+  color: #b866ff;
+}
+
+.quality-5 {
+  color: #ff8000;
+}
+
+.quality-6,
+.quality-7 {
+  color: #e6cc80;
+}

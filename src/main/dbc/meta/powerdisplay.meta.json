@@ -1,0 +1,18 @@
+{
+  "file": "PowerDisplay.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "actual_type", "type": "int32" },
+    { "name": "global_string_base_tag", "type": "string" },
+    { "name": "red", "type": "int8" },
+    { "name": "green", "type": "int8" },
+    { "name": "blue", "type": "int8" }
+  ]
+}

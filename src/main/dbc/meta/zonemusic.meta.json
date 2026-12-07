@@ -1,0 +1,17 @@
+{
+  "file": "ZoneMusic.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "set_name", "type": "string" },
+    { "name": "silence_interval_min", "type": "int32", "count": 2 },
+    { "name": "silence_interval_max", "type": "int32", "count": 2 },
+    { "name": "sounds", "type": "int32", "count": 2 }
+  ]
+}

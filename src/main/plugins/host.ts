@@ -1,0 +1,494 @@
+import { app, BrowserWindow, net, protocol, shell } from 'electron'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  watch,
+  writeFileSync,
+  type FSWatcher
+} from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
+import { dirname, extname, join, normalize, relative, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { PLUGIN_API_VERSION, type PluginManifest } from '@shared/plugin-api'
+import { IpcChannel } from '@shared/ipc'
+import type {
+  PluginFileCheck,
+  PluginInfo,
+  PluginQueryRequest,
+  PluginTemplate,
+  PluginWindowRequest
+} from '@shared/plugins'
+import type { PluginQuerySetGroup } from '@shared/queries'
+import { errorText } from '@shared/text'
+import { DatabasePool, type WorldDatabase } from '../database/pool'
+import { legacyPluginsFolder, pluginsFolder } from '../folders'
+import type { SettingsStore } from '../settings/store'
+import { createAppWindow } from '../window'
+import { NodeScripts } from './node-scripts'
+import { PluginQuerySets, type PluginRef } from './query-sets'
+import { createFromTemplate, writePluginTypes } from './templates'
+
+/**
+ * Plugins: folders in the Plugins folder next to Oath Forge (folders.ts; %APPDATA%\Oath Forge\plugins
+ * when that can't be written to), each with a plugin.json and a script
+ * (JavaScript or TypeScript). The renderer imports the scripts from plugin://<id>.<nonce>/,
+ * served here: every script gets the global-looking `core` (one line put in front, which
+ * asks the renderer for this plugin's API by the module's URL), and TypeScript is turned into
+ * JavaScript on the way (Node's type stripping), so a plugin needs no build step. The nonce
+ * changes on every start, so a reload gets every module afresh.
+ *
+ * Also here: the checks the Plugins page shows (plugin.json, files, syntax), raw SQL for
+ * core.database, the optional node script (node-scripts.ts) and the folder watcher that reloads a
+ * plugin when one of its files changes.
+ */
+
+export const PLUGIN_SCHEME = 'plugin'
+
+/** Before the app is ready: plugin:// behaves like https (modules, fetch, CORS). */
+export function registerPluginScheme(): void {
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: PLUGIN_SCHEME,
+      privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true }
+    }
+  ])
+}
+
+const ID = /^[a-z0-9][a-z0-9-]{0,62}$/
+/** Tried in order when plugin.json has no "main". */
+const DEFAULT_MAINS = ['plugin.js', 'plugin.ts', 'index.js', 'index.ts']
+const SCRIPT = /\.(m?js|m?ts)$/i
+/** Folders never served as scripts, checked or watched: the types "New Plugin" writes, packages. */
+const SKIP_FOLDERS = new Set(['node_modules', 'types'])
+/** Put in front of every script: the plugin's API, looked up by the module's URL (see renderer plugins/loader.ts). */
+const PROLOGUE = 'const core = globalThis.__createPluginApi(import.meta.url);'
+
+const TYPES: Record<string, string> = {
+  '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.ts': 'text/javascript',
+  '.mts': 'text/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.html': 'text/html',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.txt': 'text/plain'
+}
+
+export class PluginHost {
+  readonly folder: string
+  private readonly dataFolder: string
+  private readonly dbc: DatabasePool
+  private readonly nodeScripts: NodeScripts
+  private watcher: FSWatcher | null = null
+  private readonly changeTimers = new Map<string, NodeJS.Timeout>()
+  /** Files a plugin wrote itself (core.files.writeText): their change doesn't reload it. */
+  private readonly ownWrites = new Map<string, number>()
+  /** The query sets plugins ship (their queries folders). */
+  private readonly querySets: PluginQuerySets
+
+  constructor(
+    private readonly settings: SettingsStore,
+    private readonly world: WorldDatabase
+  ) {
+    this.folder = pluginsFolder().path
+    this.copyLegacyPlugins()
+    this.dataFolder = join(app.getPath('userData'), 'plugin-data')
+    this.dbc = new DatabasePool(settings, (cfg) => cfg.dbcDatabase)
+    this.querySets = new PluginQuerySets(settings)
+    this.nodeScripts = new NodeScripts((request) => this.query(request))
+  }
+
+  /**
+   * Plugins used to live in the app's data folder (%APPDATA%\Oath Forge\plugins). The first time a
+   * Plugins folder next to Oath Forge is used, they're copied into it (the old folder is left alone),
+   * so they keep working and stay turned on.
+   */
+  private copyLegacyPlugins(): void {
+    const old = legacyPluginsFolder()
+    if (old === this.folder || existsSync(this.folder) || !existsSync(old)) return
+    try {
+      cpSync(old, this.folder, { recursive: true })
+    } catch (err) {
+      console.error(`Could not copy the plugins from ${old} to ${this.folder}:`, err)
+    }
+  }
+
+  /** Serves plugin:// and starts watching the plugins folder (call once the app is ready). */
+  serve(): void {
+    protocol.handle(PLUGIN_SCHEME, (request) => this.respond(request))
+    this.watch()
+  }
+
+  dispose(): void {
+    this.watcher?.close()
+    void this.nodeScripts.stopAll()
+  }
+
+  /** Every plugin folder, with its manifest (or why it can't be read) and whether it's on. */
+  list(): PluginInfo[] {
+    mkdirSync(this.folder, { recursive: true })
+    const enabled = new Set(this.settings.section('plugins').enabled)
+    const out: PluginInfo[] = []
+    for (const name of readdirSync(this.folder)) {
+      const dir = join(this.folder, name)
+      if (name.startsWith('.') || !statSync(dir).isDirectory()) continue
+      const info: PluginInfo = { id: name, folder: dir, enabled: enabled.has(name), manifest: null, error: null }
+      try {
+        info.manifest = readManifest(dir, name)
+      } catch (err) {
+        info.error = errorText(err)
+      }
+      out.push(info)
+    }
+    return out.sort((a, b) => a.id.localeCompare(b.id))
+  }
+
+  async setEnabled(id: string, on: boolean): Promise<void> {
+    const plugins = this.settings.section('plugins')
+    const enabled = new Set(plugins.enabled)
+    if (on) enabled.add(id)
+    else enabled.delete(id)
+    await this.settings.update('plugins', { ...plugins, enabled: [...enabled].sort() })
+    if (!on) await this.nodeScripts.stop(id)
+  }
+
+  openFolder(id?: string): Promise<string> {
+    mkdirSync(this.folder, { recursive: true })
+    return shell.openPath(id && ID.test(id) ? join(this.folder, id) : this.folder)
+  }
+
+  /** A new plugin from the template (plugin.json, plugin.js, README, types). Returns its id. */
+  create(name: string, template: PluginTemplate): string {
+    const base =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) || 'my-plugin'
+    let id = base
+    for (let n = 2; existsSync(join(this.folder, id)); n++) id = `${base}-${n}`
+    createFromTemplate(join(this.folder, id), id, name.trim() || id, template)
+    return id
+  }
+
+  /** Rewrites core.d.ts and the types folder in the plugin's folder. */
+  writeTypes(id: string): void {
+    writePluginTypes(this.pluginDir(id))
+  }
+
+  /**
+   * What the main process can check before a plugin runs: plugin.json, the API version, the
+   * entry and node scripts, and the syntax of every script in the folder (with line and column).
+   */
+  check(id: string): PluginFileCheck {
+    const result: PluginFileCheck = { errors: [], warnings: [] }
+    let dir: string
+    let manifest: PluginManifest
+    try {
+      dir = this.pluginDir(id)
+      manifest = readManifest(dir, id)
+    } catch (err) {
+      result.errors.push(errorText(err))
+      return result
+    }
+    const version = manifest.apiVersion ?? PLUGIN_API_VERSION
+    if (version > PLUGIN_API_VERSION)
+      result.errors.push(
+        `It needs plugin API ${version}; this app has ${PLUGIN_API_VERSION}. Update the app.`
+      )
+    else if (version < PLUGIN_API_VERSION)
+      result.errors.push(
+        `It was written for plugin API ${version}, which this app no longer runs. ` +
+          `Update it to the global core (press Update Types for core.d.ts), then set "apiVersion": ${PLUGIN_API_VERSION} in plugin.json.`
+      )
+    if (manifest.node) {
+      if (!existsSync(join(dir, manifest.node)))
+        result.errors.push(`The node script "${manifest.node}" isn't in the folder.`)
+      else if (!/\.mjs$/i.test(manifest.node))
+        result.warnings.push(`The node script should end in .mjs, so Node reads it as an ES module.`)
+    }
+    for (const file of scriptFiles(dir)) {
+      const error = syntaxError(file, relative(dir, file).replaceAll(sep, '/'))
+      if (error) result.errors.push(error)
+    }
+    return result
+  }
+
+  /** The plugin's stored data (null when it has none). */
+  readData(id: string): unknown {
+    const file = this.dataFile(id)
+    if (!existsSync(file)) return null
+    try {
+      return JSON.parse(readFileSync(file, 'utf8'))
+    } catch {
+      return null
+    }
+  }
+
+  writeData(id: string, value: unknown): void {
+    mkdirSync(this.dataFolder, { recursive: true })
+    writeFileSync(this.dataFile(id), JSON.stringify(value ?? null, null, 2) + '\n')
+  }
+
+  /** core.files.writeText: a text file inside the plugin's folder. */
+  writeFile(id: string, path: string, text: string): void {
+    const root = this.pluginDir(id)
+    const file = normalize(join(root, path))
+    if (!file.startsWith(root + sep)) throw new Error(`"${path}" is outside the plugin's folder.`)
+    mkdirSync(dirname(file), { recursive: true })
+    this.ownWrites.set(file, Date.now())
+    writeFileSync(file, text)
+  }
+
+  /**
+   * Raw SQL (core.database): one statement, or several in one transaction. A named request holds
+   * the names of statements in the plugin's query set (core.database.queries) instead of SQL.
+   */
+  async query(request: PluginQueryRequest): Promise<unknown> {
+    const pool = request.database === 'dbc' ? this.dbc : this.world
+    let statements = request.statements
+    if (request.named) {
+      const plugin = this.pluginRef(request.plugin ?? '')
+      statements = statements.map(([name, params, tokens]) => [this.querySets.sql(plugin, name, tokens), params])
+    }
+    if (!request.transaction) {
+      const [query, params] = statements[0] ?? ['']
+      const [result] = await pool.pool().query(query, params ?? [])
+      return result
+    }
+    return pool.transaction(async (conn) => {
+      const results: unknown[] = []
+      for (const [query, params] of statements) results.push((await conn.query(query, params ?? []))[0])
+      return results
+    })
+  }
+
+  /** The query sets of every plugin that ships some (Settings → Plugin Query Sets). */
+  listQuerySets(): PluginQuerySetGroup[] {
+    const groups: PluginQuerySetGroup[] = []
+    for (const info of this.list()) {
+      const group = this.querySets.group({
+        id: info.id,
+        name: info.manifest?.name ?? info.id,
+        dir: join(this.folder, info.id),
+        defaultSet: info.manifest?.defaultQuerySet
+      })
+      if (group) groups.push(group)
+    }
+    return groups
+  }
+
+  /** A copy of the plugin's default query set to change for another server; returns its file. */
+  copyQuerySet(id: string): string {
+    return this.querySets.copyDefault(this.pluginRef(id))
+  }
+
+  /** Opens the plugin's queries folder in Explorer. */
+  async openQueryFolder(id: string): Promise<void> {
+    const error = await shell.openPath(this.querySets.ensureFolder(this.pluginRef(id)))
+    if (error) throw new Error(error)
+  }
+
+  async nodeStart(id: string, restart: boolean): Promise<void> {
+    const manifest = readManifest(this.pluginDir(id), id)
+    if (manifest.node) await this.nodeScripts.start(id, join(this.pluginDir(id), manifest.node), restart)
+  }
+
+  nodeStop(id: string): Promise<void> {
+    return this.nodeScripts.stop(id)
+  }
+
+  nodeCall(id: string, name: string, args: unknown[]): Promise<unknown> {
+    return this.nodeScripts.call(id, name, args)
+  }
+
+  /** Opens a plugin view or an app page in a window of its own. */
+  openWindow(request: PluginWindowRequest): void {
+    const target = request.view ? `view:${request.plugin}/${request.view}` : `page:${request.page ?? ''}`
+    const hash = new URLSearchParams({ window: target, args: JSON.stringify(request.args ?? {}) }).toString()
+    createAppWindow({
+      title: request.title || 'Oath Forge',
+      width: Math.max(320, Math.round(request.width ?? 900)),
+      height: Math.max(240, Math.round(request.height ?? 700)),
+      hash
+    })
+  }
+
+  // ── Internals ────────────────────────────────────────────────────
+
+  private pluginRef(id: string): PluginRef {
+    const dir = this.pluginDir(id)
+    let manifest: PluginManifest | null = null
+    try {
+      manifest = readManifest(dir, id)
+    } catch {
+      // A broken plugin.json: the plugin has no default set named.
+    }
+    return { id, name: manifest?.name ?? id, dir, defaultSet: manifest?.defaultQuerySet }
+  }
+
+  private pluginDir(id: string): string {
+    if (!ID.test(id) || !existsSync(join(this.folder, id))) throw new Error(`No plugin "${id}".`)
+    return join(this.folder, id)
+  }
+
+  private dataFile(id: string): string {
+    if (!ID.test(id)) throw new Error(`"${id}" is not a plugin id.`)
+    return join(this.dataFolder, `${id}.json`)
+  }
+
+  /** Tells every window when a plugin's files change (a quarter second after the last change). */
+  private watch(): void {
+    mkdirSync(this.folder, { recursive: true })
+    try {
+      this.watcher = watch(this.folder, { recursive: true }, (_event, name) => {
+        if (!name) return
+        const parts = name.split(/[\\/]/)
+        const id = parts[0]!
+        if (!ID.test(id) || parts.slice(1).some((p) => SKIP_FOLDERS.has(p) || p.startsWith('.'))) return
+        const written = this.ownWrites.get(join(this.folder, name))
+        if (written && Date.now() - written < 2000) return
+        clearTimeout(this.changeTimers.get(id))
+        this.changeTimers.set(
+          id,
+          setTimeout(() => {
+            this.changeTimers.delete(id)
+            for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IpcChannel.pluginChanged, id)
+          }, 250)
+        )
+      })
+      this.watcher.on('error', () => {})
+    } catch (err) {
+      console.error('Could not watch the plugins folder:', err)
+    }
+  }
+
+  private async respond(request: Request): Promise<Response> {
+    const url = new URL(request.url)
+    // <id>.<nonce>: the nonce only makes reloads fetch afresh. It must start with a letter
+    // ("n42"): a host name ending in a number is read as an IP address and refused.
+    const id = url.hostname.split('.')[0] ?? ''
+    if (!ID.test(id)) return new Response('Unknown plugin', { status: 404 })
+    const root = join(this.folder, id)
+    let file = normalize(join(root, decodeURIComponent(url.pathname)))
+    if (relative(root, file).startsWith('..') || !file.startsWith(root + sep)) {
+      return new Response('Outside the plugin', { status: 403 })
+    }
+    // TypeScript imports name the .js the file will become (TypeScript's own convention).
+    if (!existsSync(file) && /\.m?js$/.test(file)) {
+      const ts = file.replace(/\.(m?)js$/, '.$1ts')
+      if (existsSync(ts)) file = ts
+    }
+    if (!existsSync(file) || !statSync(file).isFile()) return new Response('Not found', { status: 404 })
+    const ext = extname(file).toLowerCase()
+    const headers = {
+      'Content-Type': TYPES[ext] ?? 'application/octet-stream',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store'
+    }
+    if (SCRIPT.test(ext)) {
+      // The prologue goes on the first line, so line numbers in errors stay right.
+      const source = PROLOGUE + readFileSync(file, 'utf8')
+      if (ext === '.js' || ext === '.mjs') return new Response(source, { headers })
+      try {
+        const code = stripTypeScriptTypes(source, { mode: 'transform', sourceMap: true, sourceUrl: url.href })
+        return new Response(code, { headers })
+      } catch (err) {
+        // Thrown where the module is imported, so it shows on the Plugins page.
+        const message = syntaxErrorText(err, relative(root, file)) ?? errorText(err)
+        return new Response(`throw new SyntaxError(${JSON.stringify(message)})`, { headers })
+      }
+    }
+    const response = await net.fetch(pathToFileURL(file).toString())
+    return new Response(response.body, { headers })
+  }
+}
+
+/** Reads and checks plugin.json; "main" comes back resolved (the default file when it's left out). */
+export function readManifest(dir: string, folderName: string): PluginManifest {
+  const file = join(dir, 'plugin.json')
+  if (!existsSync(file)) throw new Error('No plugin.json in the folder.')
+  let raw: Partial<PluginManifest>
+  try {
+    raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<PluginManifest>
+  } catch (err) {
+    throw new Error(`plugin.json isn't valid JSON: ${errorText(err)}`)
+  }
+  if (typeof raw !== 'object' || raw === null) throw new Error('plugin.json must be an object ({ … }).')
+  if (raw.id !== undefined && raw.id !== folderName)
+    throw new Error(`plugin.json says id "${raw.id}"; it must be the folder's name, "${folderName}".`)
+  if (!ID.test(folderName))
+    throw new Error('The folder name (the id) may only have lower case letters, digits and dashes.')
+  if (typeof raw.name !== 'string' || !raw.name.trim()) throw new Error('plugin.json needs a "name".')
+  let main: string
+  if (raw.main !== undefined) {
+    if (typeof raw.main !== 'string' || !raw.main.trim()) throw new Error('"main" in plugin.json must be a file name.')
+    main = raw.main.trim()
+    if (!existsSync(join(dir, main))) throw new Error(`The script "${main}" (plugin.json "main") isn't in the folder.`)
+  } else {
+    const found = DEFAULT_MAINS.find((name) => existsSync(join(dir, name)))
+    if (!found) throw new Error(`No script: add plugin.js (or name the file in plugin.json "main").`)
+    main = found
+  }
+  if (raw.node !== undefined && (typeof raw.node !== 'string' || !raw.node.trim()))
+    throw new Error('"node" in plugin.json must be a file name.')
+  return {
+    id: folderName,
+    name: raw.name.trim(),
+    version: typeof raw.version === 'string' ? raw.version : '0.0.0',
+    description: typeof raw.description === 'string' ? raw.description : '',
+    author: typeof raw.author === 'string' ? raw.author : '',
+    main,
+    node: typeof raw.node === 'string' ? raw.node.trim() : undefined,
+    apiVersion: typeof raw.apiVersion === 'number' ? raw.apiVersion : PLUGIN_API_VERSION,
+    defaultQuerySet:
+      typeof raw.defaultQuerySet === 'string' && raw.defaultQuerySet.trim() ? raw.defaultQuerySet.trim() : undefined
+  }
+}
+
+/** Every script in a plugin's folder (not in types/, node_modules/ or hidden folders). */
+function scriptFiles(dir: string, depth = 0, out: string[] = []): string[] {
+  if (depth > 6 || out.length > 500) return out
+  for (const name of readdirSync(dir)) {
+    if (name.startsWith('.')) continue
+    const path = join(dir, name)
+    const stat = statSync(path)
+    if (stat.isDirectory()) {
+      if (!SKIP_FOLDERS.has(name)) scriptFiles(path, depth + 1, out)
+    } else if (SCRIPT.test(name) && !/\.d\.m?ts$/i.test(name)) out.push(path)
+  }
+  return out
+}
+
+/** The first syntax error in a script, as "file:line:column message" and the line with a caret; null when it parses. */
+function syntaxError(file: string, name: string): string | null {
+  try {
+    stripTypeScriptTypes(readFileSync(file, 'utf8'), { mode: 'transform' })
+    return null
+  } catch (err) {
+    return syntaxErrorText(err, name) ?? `${name}: ${errorText(err)}`
+  }
+}
+
+/**
+ * Node's type stripping reports where an error is only in the stack: ":<line>", the source
+ * lines and a caret under the column. This turns that into "file:line:column message".
+ */
+function syntaxErrorText(err: unknown, name: string): string | null {
+  if (!(err instanceof Error) || typeof err.stack !== 'string') return null
+  const lines = err.stack.split('\n')
+  const line = /^:(\d+)$/.exec(lines[0] ?? '')?.[1]
+  if (!line) return null
+  const caret = lines.findIndex((l, i) => i > 0 && /^\s*\^+\s*$/.test(l))
+  const column = caret > 0 ? lines[caret]!.indexOf('^') + 1 : 0
+  const code = caret > 1 ? lines[caret - 1]!.trim() : ''
+  const where = `${name}:${line}${column ? `:${column}` : ''}`
+  return `${where} ${err.message}${code ? `\n    ${code}` : ''}`
+}

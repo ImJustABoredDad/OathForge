@@ -1,0 +1,151 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { DbcJob } from '@shared/dbc-database'
+import type { RecordingState } from '@shared/recording'
+import { IpcChannel, RECORD_APIS, recordChannel, type Api, type RecordApiName } from '@shared/ipc'
+
+// The only bridge between the page and the main process. The page has no Node access;
+// everything it can do is listed in Api (src/shared/ipc.ts).
+// The record editors: one channel per repository method (RECORD_APIS).
+const records = Object.fromEntries(
+  Object.entries(RECORD_APIS).map(([name, { prefix, methods }]) => [
+    name,
+    Object.fromEntries(
+      methods.map((method) => [
+        method,
+        (...args: unknown[]) => ipcRenderer.invoke(recordChannel(prefix, method), ...args)
+      ])
+    )
+  ])
+) as Pick<Api, RecordApiName>
+
+const api: Api = {
+  settings: {
+    get: () => ipcRenderer.invoke(IpcChannel.settingsGet),
+    update: (section, value) => ipcRenderer.invoke(IpcChannel.settingsUpdate, section, value)
+  },
+  mysql: {
+    test: (config) => ipcRenderer.invoke(IpcChannel.mysqlTest, config)
+  },
+  dbc: {
+    check: (path) => ipcRenderer.invoke(IpcChannel.dbcCheck, path)
+  },
+  client: {
+    check: (path) => ipcRenderer.invoke(IpcChannel.clientCheck, path),
+    launch: () => ipcRenderer.invoke(IpcChannel.clientLaunch),
+    creatureScene: (displayId, equipment) => ipcRenderer.invoke(IpcChannel.modelCreature, displayId, equipment),
+    itemScene: (displayId, inventoryType, options) =>
+      ipcRenderer.invoke(IpcChannel.modelItem, displayId, inventoryType, options),
+    animation: (modelPath, sequence) => ipcRenderer.invoke(IpcChannel.modelAnimation, modelPath, sequence),
+    texture: (path) => ipcRenderer.invoke(IpcChannel.modelTexture, path),
+    itemTooltip: (request) => ipcRenderer.invoke(IpcChannel.tooltipItem, request),
+    creatureTooltip: (factionTemplate) => ipcRenderer.invoke(IpcChannel.tooltipCreature, factionTemplate)
+  },
+  displays: {
+    list: (kind) => ipcRenderer.invoke(IpcChannel.displayList, kind),
+    details: (kind, id) => ipcRenderer.invoke(IpcChannel.displayDetails, kind, id),
+    scene: (kind, id, options) => ipcRenderer.invoke(IpcChannel.displayScene, kind, id, options),
+    users: (kind, id) => ipcRenderer.invoke(IpcChannel.displayUsers, kind, id)
+  },
+  world: {
+    maps: () => ipcRenderer.invoke(IpcChannel.worldMaps),
+    map: (id) => ipcRenderer.invoke(IpcChannel.worldMap, id),
+    tile: (mapId, x, y) => ipcRenderer.invoke(IpcChannel.worldTile, mapId, x, y),
+    model: (ref) => ipcRenderer.invoke(IpcChannel.worldModel, ref),
+    wmo: (path) => ipcRenderer.invoke(IpcChannel.worldWmo, path),
+    texture: (request) => ipcRenderer.invoke(IpcChannel.worldTexture, request),
+    liquid: (pattern) => ipcRenderer.invoke(IpcChannel.worldLiquid, pattern),
+    objects: (mapId) => ipcRenderer.invoke(IpcChannel.worldObjects, mapId),
+    objectDetails: (kind, guid) => ipcRenderer.invoke(IpcChannel.worldObjectDetails, kind, guid),
+    areas: (mapId) => ipcRenderer.invoke(IpcChannel.worldAreas, mapId),
+    spawnTemplate: (kind, entry) => ipcRenderer.invoke(IpcChannel.worldSpawnTemplate, kind, entry),
+    templateList: (kind, query, descending, offset, limit) =>
+      ipcRenderer.invoke(IpcChannel.worldTemplateList, kind, query, descending, offset, limit),
+    saveEdits: (edits) => ipcRenderer.invoke(IpcChannel.worldSaveEdits, edits),
+    deleteImpact: (deleted) => ipcRenderer.invoke(IpcChannel.worldDeleteImpact, deleted)
+  },
+  serverData: {
+    status: (mapId) => ipcRenderer.invoke(IpcChannel.serverDataStatus, mapId),
+    heights: (mapId, points, depth) => ipcRenderer.invoke(IpcChannel.serverDataHeights, mapId, points, depth),
+    path: (mapId, from, to, mode, step) => ipcRenderer.invoke(IpcChannel.serverDataPath, mapId, from, to, mode, step),
+    raycast: (mapId, a, b) => ipcRenderer.invoke(IpcChannel.serverDataRaycast, mapId, a, b),
+    navmesh: (mapId, gx, gy) => ipcRenderer.invoke(IpcChannel.serverDataNavmesh, mapId, gx, gy),
+    lineOfSight: (mapId, a, b) => ipcRenderer.invoke(IpcChannel.serverDataLineOfSight, mapId, a, b)
+  },
+  exportFolders: () => ipcRenderer.invoke(IpcChannel.exportFolders),
+  dialog: {
+    pickFolder: (title, defaultPath) => ipcRenderer.invoke(IpcChannel.pickFolder, title, defaultPath)
+  },
+  ...records,
+  lookups: {
+    resolve: (kind, ids) => ipcRenderer.invoke(IpcChannel.lookupResolve, kind, ids),
+    search: (kind, query) => ipcRenderer.invoke(IpcChannel.lookupSearch, kind, query)
+  },
+  dbcDatabase: {
+    status: () => ipcRenderer.invoke(IpcChannel.dbcDbStatus),
+    import: (options) => ipcRenderer.invoke(IpcChannel.dbcDbImport, options),
+    export: (options) => ipcRenderer.invoke(IpcChannel.dbcDbExport, options),
+    compare: (tables) => ipcRenderer.invoke(IpcChannel.dbcDbCompare, tables),
+    delete: () => ipcRenderer.invoke(IpcChannel.dbcDbDelete),
+    itemStatus: () => ipcRenderer.invoke(IpcChannel.dbcItemStatus),
+    syncItems: (options) => ipcRenderer.invoke(IpcChannel.dbcItemSync, options),
+    onJob: (callback) => {
+      const listener = (_e: IpcRendererEvent, job: DbcJob): void => callback(job)
+      ipcRenderer.on(IpcChannel.dbcJobChanged, listener)
+      return () => ipcRenderer.removeListener(IpcChannel.dbcJobChanged, listener)
+    }
+  },
+  plugins: {
+    list: () => ipcRenderer.invoke(IpcChannel.pluginList),
+    setEnabled: (id, on) => ipcRenderer.invoke(IpcChannel.pluginSetEnabled, id, on),
+    openFolder: (id) => ipcRenderer.invoke(IpcChannel.pluginOpenFolder, id),
+    create: (name, template) => ipcRenderer.invoke(IpcChannel.pluginCreate, name, template),
+    writeTypes: (id) => ipcRenderer.invoke(IpcChannel.pluginWriteTypes, id),
+    readData: (id) => ipcRenderer.invoke(IpcChannel.pluginReadData, id),
+    writeData: (id, value) => ipcRenderer.invoke(IpcChannel.pluginWriteData, id, value),
+    openWindow: (request) => ipcRenderer.invoke(IpcChannel.pluginOpenWindow, request),
+    emit: (event, data) => ipcRenderer.invoke(IpcChannel.pluginEmit, event, data),
+    onEvent: (callback) => {
+      const listener = (_e: IpcRendererEvent, event: string, data: unknown): void => callback(event, data)
+      ipcRenderer.on(IpcChannel.pluginEvent, listener)
+      return () => ipcRenderer.removeListener(IpcChannel.pluginEvent, listener)
+    },
+    check: (id) => ipcRenderer.invoke(IpcChannel.pluginCheck, id),
+    query: (request) => ipcRenderer.invoke(IpcChannel.pluginQuery, request),
+    querySets: () => ipcRenderer.invoke(IpcChannel.pluginQuerySets),
+    copyQuerySet: (id) => ipcRenderer.invoke(IpcChannel.pluginCopyQuerySet, id),
+    openQueryFolder: (id) => ipcRenderer.invoke(IpcChannel.pluginQueryFolder, id),
+    writeFile: (id, path, text) => ipcRenderer.invoke(IpcChannel.pluginWriteFile, id, path, text),
+    nodeStart: (id, restart) => ipcRenderer.invoke(IpcChannel.pluginNodeStart, id, restart),
+    nodeStop: (id) => ipcRenderer.invoke(IpcChannel.pluginNodeStop, id),
+    nodeCall: (id, name, args) => ipcRenderer.invoke(IpcChannel.pluginNodeCall, id, name, args),
+    devTools: () => ipcRenderer.invoke(IpcChannel.pluginDevTools),
+    onChanged: (callback) => {
+      const listener = (_e: IpcRendererEvent, id: string): void => callback(id)
+      ipcRenderer.on(IpcChannel.pluginChanged, listener)
+      return () => ipcRenderer.removeListener(IpcChannel.pluginChanged, listener)
+    }
+  },
+  recording: {
+    state: () => ipcRenderer.invoke(IpcChannel.recordingState),
+    start: () => ipcRenderer.invoke(IpcChannel.recordingStart),
+    stop: () => ipcRenderer.invoke(IpcChannel.recordingStop),
+    openFolder: (path) => ipcRenderer.invoke(IpcChannel.recordingOpenFolder, path),
+    onChange: (callback) => {
+      const listener = (_e: IpcRendererEvent, state: RecordingState): void => callback(state)
+      ipcRenderer.on(IpcChannel.recordingChanged, listener)
+      return () => ipcRenderer.removeListener(IpcChannel.recordingChanged, listener)
+    },
+    onCloseRequested: (callback) => {
+      const listener = (): void => callback()
+      ipcRenderer.on(IpcChannel.recordingCloseRequested, listener)
+      return () => ipcRenderer.removeListener(IpcChannel.recordingCloseRequested, listener)
+    }
+  },
+  queries: {
+    list: () => ipcRenderer.invoke(IpcChannel.queryList),
+    exportBuiltIn: (id) => ipcRenderer.invoke(IpcChannel.queryExport, id),
+    openFolder: () => ipcRenderer.invoke(IpcChannel.queryOpenFolder)
+  }
+}
+
+contextBridge.exposeInMainWorld('api', api)

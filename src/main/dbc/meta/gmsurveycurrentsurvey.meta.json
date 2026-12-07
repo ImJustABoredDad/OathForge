@@ -1,0 +1,14 @@
+{
+  "file": "GMSurveyCurrentSurvey.dbc",
+  "primaryKeys": ["langid"],
+  "sortOrder": [
+    {
+      "name": "langid",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "langid", "type": "int32" },
+    { "name": "gmsurvey_id", "type": "int32" }
+  ]
+}

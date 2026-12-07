@@ -1,0 +1,19 @@
+{
+  "file": "SpellItemEnchantmentCondition.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "lt_operand_type", "type": "int8", "count": 5 },
+    { "name": "lt_operand", "type": "int32", "count": 5 },
+    { "name": "operator", "type": "int8", "count": 5 },
+    { "name": "rt_operand_type", "type": "int8", "count": 5 },
+    { "name": "rt_operand", "type": "int32", "count": 5 },
+    { "name": "logic", "type": "int8", "count": 5 }
+  ]
+}

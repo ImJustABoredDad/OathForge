@@ -1,0 +1,17 @@
+{
+  "file": "VehicleUIIndSeat.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "vehicle_ui_indicator_id", "type": "int32" },
+    { "name": "virtual_seat_index", "type": "int32" },
+    { "name": "x_pos", "type": "float" },
+    { "name": "y_pos", "type": "float" }
+  ]
+}

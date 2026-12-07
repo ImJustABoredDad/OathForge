@@ -1,0 +1,36 @@
+{
+  "file": "SoundEntriesAdvanced.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "sound_entry_id", "type": "int32" },
+    { "name": "inner_radius2_d", "type": "float" },
+    { "name": "time_a", "type": "int32" },
+    { "name": "time_b", "type": "int32" },
+    { "name": "time_c", "type": "int32" },
+    { "name": "time_d", "type": "int32" },
+    { "name": "random_offset_range", "type": "int32" },
+    { "name": "usage", "type": "int32" },
+    { "name": "time_interval_min", "type": "int32" },
+    { "name": "time_interval_max", "type": "int32" },
+    { "name": "volume_slider_category", "type": "int32" },
+    { "name": "duck_to_sfx", "type": "float" },
+    { "name": "duck_to_music", "type": "float" },
+    { "name": "duck_to_ambience", "type": "float" },
+    { "name": "inner_radius_of_influence", "type": "float" },
+    { "name": "outer_radius_of_influence", "type": "float" },
+    { "name": "time_to_duck", "type": "int32" },
+    { "name": "time_to_unduck", "type": "int32" },
+    { "name": "inside_angle", "type": "float" },
+    { "name": "outside_angle", "type": "float" },
+    { "name": "outside_volume", "type": "float" },
+    { "name": "outer_radius2_d", "type": "float" },
+    { "name": "name", "type": "string" }
+  ]
+}

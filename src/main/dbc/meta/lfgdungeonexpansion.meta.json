@@ -1,0 +1,15 @@
+{
+  "file": "LFGDungeonExpansion.dbc",
+  "primaryKeys": [],
+  "uniqueKeys": [["id"]],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "lfg_id", "type": "int32" },
+    { "name": "expansion_level", "type": "int32" },
+    { "name": "random_id", "type": "int32" },
+    { "name": "hard_level_min", "type": "int32" },
+    { "name": "hard_level_max", "type": "int32" },
+    { "name": "target_level_min", "type": "int32" },
+    { "name": "target_level_max", "type": "int32" }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "file": "LiquidType.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "name", "type": "string" },
+    { "name": "flags", "type": "int32" },
+    { "name": "sound_bank", "type": "int32" },
+    { "name": "sound_id", "type": "int32" },
+    { "name": "spell_id", "type": "int32" },
+    { "name": "max_darken_depth", "type": "float" },
+    { "name": "fog_darken_intensity", "type": "float" },
+    { "name": "amb_darken_intensity", "type": "float" },
+    { "name": "dir_darken_intensity", "type": "float" },
+    { "name": "light_id", "type": "int32" },
+    { "name": "particle_scale", "type": "float" },
+    { "name": "particle_movement", "type": "int32" },
+    { "name": "particle_tex_slots", "type": "int32" },
+    { "name": "material_id", "type": "int32" },
+    { "name": "texture", "type": "string", "count": 6 },
+    { "name": "color", "type": "int32", "count": 2 },
+    { "name": "float", "type": "float", "count": 18 },
+    { "name": "int", "type": "int32", "count": 4 }
+  ]
+}

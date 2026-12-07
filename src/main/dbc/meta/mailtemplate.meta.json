@@ -1,0 +1,15 @@
+{
+  "file": "MailTemplate.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "subject", "type": "Loc" },
+    { "name": "body", "type": "Loc" }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "file": "DurabilityCosts.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "weapon_sub_class_cost", "type": "int32", "count": 21 },
+    { "name": "armor_sub_class_cost", "type": "int32", "count": 8 }
+  ]
+}

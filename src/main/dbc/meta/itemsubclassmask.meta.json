@@ -1,0 +1,9 @@
+{
+  "file": "ItemSubClassMask.dbc",
+  "primaryKeys": [],
+  "fields": [
+    { "name": "class_id", "type": "int32" },
+    { "name": "mask", "type": "int32" },
+    { "name": "name", "type": "Loc" }
+  ]
+}

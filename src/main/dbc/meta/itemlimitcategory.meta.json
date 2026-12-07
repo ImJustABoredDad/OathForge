@@ -1,0 +1,16 @@
+{
+  "file": "ItemLimitCategory.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "name", "type": "Loc" },
+    { "name": "quantity", "type": "int32" },
+    { "name": "flags", "type": "int32" }
+  ]
+}

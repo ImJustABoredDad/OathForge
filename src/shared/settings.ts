@@ -1,0 +1,363 @@
+/**
+ * Every setting the app has. All of it is stored in one file, settings.json, in the
+ * app's data folder (%APPDATA%\Oath Forge). To add a setting: add it to the right
+ * section here and give it a default below. Values missing from the file, or of the
+ * wrong type, fall back to these defaults.
+ */
+
+export interface MySqlSettings {
+  host: string
+  port: number
+  user: string
+  /** Kept in memory as plain text; written to the file encrypted (see SettingsStore). */
+  password: string
+  authDatabase: string
+  worldDatabase: string
+  charactersDatabase: string
+  /** Database the DBC page imports DBC files into (one table per file). */
+  dbcDatabase: string
+  /**
+   * The SQL the app runs: the built-in set (TrinityCore 3.3.5) or a .sql file in
+   * %APPDATA%\Oath Forge\queries for another server's schema (see QueryCatalog).
+   */
+  querySet: string
+}
+
+/** Where the app's exports go (see main/exports.ts). */
+export interface ExportSettings {
+  /**
+   * The main Exports folder, with Sessions and DBC inside. Empty: an Exports folder next to
+   * Oath Forge (Documents\Oath Forge\Exports when that can't be written).
+   */
+  path: string
+}
+
+export interface ClientDataSettings {
+  /** Folder with the extracted .dbc files (Faction.dbc, Spell.dbc…). Empty = not set. */
+  dbcPath: string
+  /** Export DBC files to dbcExportPath instead of the DBC folder inside the main Exports folder. */
+  customDbcExport: boolean
+  /** Folder the DBC page exports DBC files to, when customDbcExport is on. */
+  dbcExportPath: string
+  /** The WoW 3.3.5 client folder (with Data*.MPQ), for models, textures and icons. Empty = not set. */
+  clientPath: string
+  /**
+   * Read the server's maps, vmaps and mmaps (ground heights, collision and navigation on the Map
+   * page) from the three folders below. Off: the maps, vmaps and mmaps folders next to the DBC
+   * folder (its parent, the server's Data folder).
+   */
+  customServerData: boolean
+  /** The folders, when customServerData is on. An empty one uses the default place for that kind. */
+  mapsPath: string
+  vmapsPath: string
+  mmapsPath: string
+  /** Delete the client's Cache folder each time WoW is launched from the sidebar. */
+  clearCacheOnLaunch: boolean
+  /** Close a WoW already running from the client folder before launching a new one. */
+  closeRunningOnLaunch: boolean
+}
+
+/** The 3D view on the Creatures and Items pages. */
+export interface ModelViewSettings {
+  /** Shown next to the editor. */
+  visible: boolean
+  /** Who wears armor shown on the Items page: ChrRaces id, 0 male / 1 female. */
+  race: number
+  gender: number
+  /** Turns the model slowly. */
+  rotate: boolean
+}
+
+/** Sort order of a record list (Creatures, Items…). sortBy is one of that list's sort keys. */
+export interface ListSortSettings {
+  sortBy: string
+  descending: boolean
+}
+
+export interface LootPageSettings {
+  /** The loot table tab that was open last (a LootTableId). */
+  table: string
+}
+
+/** The Noteworthy page (internal id `other`): tables that don't need a page of their own. */
+export interface OtherPageSettings {
+  /** The tab that was open last (OTHER_TABS id). */
+  tab: string
+}
+
+/** The Titles page's Preview tab: the player shown wearing the title. */
+export interface TitlePreviewSettings {
+  name: string
+  guild: string
+  /** 0 male, 1 female. */
+  gender: number
+  /** Name plate colour (CSS). */
+  color: string
+}
+
+export interface DbcPageSettings {
+  /** The DBC page tab that was open last. */
+  tab: string
+  /** Item sync: also overwrite items whose Item.dbc values differ from item_template. */
+  updateDifferentItems: boolean
+  /** Export only tables that changed since they were last exported. */
+  onlyChanged: boolean
+}
+
+/** The Display ID Finder page. */
+export interface DisplayFinderSettings {
+  /** Which list was open last. */
+  kind: 'creature' | 'item' | 'gameobject' | 'wmo' | 'spell'
+}
+
+/** The Map page. */
+export interface MapViewSettings {
+  /** Map.dbc id of the map open last; opened again next time (map 1 when there is none). */
+  mapId: number
+  /** The camera per map id, where it was left: [x, y, z, yaw, pitch] (render coordinates, degrees). */
+  cameras: Record<string, number[]>
+  /** How far terrain and models are drawn, in yards (Noggit's view distance). */
+  viewDistance: number
+  /** Camera speed in yards per second (Noggit's move_speed; O halves it, P doubles it). */
+  moveSpeed: number
+  /** Swaps up and down for mouse look (Noggit's I key). */
+  invertMouse: boolean
+  /** Creatures and game objects from the world database (a waypoint path shows only for the selected creature). */
+  showCreatures: boolean
+  showObjects: boolean
+  /** Names over the nearest creatures and objects. */
+  showNames: boolean
+  /** Every waypoint path (the Waypoints layer); off unless turned on. */
+  showPaths: boolean
+  /** The server's navigation mesh over the terrain (needs the Data folder's mmaps); off unless turned on. */
+  showNavmesh: boolean
+  /** Game events: only the spawns of the events running now (off: as with no event running). */
+  gameEvents: boolean
+  /** The sun and ambient light on surfaces (the Lighting layer); off: surfaces are drawn as their textures. */
+  lighting: boolean
+  /** The baked shadows of the terrain and buildings (the Shadows layer). */
+  shadows: boolean
+  /** Time of day the map's lights are shown at, minutes since midnight (0–1439). */
+  timeOfDay: number
+  /** Warn on Save when deleted spawns have data that goes with them (until "Don't ask again"). */
+  warnDeleteData: boolean
+  /** The spawn panel (creature and object lists) is open. */
+  spawnPanelOpen: boolean
+  /** Width of the spawn panel, px (dragged on its edge). */
+  trayWidth: number
+  /** The info panel's sections that are folded, by name. */
+  foldedSections: string[]
+  /** What is drawn besides the terrain. */
+  showModels: boolean
+  showWmos: boolean
+  showWater: boolean
+  fog: boolean
+}
+
+/** Plugins (folders in the Plugins folder next to Oath Forge). */
+export interface PluginSettings {
+  /** The ids of the plugins that are turned on. */
+  enabled: string[]
+  /** Ask before turning a plugin on (until "Don't ask again"). */
+  warnOnEnable: boolean
+}
+
+/** How the app looks: dark or light, and the colour of buttons, links and selections. */
+export interface AppearanceSettings {
+  theme: 'dark' | 'light'
+  /** The accent colour as #rrggbb. Independent of the theme. */
+  accentColor: string
+}
+
+export const DEFAULT_ACCENT_COLOR = '#f28c28'
+
+/** Which query set each plugin uses (plugin id → set id). A plugin that isn't listed uses its default set. */
+export interface PluginQuerySettings {
+  selected: Record<string, string>
+}
+
+export interface WindowSettings {
+  /** null until the window has been moved or closed once; the OS then picks a position. */
+  x: number | null
+  y: number | null
+  width: number
+  height: number
+  maximized: boolean
+}
+
+export interface Settings {
+  mysql: MySqlSettings
+  clientData: ClientDataSettings
+  exports: ExportSettings
+  appearance: AppearanceSettings
+  creatureList: ListSortSettings
+  itemList: ListSortSettings
+  gameobjectList: ListSortSettings
+  lootList: ListSortSettings
+  questList: ListSortSettings
+  lootPage: LootPageSettings
+  otherPage: OtherPageSettings
+  npcTextList: ListSortSettings
+  vendorList: ListSortSettings
+  titleList: ListSortSettings
+  professionList: ListSortSettings
+  spellList: ListSortSettings
+  titlePreview: TitlePreviewSettings
+  dbcPage: DbcPageSettings
+  modelView: ModelViewSettings
+  displayList: ListSortSettings
+  displayFinder: DisplayFinderSettings
+  mapView: MapViewSettings
+  plugins: PluginSettings
+  pluginQueries: PluginQuerySettings
+  window: WindowSettings
+}
+
+export type SettingsSection = keyof Settings
+
+export const defaultSettings: Settings = {
+  mysql: {
+    host: '127.0.0.1',
+    port: 3306,
+    user: 'root',
+    password: '',
+    authDatabase: 'auth',
+    worldDatabase: 'world',
+    charactersDatabase: 'characters',
+    dbcDatabase: 'dbc',
+    querySet: 'trinitycore-3.3.5'
+  },
+  exports: { path: '' },
+  appearance: { theme: 'dark', accentColor: DEFAULT_ACCENT_COLOR },
+  clientData: {
+    dbcPath: '',
+    customDbcExport: false,
+    dbcExportPath: '',
+    clientPath: '',
+    customServerData: false,
+    mapsPath: '',
+    vmapsPath: '',
+    mmapsPath: '',
+    clearCacheOnLaunch: false,
+    closeRunningOnLaunch: false
+  },
+  creatureList: {
+    sortBy: 'entry',
+    descending: false
+  },
+  itemList: {
+    sortBy: 'entry',
+    descending: false
+  },
+  gameobjectList: {
+    sortBy: 'entry',
+    descending: false
+  },
+  lootList: {
+    sortBy: 'entry',
+    descending: false
+  },
+  questList: {
+    sortBy: 'entry',
+    descending: false
+  },
+  otherPage: {
+    tab: 'npc-text'
+  },
+  npcTextList: {
+    sortBy: 'entry',
+    descending: false
+  },
+  vendorList: {
+    sortBy: 'entry',
+    descending: false
+  },
+  titleList: {
+    sortBy: 'entry',
+    descending: false
+  },
+  professionList: {
+    sortBy: 'entry',
+    descending: false
+  },
+  spellList: {
+    sortBy: 'entry',
+    descending: false
+  },
+  titlePreview: {
+    name: 'Arthas',
+    guild: '',
+    gender: 0,
+    color: '#4f9dff'
+  },
+  lootPage: {
+    table: 'creature'
+  },
+  dbcPage: {
+    tab: 'import-export',
+    onlyChanged: false,
+    updateDifferentItems: true
+  },
+  modelView: {
+    visible: true,
+    race: 1,
+    gender: 0,
+    rotate: false
+  },
+  displayList: {
+    sortBy: 'entry',
+    descending: false
+  },
+  displayFinder: {
+    kind: 'creature'
+  },
+  mapView: {
+    mapId: 1,
+    cameras: {},
+    viewDistance: 2000,
+    moveSpeed: 200.6,
+    invertMouse: false,
+    showCreatures: true,
+    showObjects: true,
+    showNames: true,
+    showPaths: false,
+    showNavmesh: false,
+    gameEvents: true,
+    lighting: true,
+    shadows: true,
+    timeOfDay: 725,
+    warnDeleteData: true,
+    spawnPanelOpen: true,
+    trayWidth: 312,
+    foldedSections: [],
+    showModels: true,
+    showWmos: true,
+    showWater: true,
+    fog: true
+  },
+  plugins: {
+    enabled: [],
+    warnOnEnable: true
+  },
+  pluginQueries: { selected: {} },
+  window: {
+    x: null,
+    y: null,
+    width: 1400,
+    height: 900,
+    maximized: false
+  }
+}
+
+/** The DBC export folder the user set, or '' when exports go to the Exports folder's DBC folder. */
+export function dbcExportFolder(c: Pick<ClientDataSettings, 'customDbcExport' | 'dbcExportPath'>): string {
+  return c.customDbcExport ? c.dbcExportPath.trim() : ''
+}
+
+/** The appearance with a theme and colour that are valid: anything else becomes the default. */
+export function normalizeAppearance(a: AppearanceSettings): AppearanceSettings {
+  return {
+    theme: a.theme === 'light' ? 'light' : 'dark',
+    accentColor: /^#[0-9a-f]{6}$/i.test(a.accentColor) ? a.accentColor.toLowerCase() : DEFAULT_ACCENT_COLOR
+  }
+}

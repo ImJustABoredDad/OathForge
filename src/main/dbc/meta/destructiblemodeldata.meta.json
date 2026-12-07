@@ -1,0 +1,31 @@
+{
+  "file": "DestructibleModelData.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "state0_impact_effect_doodad_set", "type": "int32" },
+    { "name": "state0_ambient_doodad_set", "type": "int32" },
+    { "name": "state1_wmo", "type": "int32" },
+    { "name": "state1_destruction_doodad_set", "type": "int32" },
+    { "name": "state1_impact_effect_doodad_set", "type": "int32" },
+    { "name": "state1_ambient_doodad_set", "type": "int32" },
+    { "name": "state2_wmo", "type": "int32" },
+    { "name": "state2_destruction_doodad_set", "type": "int32" },
+    { "name": "state2_impact_effect_doodad_set", "type": "int32" },
+    { "name": "state2_ambient_doodad_set", "type": "int32" },
+    { "name": "state3_wmo", "type": "int32" },
+    { "name": "state3_init_doodad_set", "type": "int32" },
+    { "name": "state3_ambient_doodad_set", "type": "int32" },
+    { "name": "eject_direction", "type": "int32" },
+    { "name": "repair_ground_fx", "type": "int32" },
+    { "name": "do_not_highlight", "type": "int32" },
+    { "name": "heal_effect", "type": "int32" },
+    { "name": "heal_effect_speed", "type": "int32" }
+  ]
+}

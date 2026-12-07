@@ -1,0 +1,14 @@
+{
+  "file": "SoundAmbience.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "ambience_id", "type": "int32", "count": 2 }
+  ]
+}

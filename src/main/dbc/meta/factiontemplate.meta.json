@@ -1,0 +1,20 @@
+{
+  "file": "FactionTemplate.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "faction", "type": "int32" },
+    { "name": "flags", "type": "int32" },
+    { "name": "faction_group", "type": "int32" },
+    { "name": "friend_group", "type": "int32" },
+    { "name": "enemy_group", "type": "int32" },
+    { "name": "enemies", "type": "int32", "count": 4 },
+    { "name": "friend", "type": "int32", "count": 4 }
+  ]
+}

@@ -1,0 +1,158 @@
+/* Theme colours, sizes and element defaults. Change the look of the whole app here. */
+
+:root {
+  color-scheme: dark;
+  --bg: #17181c;
+  --bg-sidebar: #1b1c21;
+  --bg-panel: #1f2126;
+  --bg-header: #23262c;
+  --bg-input: #131417;
+  --bg-hover: #2a2d34;
+  --bg-active: color-mix(in srgb, var(--accent) 16%, var(--bg-panel));
+  --bg-button: #2a2d34;
+  --bg-button-hover: #343841;
+  --bg-chip: #262a31;
+  --border: #30333a;
+  --border-focus: var(--accent-hover);
+  --text: #dfe1e6;
+  --text-muted: #8a8f9a;
+  /* The accent is set from Settings → Appearance (lib/theme.ts); these are the defaults. */
+  --accent: #f28c28;
+  --accent-hover: #ffa24d;
+  --accent-text: #ffa24d; /* the accent as text on the page background */
+  --accent-contrast: #1b1208; /* text on a button filled with the accent */
+  --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
+  --ok: #4fbf7a;
+  --error: #f0616b;
+  --warn: #e0b050;
+  --text-faint: #5e636d;
+  --row-line: #262930;
+  --row-hover: #22252b;
+  --recess: #1e2126;
+  --error-line: #5e2a30;
+  --warn-line: #5a4a26;
+  --quality-1: #f0f0f0;
+  --level-orange: #ff9a3c;
+  --level-yellow: #e8d44d;
+  --level-green: #5fcf6f;
+  --level-grey: #9aa0aa;
+
+  --radius: 4px;
+  --control-h: 28px;
+  --gap: 12px;
+
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-size: 13px;
+}
+
+/* Light theme: only the surfaces and text change; the accent colour is the user's own. */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f3f4f6;
+  --bg-sidebar: #e9ebef;
+  --bg-panel: #ffffff;
+  --bg-header: #e4e7ec;
+  --bg-input: #ffffff;
+  --bg-hover: #e3e6eb;
+  --bg-button: #e7e9ee;
+  --bg-button-hover: #d9dde4;
+  --bg-chip: #e6e8ed;
+  --border: #ccd1d9;
+  --text: #1f2430;
+  --text-muted: #5f6673;
+  --ok: #1f8a4c;
+  --error: #c92a35;
+  --warn: #a96a00;
+  --text-faint: #8a909c;
+  --row-line: #e1e4ea;
+  --row-hover: #eef0f4;
+  --recess: #f0f2f5;
+  --error-line: #e6a9ae;
+  --warn-line: #e3c98e;
+  --quality-1: #3a3f4a;
+  --level-orange: #c25f00;
+  --level-yellow: #8a7400;
+  --level-green: #1f8a3a;
+  --level-grey: #6b7280;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+}
+
+h1 {
+  margin: 0 6px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+code {
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  background: var(--bg-chip);
+  padding: 2px 6px;
+  border-radius: var(--radius);
+}
+
+.icon {
+  flex-shrink: 0;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.muted {
+  color: var(--text-muted);
+  margin: 0;
+}
+
+p {
+  margin: 0;
+}
+
+/* The hidden attribute wins over display rules (flex callouts, grids…). */
+[hidden] {
+  display: none !important;
+}
+
+/* Item quality colours are made for dark backgrounds; on the light theme they are darker. */
+:root[data-theme='light'] .quality-0 {
+  color: #7d7d7d;
+}
+
+:root[data-theme='light'] .quality-2 {
+  color: #138a00;
+}
+
+:root[data-theme='light'] .quality-3 {
+  color: #0a62c9;
+}
+
+:root[data-theme='light'] .quality-4 {
+  color: #8a30d6;
+}
+
+:root[data-theme='light'] .quality-5 {
+  color: #c25f00;
+}
+
+:root[data-theme='light'] .quality-6,
+:root[data-theme='light'] .quality-7 {
+  color: #8f7420;
+}

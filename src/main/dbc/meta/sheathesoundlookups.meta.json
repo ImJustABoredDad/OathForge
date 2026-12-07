@@ -1,0 +1,19 @@
+{
+  "file": "SheatheSoundLookups.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "class_id", "type": "int32" },
+    { "name": "subclass_id", "type": "int32" },
+    { "name": "material", "type": "int32" },
+    { "name": "check_material", "type": "int32" },
+    { "name": "sheathe_sound", "type": "int32" },
+    { "name": "unsheathe_sound", "type": "int32" }
+  ]
+}

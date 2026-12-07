@@ -1,0 +1,188 @@
+import type { Dispose } from '@shared/plugin-api'
+import { unsavedChangesModal } from './components/modal'
+import { confirmCloseWhileRecording, recordButton } from './components/record-button'
+import { loadIndexes } from './data/indexes'
+import { createSidebar } from './layout/sidebar'
+import { errorMessage } from './lib/dom'
+import { setNavigator, type PageArgs } from './lib/navigation'
+import { applyAppearance } from './lib/theme'
+import { pages, type PageDef, type PageInstance } from './pages'
+import { loadPlugins, pluginStates, runningPlugins, watchPlugins } from './plugins/loader'
+import {
+  clearSlots,
+  fillSlot,
+  findView,
+  onPagesChanged,
+  pageOpened,
+  pluginPageDefs,
+  setCurrentPage
+} from './plugins/registry'
+
+// The saved theme and accent colour, before anything else draws (this window and plugin windows).
+void window.api.settings.get().then((s) => applyAppearance(s.appearance))
+
+const sidebarRoot = document.getElementById('sidebar') as HTMLElement
+const pageRoot = document.getElementById('page') as HTMLElement
+
+/** The app's pages with the plugins' pages before the bottom-pinned ones (Settings). */
+function allPages(): PageDef[] {
+  return [...pages.filter((p) => !p.bottom), ...pluginPageDefs(), ...pages.filter((p) => p.bottom)]
+}
+
+let currentId = ''
+let currentArgs: PageArgs | undefined
+let current: PageInstance = {}
+let pageCleanups: Dispose[] = []
+
+/** Draws a page into the content area, then lets plugins add to it. */
+async function show(id: string, render: PageDef['render'], args?: PageArgs): Promise<void> {
+  closeCurrent()
+  currentId = id
+  currentArgs = args
+  // Before drawing, so the page (and plugins' editor hooks on it) know which page it is.
+  setCurrentPage(id)
+  try {
+    current = (await render(pageRoot, args)) ?? {}
+  } catch (err) {
+    pageRoot.textContent = `Could not open this page: ${errorMessage(err)}`
+  }
+  decorate()
+}
+
+/** Lets plugins add to the open page: its header slot and their page-open handlers. */
+function decorate(): void {
+  pageCleanups.forEach((fn) => fn())
+  pageRoot.querySelector(':scope > .page-header > .plugin-slot')?.remove()
+  const header = pageRoot.querySelector(':scope > .page-header')
+  header?.append(fillSlot('page.header', { pageId: currentId }, 'page.header'))
+  // The Record button, last: the top right of every page.
+  if (header && !header.querySelector(':scope > .record-btn')) header.append(recordButton())
+  else if (header) header.append(header.querySelector(':scope > .record-btn')!)
+  pageCleanups = pageOpened(currentId, pageRoot)
+}
+
+function closeCurrent(): void {
+  current.dispose?.()
+  current = {}
+  pageCleanups.forEach((fn) => fn())
+  pageCleanups = []
+  clearSlots(['sidebar.bottom'])
+}
+
+// Closing the window with unsaved changes: cancel the close, ask (Save / Discard / Cancel),
+// then close for real.
+let closing = false
+window.addEventListener('beforeunload', (e) => {
+  if (closing || !current.isDirty?.()) return
+  e.preventDefault()
+  e.returnValue = false
+  const ask = current.canLeave ? current.canLeave() : unsavedChangesModal('The open page').then((c) => c === 'discard')
+  void ask.then((ok) => {
+    if (!ok) return
+    closing = true
+    window.close()
+  })
+})
+
+// Closing the main window while a session is recorded: main keeps it open and asks here. Once
+// stopped (and written), it closes (the unsaved-changes check above still runs).
+let askingToStop = false
+window.api.recording.onCloseRequested(() => {
+  if (askingToStop) return
+  askingToStop = true
+  void confirmCloseWhileRecording().then((ok) => {
+    askingToStop = false
+    if (ok) window.close()
+  })
+})
+
+// A window of its own (api.ui.openWindow): "#window=view:<plugin>/<view>&args=…" or "page:<id>".
+const params = new URLSearchParams(location.hash.slice(1))
+const target = params.get('window')
+if (target) void openWindowContent(target, params.get('args'))
+else openMainWindow()
+
+function openMainWindow(): void {
+  const sidebar = createSidebar(sidebarRoot, allPages, (id) => void openPage(id))
+  setNavigator((id, args) => void openPage(id, args))
+
+  async function openPage(id: string, args?: PageArgs): Promise<void> {
+    const page = allPages().find((p) => p.id === id)
+    // A plugin's menu item: runs its function, the open page stays.
+    if (page?.action) {
+      page.action(args)
+      return
+    }
+    // The open page again, with a record to open: it's opened afresh.
+    if (!page || (id === currentId && !args)) return
+    if (current.canLeave && !(await current.canLeave())) return
+    sidebar.setActive(id)
+    await show(id, page.render, args)
+  }
+
+  onPagesChanged(() => {
+    sidebar.refresh()
+    // A plugin page that was open went away with its plugin (unless it's back soon: a reload).
+    if (currentId && !allPages().some((p) => p.id === currentId))
+      setTimeout(() => {
+        if (!allPages().some((p) => p.id === currentId)) void openPage('map')
+      }, 1000)
+  })
+
+  // Load the lists (creatures, items) in the background as soon as the app opens.
+  loadIndexes()
+  void openPage('map')
+  // Plugins start after the first page has drawn, and can be turned on, off and reloaded at any
+  // time: the open page is drawn again with their additions (editor tabs, buttons…) when it has
+  // no unsaved changes; otherwise (and on the Editor, which is slow to draw) only its header slot
+  // and page-open handlers run again.
+  let running = ''
+  watchPlugins(() => {
+    const now = runningPlugins()
+      .map((id) => `${id}:${pluginStates().find((s) => s.info.id === id)?.runs}`)
+      .join()
+    if (now === running) return
+    running = now
+    const page = allPages().find((p) => p.id === currentId)
+    if (page && currentId !== 'map' && currentId !== 'plugins' && !page.action && !current.isDirty?.())
+      void show(currentId, page.render, currentArgs)
+    else decorate()
+  })
+  void loadPlugins().then(() => sidebar.refresh())
+}
+
+async function openWindowContent(target: string, rawArgs: string | null): Promise<void> {
+  document.body.classList.add('popup-window')
+  sidebarRoot.hidden = true
+  let args: PageArgs = {}
+  try {
+    args = rawArgs ? (JSON.parse(rawArgs) as PageArgs) : {}
+  } catch {
+    // Unreadable args: opened without.
+  }
+  if (target.startsWith('page:')) {
+    const id = target.slice(5)
+    // Pages navigate inside the window.
+    setNavigator((next, nextArgs) => {
+      const page = allPages().find((p) => p.id === next)
+      if (page) void show(next, page.render, nextArgs)
+    })
+    await loadPlugins() // the page may be a plugin's
+    const page = allPages().find((p) => p.id === id)
+    if (!page) {
+      pageRoot.textContent = `There is no page "${id}".`
+      return
+    }
+    if (page.id !== 'map') loadIndexes()
+    await show(id, page.render, args)
+    return
+  }
+  const key = target.slice(5) // view:<plugin>/<view>
+  await loadPlugins()
+  const view = findView(key)
+  if (!view) {
+    pageRoot.textContent = `The view "${key}" isn't there: is its plugin turned on?`
+    return
+  }
+  await show(`view:${key}`, view.render, args)
+}

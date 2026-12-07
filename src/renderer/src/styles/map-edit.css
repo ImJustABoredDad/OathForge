@@ -1,0 +1,640 @@
+/* Map page editing: zone and area lists, the mode toolbar, the tool hint and the editable panel sections. */
+
+.map-zone-select,
+.map-area-select {
+  width: 170px;
+  flex-shrink: 1;
+  min-width: 110px;
+}
+
+.map-changes {
+  color: var(--warn);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* ── Toolbar (top left of the view, horizontal) ─────────────────────────────────── */
+
+/* Room the entity tray takes on the left (its button folded, the tray open), plus a gap. */
+.map-body {
+  --tray-room: 48px;
+}
+
+.map-body.spawns-open {
+  --tray-room: calc(var(--tray-width, 312px) + 4px);
+}
+
+.map-toolbar {
+  position: absolute;
+  left: calc(8px + var(--tray-room));
+  top: 8px;
+  display: flex;
+  flex-direction: row;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-panel);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  z-index: 10;
+}
+
+.map-tool {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.map-tool:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.map-tool.active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.map-toolbar-sep {
+  width: 1px;
+  margin: 4px 2px;
+  background: var(--border);
+}
+
+.map-toolbar-sep:has(+ .map-tool[hidden]) {
+  display: none;
+}
+
+.map-hint {
+  position: absolute;
+  left: 50%;
+  top: 8px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 520px);
+  padding: 5px 12px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  z-index: 9;
+}
+
+.map-body.placing .world-canvas {
+  cursor: crosshair;
+}
+
+/* ── Editable panel sections ────────────────────────────────────── */
+
+.map-edit-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.map-edit-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.map-edit-badge {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: rgba(224, 176, 80, 0.16);
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.map-edit-warning {
+  color: var(--warn);
+}
+
+.map-edit-fields {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+}
+
+.map-edit-fields dt {
+  color: var(--text-muted);
+}
+
+.map-edit-fields dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.map-edit-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.map-edit-xyz {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.map-edit-waypoints td {
+  padding: 2px 3px;
+}
+
+.map-edit-waypoints .map-edit-input {
+  height: 24px;
+  padding: 0 4px;
+  font-size: 12px;
+}
+
+.map-edit-waypoints td:nth-child(2) .map-edit-input,
+.map-edit-waypoints td:nth-child(3) .map-edit-input,
+.map-edit-waypoints td:nth-child(4) .map-edit-input {
+  width: 68px;
+}
+
+.map-edit-waypoints td:nth-child(5) .map-edit-input {
+  width: 58px;
+}
+
+.map-edit-waypoints td:nth-child(7) .map-edit-input {
+  width: 48px;
+}
+
+.map-edit-waypoints select.map-edit-input {
+  width: 72px;
+}
+
+.map-edit-index {
+  cursor: pointer;
+  color: var(--text-muted);
+}
+
+.map-edit-waypoints tbody tr {
+  cursor: default;
+}
+
+.map-edit-waypoints .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.map-info.editing {
+  width: 540px;
+}
+
+/* ── Layer bar (top right of the view; it never moves) ───────────── */
+
+.map-layerbar {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-panel);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  z-index: 12;
+}
+
+.map-layer {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-muted);
+  opacity: 0.5;
+  cursor: pointer;
+}
+
+.map-layer:hover {
+  background: var(--bg-hover);
+  opacity: 1;
+}
+
+.map-layer.active {
+  background: var(--accent-soft);
+  color: var(--text);
+  opacity: 1;
+}
+
+.map-layerbar-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: var(--border);
+}
+
+.map-layerbar .map-distance {
+  width: 100px;
+  height: 32px;
+}
+
+/* The info panel, help and history sit under the layer bar, above the position box. */
+.map-body .map-info,
+.map-body .map-popover {
+  top: 56px;
+  right: 8px;
+  max-height: calc(100% - 130px);
+}
+
+/* The camera position and stats: bottom right. */
+.map-body .map-status {
+  left: auto;
+  right: 8px;
+  text-align: right;
+  align-items: flex-end;
+}
+
+/* ── Action history ─────────────────────────────────────────────── */
+
+.map-history {
+  width: 320px;
+}
+
+.map-history-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.map-history-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.map-history-row:hover {
+  background: var(--bg-hover);
+}
+
+.map-history-row.undone {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.map-history-row.current {
+  background: var(--accent-soft);
+}
+
+/* ── Entity tray (left edge, the whole height; the toolbar sits right of it) ──────────────── */
+
+.map-tray {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  pointer-events: none;
+  z-index: 11;
+}
+
+.map-tray > * {
+  pointer-events: auto;
+}
+
+/* Open, the tray is flush with the view's top, left and bottom edges. */
+.map-tray.open {
+  top: 0;
+  left: 0;
+  bottom: 0;
+}
+
+/* Folded: one button, sized like the toolbar (a 32px button in 3px of padding). */
+.map-tray-unfold {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+}
+
+.map-tray-unfold:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.map-tray-inner {
+  display: none;
+  flex-direction: column;
+  position: relative;
+  width: var(--tray-width, 312px);
+  flex: 1;
+  min-height: 0;
+  border-width: 0 1px 0 0;
+  border-radius: 0;
+  background: var(--bg-panel);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.map-tray.open .map-tray-unfold {
+  display: none;
+}
+
+.map-tray.open .map-tray-inner {
+  display: flex;
+}
+
+.map-tray-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 4px 0 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.map-tray-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.map-tray-tab:hover {
+  color: var(--text);
+}
+
+.map-tray-tab.active {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.map-tray-find {
+  display: flex;
+  gap: 4px;
+  padding: 8px;
+}
+
+.map-tray-search-wrap {
+  position: relative;
+  flex: 1;
+}
+
+.map-tray-find-icon {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.map-tray-search {
+  width: 100%;
+  height: 28px;
+  padding-left: 28px;
+}
+
+.map-tray-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 8px;
+}
+
+.map-tray-grid {
+  display: grid;
+  /* As many previews per row as fit: dragging the tray's edge wider adds columns. */
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 6px;
+}
+
+/* The tray's right edge: drag to make it wider or narrower. */
+.map-tray-resize {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 2;
+}
+
+.map-tray-resize:hover,
+.map-tray-resize.dragging {
+  background: var(--accent);
+  opacity: 0.6;
+}
+
+.map-tray-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  cursor: grab;
+  user-select: none;
+}
+
+.map-tray-tile:hover {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.map-tray-tile.dragging {
+  opacity: 0.5;
+}
+
+.map-tray-thumb {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  color: var(--text-muted);
+}
+
+.map-tray-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.map-tray-none {
+  font-size: 22px;
+  opacity: 0.35;
+}
+
+.map-tray-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.map-tray-entry {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-tray-more {
+  display: grid;
+  place-items: center;
+  min-height: 24px;
+  color: var(--text-muted);
+}
+
+.map-tray-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+
+/* The hidden viewer that draws the tray's thumbnails. */
+.map-thumb-host {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 192px;
+  height: 192px;
+  pointer-events: none;
+}
+
+.map-thumb-host .model-view {
+  width: 100%;
+  height: 100%;
+}
+
+.map-tray-head {
+  align-items: stretch;
+  height: 38px;
+  padding: 0 4px;
+}
+
+.map-tray-head .map-tray-tab {
+  height: auto;
+}
+
+/* The fold button: centred in the tab row, clear of the underline. */
+.map-tray-fold {
+  align-self: center;
+  width: 28px;
+  height: 28px;
+}
+
+/* ── Status bar (bottom of the view, right of the tray) ─────────── */
+
+.map-body .map-status {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-width: none;
+  height: 30px;
+  padding: 0 4px 0 12px;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--bg-panel);
+  text-align: left;
+  z-index: 10;
+}
+
+.map-body.spawns-open .map-status {
+  left: 312px;
+}
+
+.map-status-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border);
+}
+
+.map-status .map-status-line {
+  min-width: 0;
+}
+
+.map-status-copy {
+  flex-shrink: 0;
+  height: 24px;
+}
+
+/* The tray stops at the status bar when folded; open, it runs the whole height. */
+.map-body .map-info,
+.map-body .map-popover {
+  max-height: calc(100% - 56px - 40px);
+}
+
+.map-layerbar .map-layer[disabled] {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* ── Time of day ───────────────────────────────────────────────── */
+.map-layer.map-time-btn {
+  opacity: 1;
+  display: flex;
+  gap: 6px;
+  width: auto;
+  padding: 0 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.map-time {
+  width: 280px;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.map-time-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.map-time-clock {
+  font-size: 28px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.map-time-slider {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.map-time-presets {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.map-time p {
+  margin: 0;
+  font-size: 12px;
+}

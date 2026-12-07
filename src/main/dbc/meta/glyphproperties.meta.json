@@ -1,0 +1,16 @@
+{
+  "file": "GlyphProperties.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "spell_id", "type": "int32" },
+    { "name": "glyph_slot_flags", "type": "int32" },
+    { "name": "spell_icon_id", "type": "int32" }
+  ]
+}

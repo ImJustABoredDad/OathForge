@@ -1,0 +1,16 @@
+{
+  "file": "ScalingStatDistribution.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "stat_id", "type": "int32", "count": 10 },
+    { "name": "bonus", "type": "int32", "count": 10 },
+    { "name": "maxlevel", "type": "int32" }
+  ]
+}

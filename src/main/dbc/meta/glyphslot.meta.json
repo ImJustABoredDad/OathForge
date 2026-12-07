@@ -1,0 +1,15 @@
+{
+  "file": "GlyphSlot.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "type", "type": "int32" },
+    { "name": "tooltip", "type": "int32" }
+  ]
+}

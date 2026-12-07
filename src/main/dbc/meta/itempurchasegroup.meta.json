@@ -1,0 +1,15 @@
+{
+  "file": "ItemPurchaseGroup.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "item_id", "type": "int32", "count": 8 },
+    { "name": "name", "type": "Loc" }
+  ]
+}

@@ -1,0 +1,28 @@
+# Installed by `npm install`
+node_modules/
+
+# Compiled output (`npm run build`) and packaged exes (package.bat)
+/out/
+/dist/
+/build/
+
+# Made next to the app while it runs: exports and installed plugins
+/Exports/
+/Plugins/
+
+# Logs, type-check caches, local environment files
+*.log
+npm-debug.log*
+*.tsbuildinfo
+.env
+.env.*
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Claude Code local files (CLAUDE.md is kept)
+.claude/

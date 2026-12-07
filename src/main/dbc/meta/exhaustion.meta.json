@@ -1,0 +1,19 @@
+{
+  "file": "Exhaustion.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "xp", "type": "int32" },
+    { "name": "factor", "type": "float" },
+    { "name": "outdoor_hours", "type": "float" },
+    { "name": "inn_hours", "type": "float" },
+    { "name": "name", "type": "Loc" },
+    { "name": "threshold", "type": "float" }
+  ]
+}

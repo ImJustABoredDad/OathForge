@@ -1,0 +1,15 @@
+{
+  "file": "MovieVariation.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "movie_id", "type": "int32" },
+    { "name": "file_data_id", "type": "int32" }
+  ]
+}

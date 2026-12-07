@@ -1,0 +1,23 @@
+{
+  "file": "WorldMapContinent.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "map_id", "type": "int32" },
+    { "name": "left_boundary", "type": "int32" },
+    { "name": "right_boundary", "type": "int32" },
+    { "name": "top_boundary", "type": "int32" },
+    { "name": "bottom_boundary", "type": "int32" },
+    { "name": "continent_offset", "type": "float", "count": 2 },
+    { "name": "scale", "type": "float" },
+    { "name": "taxi_min", "type": "float", "count": 2 },
+    { "name": "taxi_max", "type": "float", "count": 2 },
+    { "name": "world_map_id", "type": "int32" }
+  ]
+}

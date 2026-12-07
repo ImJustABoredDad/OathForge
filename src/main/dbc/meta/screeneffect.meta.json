@@ -1,0 +1,19 @@
+{
+  "file": "ScreenEffect.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "name", "type": "string" },
+    { "name": "effect", "type": "int32" },
+    { "name": "param", "type": "int32", "count": 4 },
+    { "name": "light_params_id", "type": "int32" },
+    { "name": "sound_ambience_id", "type": "int32" },
+    { "name": "zone_music_id", "type": "int32" }
+  ]
+}

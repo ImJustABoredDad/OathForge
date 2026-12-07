@@ -1,0 +1,21 @@
+{
+  "file": "SpellShapeshiftForm.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "bonus_action_bar", "type": "int32" },
+    { "name": "name", "type": "Loc" },
+    { "name": "flags", "type": "int32" },
+    { "name": "creature_type", "type": "int32" },
+    { "name": "attack_icon_id", "type": "int32" },
+    { "name": "combat_round_time", "type": "int32" },
+    { "name": "creature_display_id", "type": "int32", "count": 4 },
+    { "name": "preset_spell_id", "type": "int32", "count": 8 }
+  ]
+}

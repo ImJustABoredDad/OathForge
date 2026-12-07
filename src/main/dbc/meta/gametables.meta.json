@@ -1,0 +1,9 @@
+{
+  "file": "GameTables.dbc",
+  "primaryKeys": [],
+  "fields": [
+    { "name": "name", "type": "string" },
+    { "name": "num_rows", "type": "int32" },
+    { "name": "num_columns", "type": "int32" }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "file": "LightParams.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "highlight_sky", "type": "int32" },
+    { "name": "light_skybox_id", "type": "int32" },
+    { "name": "glow", "type": "float" },
+    { "name": "water_shallow_alpha", "type": "float" },
+    { "name": "water_deep_alpha", "type": "float" },
+    { "name": "ocean_shallow_alpha", "type": "float" },
+    { "name": "ocean_deep_alpha", "type": "float" },
+    { "name": "flags", "type": "int32" }
+  ]
+}

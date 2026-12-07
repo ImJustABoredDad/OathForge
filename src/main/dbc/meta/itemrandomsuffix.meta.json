@@ -1,0 +1,17 @@
+{
+  "file": "ItemRandomSuffix.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "name", "type": "Loc" },
+    { "name": "internal_name", "type": "string" },
+    { "name": "enchantment", "type": "int32", "count": 5 },
+    { "name": "allocation_pct", "type": "int32", "count": 5 }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "file": "Light.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "continent_id", "type": "int32" },
+    { "name": "game_coords", "type": "float", "count": 3 },
+    { "name": "game_falloff_start", "type": "float" },
+    { "name": "game_falloff_end", "type": "float" },
+    { "name": "light_params_id", "type": "int32", "count": 8 }
+  ]
+}

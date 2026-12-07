@@ -1,0 +1,15 @@
+{
+  "file": "GroundEffectDoodad.dbc",
+  "primaryKeys": ["id"],
+  "sortOrder": [
+    {
+      "name": "id",
+      "direction": "ASC"
+    }
+  ],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "doodadpath", "type": "string" },
+    { "name": "flags", "type": "int32" }
+  ]
+}

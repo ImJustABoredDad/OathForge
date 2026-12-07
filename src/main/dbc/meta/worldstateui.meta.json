@@ -1,0 +1,20 @@
+{
+  "file": "WorldStateUI.dbc",
+  "primaryKeys": [],
+  "uniqueKeys": [["id"]],
+  "fields": [
+    { "name": "id", "type": "int32" },
+    { "name": "map_id", "type": "int32" },
+    { "name": "area_id", "type": "int32" },
+    { "name": "phase_shift", "type": "int32" },
+    { "name": "icon", "type": "string" },
+    { "name": "string", "type": "Loc" },
+    { "name": "tooltip", "type": "Loc" },
+    { "name": "state_variable", "type": "int32" },
+    { "name": "type", "type": "int32" },
+    { "name": "dynamic_icon", "type": "string" },
+    { "name": "dynamic_tooltip", "type": "Loc" },
+    { "name": "extended_ui", "type": "string" },
+    { "name": "extended_ui_state_variable", "type": "int32", "count": 3 }
+  ]
+}

@@ -1,0 +1,300 @@
+/* Plugins: the Plugins page, the slots plugins fill, plugin pages, popup windows and toasts. */
+
+.plugins-page {
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.plugins-page > .callout {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius);
+}
+
+.plugins-page > .callout > .icon {
+  color: var(--warn);
+}
+
+.plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+/* The on/off switch on the far right of a plugin's header. */
+.plugin-toggle {
+  display: flex;
+  align-items: center;
+  margin-left: 6px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+  height: 22px;
+  cursor: pointer;
+}
+
+.plugin-status.active {
+  color: var(--ok);
+}
+
+.plugin-status.error {
+  color: var(--error);
+}
+
+.plugin-body {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.plugin-body > p {
+  margin: 0;
+}
+
+.plugin-body:empty {
+  display: none;
+}
+
+.plugin-error {
+  color: var(--error);
+  white-space: pre-wrap;
+}
+
+.plugin-log pre {
+  margin: 6px 0 0;
+  max-height: 200px;
+  overflow: auto;
+  padding: 8px;
+  background: var(--bg-input);
+  border-radius: var(--radius);
+  font-size: 12px;
+}
+
+.form-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.form-col > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Slots: hidden when no plugin fills them. */
+.plugin-slot[hidden] {
+  display: none;
+}
+
+.page-header > .plugin-slot,
+.plugin-slot-page-header > .plugin-slot-part {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plugin-slot-sidebar-bottom,
+.plugin-slot-map-selection,
+.plugin-slot-record-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.plugin-slot-record-footer {
+  padding: var(--gap);
+}
+
+.plugin-slot-sidebar-bottom {
+  padding: 4px 10px;
+}
+
+/* A plugin page drawn straight into the content area. */
+.plugin-page {
+  flex: 1;
+  overflow: auto;
+  padding: var(--gap);
+}
+
+/* A window of its own: just the page. */
+.popup-window .sidebar {
+  display: none;
+}
+
+.toast-stack {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast {
+  max-width: 420px;
+  padding: 8px 12px;
+  background: var(--bg-header);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 40%);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.toast.success {
+  border-left-color: var(--ok);
+}
+
+.toast.error {
+  border-left-color: var(--error);
+}
+
+/* The check on each plugin card: verdict, problems, what it adds. */
+.plugin-check {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.plugin-check > p {
+  margin: 0;
+}
+
+.plugin-verdict {
+  font-weight: 600;
+}
+
+.plugin-verdict.ok {
+  color: var(--ok);
+}
+
+.plugin-verdict.warn {
+  color: var(--warn);
+}
+
+.plugin-verdict.error {
+  color: var(--error);
+}
+
+.plugin-problem {
+  margin: 0;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  font-size: 12px;
+  background: var(--bg-input);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius);
+}
+
+.plugin-problem.error {
+  border-left-color: var(--error);
+}
+
+.plugin-adds {
+  font-size: 12px;
+}
+
+/* A plugin's tab in a record editor, and its popups. */
+.plugin-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.plugin-popup > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Grids built with editor.grid(): the last column holds the row buttons. */
+.data-grid.plain {
+  min-width: 640px;
+}
+
+.data-grid.plain .cell-actions {
+  width: 40px;
+  white-space: nowrap;
+}
+
+.data-grid.plain .cell-actions.wide {
+  width: 100px;
+}
+
+.data-grid .row-buttons {
+  display: flex;
+  gap: 2px;
+}
+
+/* New Plugin: the three kinds, one card each. */
+.new-plugin-kinds {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-col > .new-plugin-kinds > label.new-plugin-kind {
+  display: grid;
+  grid-template-columns: auto 18px 1fr;
+  align-items: start;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.new-plugin-kind:hover {
+  background: var(--bg-hover);
+}
+
+.new-plugin-kind.selected {
+  border-color: var(--accent-text);
+  background: var(--bg-active);
+}
+
+.new-plugin-kind input {
+  margin: 2px 0 0;
+}
+
+.new-plugin-kind .icon {
+  margin-top: 2px;
+  color: var(--accent-text);
+}
+
+.new-plugin-kind p {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+
+.form-col > label.new-plugin-target[hidden] {
+  display: none;
+}
+
+/* A plugin card's query set row: only there when the plugin ships query sets. */
+.plugin-query-sets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap);
+}
+
+.plugin-query-sets:empty {
+  display: none;
+}
+
+.plugin-query-sets > label {
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
