@@ -3,7 +3,7 @@ import { RANK } from '@shared/creature/enums'
 import { creatureTemplate, type CreatureListItem, type CreatureRecord } from '@shared/creature/tables'
 import { entrySort, nameSort } from '../../components/record/record-list'
 import { renderRecordPage } from '../../components/record/record-page'
-import { creatureIndex } from '../../data/indexes'
+import { indexOf } from '../../data/indexes'
 import type { PageArgs } from '../../lib/navigation'
 import type { PageInstance } from '../index'
 import { createCreaturePreview } from './preview'
@@ -11,7 +11,7 @@ import { findIssues } from './issues'
 import { CREATURE_TABS, EXTRA_PREFIX } from './layout'
 import { deleteSpawnedPlan } from '../../components/record/delete-plans'
 import { plural } from '@shared/text'
-import { questRows } from '../quests/giver-tab'
+import { provider } from '../../plugins/providers'
 
 const rankLabel = (rank: unknown): string | null => {
   const found = RANK.find((r) => r.value === rank)
@@ -30,7 +30,7 @@ export function renderCreatures(root: HTMLElement, args?: PageArgs): PageInstanc
     savedMessage: 'Saved. Restart worldserver (or .reload creature_template for template changes) to apply.',
 
     list: {
-      index: creatureIndex,
+      index: indexOf('creatures'),
       settingsKey: 'creatureList',
       plural: 'creatures',
       placeholder: 'Filter by name, subname or entry…',
@@ -104,7 +104,7 @@ export function renderCreatures(root: HTMLElement, args?: PageArgs): PageInstanc
       const { spawns, quests } = await window.api.creatures.usage(entry)
       return deleteSpawnedPlan({
         what: `creature ${entry}`,
-        message: `Delete creature ${entry} "${name}"? This removes its creature_template, creature_template_addon, creature_equip_template, creature_template_spell, creature_template_resistance, creature_template_movement and creature_onkill_reputation rows${questRows(quests, 'creature')}. It cannot be undone.`,
+        message: `Delete creature ${entry} "${name}"? This removes its creature_template, creature_template_addon, creature_equip_template, creature_template_spell, creature_template_resistance, creature_template_movement and creature_onkill_reputation rows${provider('giverQuestRows')(quests, 'creature')}. It cannot be undone.`,
         spawns,
         noun: 'creature',
         spawnTables: 'creature and creature_addon',

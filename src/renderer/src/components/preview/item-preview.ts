@@ -1,12 +1,12 @@
 import type { ItemRecord } from '@shared/item/tables'
 import type { ItemTooltipInfo } from '@shared/model'
-import { buildItemTooltip } from '../../components/preview/item-tooltip'
+import { buildItemTooltip } from './item-tooltip'
 import {
   modelViewSettings,
   PreviewPanel,
   saveModelViewSettings,
   type RecordPreview
-} from '../../components/preview/preview-panel'
+} from './preview-panel'
 import { debounce, h } from '../../lib/dom'
 
 /** Races that can wear armor in the preview (ChrRaces ids). */

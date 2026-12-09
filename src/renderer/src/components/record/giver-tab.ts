@@ -1,9 +1,9 @@
 import { faScroll } from '@fortawesome/free-solid-svg-icons'
 import type { GiverQuestKey } from '@shared/quest/tables'
 import type { Row, TableDef } from '@shared/schema'
-import { callout } from '../../components/callout'
-import type { EditorContext, EditorTab } from '../../components/record/record-editor'
-import { rowList } from '../../components/record/row-list'
+import { callout } from '../callout'
+import type { EditorContext, EditorTab } from './record-editor'
+import { rowList } from './row-list'
 import { h } from '../../lib/dom'
 import { plural } from '@shared/text'
 

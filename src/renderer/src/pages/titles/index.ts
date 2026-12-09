@@ -20,7 +20,7 @@ import { humanScene, TitlePreview } from '../../components/title-preview'
 import type { EditorContext, EditorIssue } from '../../components/record/record-editor'
 import { entrySort, nameSort } from '../../components/record/record-list'
 import { renderRecordPage } from '../../components/record/record-page'
-import { titleIndex } from '../../data/indexes'
+import { indexOf } from '../../data/indexes'
 import { debounce, errorMessage, h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
 import type { PageInstance } from '../index'
@@ -55,7 +55,7 @@ function findIssues(record: CharTitleRecord): EditorIssue[] {
       'mask_id',
       `Bit index ${mask} is past the ${TITLE_MASK_LIMIT} bits characters have for titles (0–${TITLE_MASK_LIMIT - 1}); nobody could get it.`
     )
-  const same = titleIndex.items().filter((t) => t.mask === mask && t.entry !== id)
+  const same = indexOf('titles').items().filter((t) => t.mask === mask && t.entry !== id)
   if (same.length)
     add(
       'warning',
@@ -192,7 +192,7 @@ export function renderTitles(root: HTMLElement): PageInstance {
       'Saved to the DBC database. Export CharTitles.dbc, then put it in a client patch (DBFilesClient\\CharTitles.dbc) and in the server’s dbc folder, and restart worldserver.',
 
     list: {
-      index: titleIndex,
+      index: indexOf('titles'),
       settingsKey: 'titleList',
       plural: 'titles',
       placeholder: 'Filter by title or ID…',

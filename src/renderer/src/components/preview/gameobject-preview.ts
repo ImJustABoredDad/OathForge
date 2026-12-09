@@ -2,9 +2,9 @@ import type { GameObjectRecord } from '@shared/gameobject/tables'
 
 /** What the preview reads; chest plugin records have it too. */
 type Previewed = Pick<GameObjectRecord, 'template' | 'addon'>
-import { PreviewPanel, type RecordPreview } from '../../components/preview/preview-panel'
+import { PreviewPanel, type RecordPreview } from './preview-panel'
 import { debounce, h } from '../../lib/dom'
-import { typeLabel } from './layout'
+import { typeLabel } from '@shared/gameobject/labels'
 
 const LOCKED = 0x2
 

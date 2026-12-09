@@ -13,7 +13,8 @@ import type {
 import type { ModelRef } from '@shared/world'
 import { DbcFile } from '../dbc/reader'
 import { decodeBlp } from './blp'
-import { ClientFiles, ClientFilesUnavailable } from './client-files'
+import { ClientFilesUnavailable } from './client-files'
+import type { ClientFilesLike } from '../engine'
 import { M2File } from './m2'
 import { readWmo } from './wmo'
 import { errorText } from '@shared/text'
@@ -132,7 +133,7 @@ export class ModelService {
   private sections: { table: Table; rows: Map<string, number> } | null = null
 
   constructor(
-    private readonly files: ClientFiles,
+    private readonly files: ClientFilesLike,
     private readonly dbcPath: () => string
   ) {}
 

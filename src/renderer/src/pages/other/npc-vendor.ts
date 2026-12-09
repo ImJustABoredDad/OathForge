@@ -14,7 +14,7 @@ import { dataGrid } from '../../components/record/data-grid'
 import type { EditorContext, EditorIssue } from '../../components/record/record-editor'
 import { amountSort, entrySort, nameSort } from '../../components/record/record-list'
 import { renderRecordPage } from '../../components/record/record-page'
-import { vendorIndex } from '../../data/indexes'
+import { indexOf } from '../../data/indexes'
 import { h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
 import { navigate, type PageArgs } from '../../lib/navigation'
@@ -190,7 +190,7 @@ export function renderNpcVendor(root: HTMLElement, tab: OtherTabContext, args?: 
     savedMessage: 'Saved. Restart worldserver (or .reload npc_vendor) to apply.',
 
     list: {
-      index: vendorIndex,
+      index: indexOf('vendors'),
       settingsKey: 'vendorList',
       plural: 'vendors',
       placeholder: 'Filter by name, subname or entry…',

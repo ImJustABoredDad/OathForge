@@ -9,6 +9,8 @@ export interface PluginInfo {
   /** null when plugin.json is missing or wrong (see error). */
   manifest: PluginManifest | null
   error: string | null
+  /** A core plugin: one of the app's own tools, built in. It has no folder and is on unless turned off. */
+  core?: boolean
 }
 
 /** The main process's part of a plugin check: plugin.json, the files and their syntax. */

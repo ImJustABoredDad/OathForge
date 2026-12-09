@@ -18,7 +18,7 @@ import { asNumber, asText, fieldOf, validateRow, type Row } from '@shared/schema
 import type { EditorContext, EditorIssue } from '../../components/record/record-editor'
 import { amountSort, entrySort, nameSort } from '../../components/record/record-list'
 import { renderRecordPage } from '../../components/record/record-page'
-import { npcTextIndex } from '../../data/indexes'
+import { indexOf } from '../../data/indexes'
 import { h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
 import type { PageInstance } from '../index'
@@ -236,7 +236,7 @@ export function renderNpcText(root: HTMLElement, tab: OtherTabContext): PageInst
     savedMessage: 'Saved. Restart worldserver to apply; players may need to clear their WDB cache.',
 
     list: {
-      index: npcTextIndex,
+      index: indexOf('npcText'),
       settingsKey: 'npcTextList',
       plural: 'texts',
       placeholder: 'Filter by text or ID…',
@@ -277,7 +277,7 @@ export function renderNpcText(root: HTMLElement, tab: OtherTabContext): PageInst
     },
     toListItem: (r) => {
       const entry = Number(r.template.ID)
-      const menus = npcTextIndex.items().find((t) => t.entry === entry)?.menus ?? 0
+      const menus = indexOf('npcText').items().find((t) => t.entry === entry)?.menus ?? 0
       return { entry, name: firstText(r.template).slice(0, 160), menus }
     },
     loadChips: async (id) => [menusText((await api.usage(id)).menus.length)],

@@ -280,21 +280,17 @@
   display: none;
 }
 
-/* A plugin card's query set row: only there when the plugin ships query sets. */
-.plugin-query-sets {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--gap);
+/* Core plugins: the app's own tools, in a section that folds. */
+.core-plugins {
+  margin-bottom: 12px;
 }
-
-.plugin-query-sets:empty {
-  display: none;
+.core-plugins > summary {
+  cursor: pointer;
+  padding: 6px 0;
 }
-
-.plugin-query-sets > label {
-  white-space: nowrap;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.core-plugins .plugin-list {
+  margin-top: 6px;
+}
+.core-star {
+  color: var(--accent-text);
 }

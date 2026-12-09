@@ -1,4 +1,4 @@
-import { app, BrowserWindow, net, protocol, shell } from 'electron'
+import { BrowserWindow, net, protocol, shell } from 'electron'
 import {
   existsSync,
   mkdirSync,
@@ -24,11 +24,12 @@ import type {
 import type { PluginQuerySetGroup } from '@shared/queries'
 import { errorText } from '@shared/text'
 import { DatabasePool, type WorldDatabase } from '../database/pool'
-import { pluginsFolder } from '../folders'
+import { dataFolder, pluginsFolder } from '../folders'
 import type { SettingsStore } from '../settings/store'
 import { createAppWindow } from '../window'
 import { NodeScripts } from './node-scripts'
 import { PluginQuerySets, type PluginRef } from './query-sets'
+import type { EngineModuleRef } from '../engine-modules'
 import { createFromTemplate, writePluginTypes } from './templates'
 
 /**
@@ -89,6 +90,8 @@ export class PluginHost {
   private readonly changeTimers = new Map<string, NodeJS.Timeout>()
   /** Files a plugin wrote itself (core.files.writeText): their change doesn't reload it. */
   private readonly ownWrites = new Map<string, number>()
+  /** Called (main process) when a plugin's files change on disk. */
+  private readonly changeListeners = new Set<(id: string) => void>()
   /** The query sets plugins ship (their queries folders). */
   private readonly querySets: PluginQuerySets
 
@@ -97,10 +100,24 @@ export class PluginHost {
     private readonly world: WorldDatabase
   ) {
     this.folder = pluginsFolder().path
-    this.dataFolder = join(app.getPath('userData'), 'plugin-data')
+    this.dataFolder = join(dataFolder(), 'plugin-data')
     this.dbc = new DatabasePool(settings, (cfg) => cfg.dbcDatabase)
     this.querySets = new PluginQuerySets(settings)
-    this.nodeScripts = new NodeScripts((request) => this.query(request))
+    this.nodeScripts = new NodeScripts(
+      (request) => this.query(request),
+      settings,
+      (id) => {
+        try {
+          return readManifest(this.pluginDir(id), id).settings ?? []
+        } catch {
+          return []
+        }
+      }
+    )
+  }
+
+  onFilesChanged(fn: (id: string) => void): void {
+    this.changeListeners.add(fn)
   }
 
   /** Serves plugin:// and starts watching the plugins folder (call once the app is ready). */
@@ -197,6 +214,12 @@ export class PluginHost {
       else if (!/\.mjs$/i.test(manifest.node))
         result.warnings.push(`The node script should end in .mjs, so Node reads it as an ES module.`)
     }
+    if (manifest.engine) {
+      if (!existsSync(join(dir, manifest.engine)))
+        result.errors.push(`The engine module "${manifest.engine}" isn't in the folder.`)
+      else if (!/.mjs$/i.test(manifest.engine))
+        result.errors.push('The engine module must end in .mjs: it is an ES module the main process and the world workers import.')
+    }
     for (const file of scriptFiles(dir)) {
       const error = syntaxError(file, relative(dir, file).replaceAll(sep, '/'))
       if (error) result.errors.push(error)
@@ -273,6 +296,37 @@ export class PluginHost {
     return this.querySets.copyDefault(this.pluginRef(id))
   }
 
+  /** The game version plugins that are on. */
+  versionPacks(): VersionPack[] {
+    return this.list().flatMap((info) =>
+      info.enabled && info.manifest?.gameVersion
+        ? [
+            {
+              id: info.manifest.gameVersion.id,
+              name: info.manifest.gameVersion.name,
+              plugin: info.id,
+              queriesDir: join(info.folder, 'queries'),
+              querySet: info.manifest.gameVersion.querySet
+            }
+          ]
+        : []
+    )
+  }
+
+  /**
+   * The engine modules to install, in plugin order: those of the plugins that are on (a game version plugin's only while
+   * its version is the one selected).
+   */
+  engineModules(): EngineModuleRef[] {
+    const selected = this.settings.section('gameVersion').selected
+    return this.list().flatMap((info) => {
+      const manifest = info.manifest
+      if (!info.enabled || !manifest?.engine) return []
+      if (manifest.gameVersion && manifest.gameVersion.id !== selected) return []
+      return [{ plugin: info.id, folder: info.folder, file: join(info.folder, manifest.engine) }]
+    })
+  }
+
   /** Opens the plugin's queries folder in Explorer. */
   async openQueryFolder(id: string): Promise<void> {
     const error = await shell.openPath(this.querySets.ensureFolder(this.pluginRef(id)))
@@ -344,6 +398,7 @@ export class PluginHost {
           setTimeout(() => {
             this.changeTimers.delete(id)
             for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IpcChannel.pluginChanged, id)
+            this.changeListeners.forEach((fn) => fn(id))
           }, 250)
         )
       })
@@ -432,7 +487,24 @@ export function readManifest(dir: string, folderName: string): PluginManifest {
     node: typeof raw.node === 'string' ? raw.node.trim() : undefined,
     apiVersion: typeof raw.apiVersion === 'number' ? raw.apiVersion : PLUGIN_API_VERSION,
     defaultQuerySet:
-      typeof raw.defaultQuerySet === 'string' && raw.defaultQuerySet.trim() ? raw.defaultQuerySet.trim() : undefined
+      typeof raw.defaultQuerySet === 'string' && raw.defaultQuerySet.trim() ? raw.defaultQuerySet.trim() : undefined,
+    // Checked field by field when the plugin starts (core.settings.define reports what's wrong).
+    settings: Array.isArray(raw.settings) ? raw.settings : undefined,
+    engine: typeof raw.engine === 'string' && raw.engine.trim() ? raw.engine.trim() : undefined,
+    gameVersion: readGameVersion(raw.gameVersion, folderName)
+  }
+}
+
+/** plugin.json "gameVersion": {id, name, querySet?}. Anything else in it is an error the user sees. */
+function readGameVersion(raw: unknown, folder: string): PluginManifest['gameVersion'] {
+  if (raw === undefined) return undefined
+  const r = raw as Record<string, unknown>
+  if (typeof raw !== 'object' || raw === null || typeof r.id !== 'string' || !ID.test(r.id))
+    throw new Error('"gameVersion" in plugin.json needs an "id" of lower case letters, digits and dashes.')
+  return {
+    id: r.id,
+    name: typeof r.name === 'string' && r.name.trim() ? r.name.trim() : folder,
+    querySet: typeof r.querySet === 'string' && r.querySet.trim() ? r.querySet.trim() : undefined
   }
 }
 
@@ -474,4 +546,17 @@ function syntaxErrorText(err: unknown, name: string): string | null {
   const code = caret > 1 ? lines[caret - 1]!.trim() : ''
   const where = `${name}:${line}${column ? `:${column}` : ''}`
   return `${where} ${err.message}${code ? `\n    ${code}` : ''}`
+}
+
+/** A game version plugin that is on (see PluginManifest.gameVersion). */
+export interface VersionPack {
+  /** The version's id (what settings.gameVersion.selected holds). */
+  id: string
+  name: string
+  /** The plugin's id. */
+  plugin: string
+  /** <plugin>/queries: a folder per core plugin (and the app) with that version's sets. */
+  queriesDir: string
+  /** The set each tool uses while this version is selected, unless it picked another. */
+  querySet?: string
 }

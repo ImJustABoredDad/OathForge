@@ -128,11 +128,11 @@ async function giverInfo(conn: Queryable, record: QuestRecord): Promise<NonNulla
   const objects = [...ids(record.objectStarters), ...ids(record.objectEnders)]
   const info: NonNullable<QuestRecord['giverInfo']> = { creatures: {}, objects: {} }
   if (creatures.length) {
-    const [rows] = await conn.query<RowDataPacket[]>(sql('lookup.quest_giver_creatures'), [creatures])
+    const [rows] = await conn.query<RowDataPacket[]>(sql('lookup.quest_giver_creatures', undefined, 'quests'), [creatures])
     for (const r of rows) info.creatures[Number(r.id)] = Number(r.npcflag)
   }
   if (objects.length) {
-    const [rows] = await conn.query<RowDataPacket[]>(sql('lookup.quest_giver_objects'), [objects])
+    const [rows] = await conn.query<RowDataPacket[]>(sql('lookup.quest_giver_objects', undefined, 'quests'), [objects])
     for (const r of rows) info.objects[Number(r.id)] = Number(r.type)
   }
   return info

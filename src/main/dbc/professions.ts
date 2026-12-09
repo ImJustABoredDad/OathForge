@@ -55,6 +55,11 @@ export class ProfessionRepository {
     this.db = new DatabasePool(settings, (cfg) => cfg.dbcDatabase)
   }
 
+  /** Lets go of the connections this repository opened (its tool was turned off). */
+  dispose(): void {
+    this.db.close()
+  }
+
   async list(): Promise<ProfessionListItem[]> {
     try {
       const [rows] = await this.db.pool().query<RowDataPacket[]>(sql('profession.list'))

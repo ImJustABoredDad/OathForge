@@ -5,12 +5,12 @@ import {
   faCircleXmark,
   faClipboardCheck,
   faFileCode,
-  faFileExport,
   faFolderOpen,
   faPenToSquare,
   faPlus,
   faPuzzlePiece,
   faRotateRight,
+  faStar,
   faSpinner,
   faTable,
   faTriangleExclamation,
@@ -21,9 +21,6 @@ import { pageHeader } from '../components/page-header'
 import { toast } from '../components/toast'
 import { errorMessage, h } from '../lib/dom'
 import { fa } from '../lib/icons'
-import { infoTip } from '../components/info-tip'
-import { plural } from '@shared/text'
-import type { PluginQuerySetGroup } from '@shared/queries'
 import {
   checkPlugin,
   loadPlugins,
@@ -98,10 +95,13 @@ export function renderPlugins(root: HTMLElement): PageInstance {
   )
 
   const draw = (): void => {
-    const states = pluginStates()
-    const running = states.filter((s) => s.status === 'active').length
-    status.textContent = states.length ? `${states.length} found, ${running} running` : ''
+    const all = pluginStates()
+    const core = all.filter((s) => s.info.core)
+    const states = all.filter((s) => !s.info.core)
+    const running = all.filter((s) => s.status === 'active').length
+    status.textContent = all.length ? `${all.length} found, ${running} running` : ''
     list.replaceChildren(
+      coreSection(core, button),
       ...(states.length
         ? states.map((s) => card(s, button))
         : [
@@ -112,7 +112,6 @@ export function renderPlugins(root: HTMLElement): PageInstance {
             )
           ])
     )
-    void fillQuerySets(list)
   }
 
   const checkAll = async (): Promise<void> => {
@@ -123,6 +122,40 @@ export function renderPlugins(root: HTMLElement): PageInstance {
   draw()
   void loadPlugins().then(checkAll)
   return { dispose: stop }
+}
+
+const CORE_OPEN_KEY = 'oathforge.corePluginsOpen'
+
+/** The core plugins (the app's own tools) in a section of their own that folds; each is a card like any plugin's. */
+function coreSection(states: PluginState[], button: ButtonMaker): HTMLElement {
+  let open = true
+  try {
+    open = localStorage.getItem(CORE_OPEN_KEY) !== 'closed'
+  } catch {
+    // No storage: open.
+  }
+  const running = states.filter((s) => s.status === 'active').length
+  const details = h(
+    'details',
+    { class: 'core-plugins' },
+    h(
+      'summary',
+      {},
+      fa(faStar, 'core-star'),
+      h('strong', {}, ' Core plugins'),
+      h('span', { class: 'muted' }, ` · ${running} of ${states.length} on · the app's own tools: turn one off and its page goes. Their query sets and settings are on the Settings page`)
+    ),
+    h('div', { class: 'plugin-list' }, ...states.map((s) => card(s, button)))
+  )
+  details.open = open
+  details.addEventListener('toggle', () => {
+    try {
+      localStorage.setItem(CORE_OPEN_KEY, details.open ? 'open' : 'closed')
+    } catch {
+      // Not remembered.
+    }
+  })
+  return details
 }
 
 function card(state: PluginState, button: ButtonMaker): HTMLElement {
@@ -137,7 +170,7 @@ function card(state: PluginState, button: ButtonMaker): HTMLElement {
     toggle.disabled = true
     void (async () => {
       try {
-        if (on && !(await confirmEnable(m?.name ?? id))) {
+        if (on && !info.core && !(await confirmEnable(m?.name ?? id))) {
           toggle.checked = false
           return
         }
@@ -166,17 +199,22 @@ function card(state: PluginState, button: ButtonMaker): HTMLElement {
     h(
       'header',
       { class: 'panel-header' },
+      info.core ? fa(faStar, 'core-star') : null,
       h('strong', {}, m?.name ?? id),
-      m ? h('span', { class: 'muted' }, `v${m.version}${m.author ? ` · ${m.author}` : ''} · ${id}`) : null,
+      m ? h('span', { class: 'muted' }, `${info.core ? m.version : `v${m.version}`}${m.author ? ` · ${m.author}` : ''} · ${id}`) : null,
       h('span', { class: 'spacer' }),
       h('span', { class: `chip plugin-status ${state.status}` }, STATUS_TEXT[state.status]),
       button(faClipboardCheck, 'Check', () => checkPlugin(id)),
       button(faRotateRight, 'Reload', () => reloadPlugin(id)),
-      button(faFileCode, 'Update Types', async () => {
-        await window.api.plugins.writeTypes(id)
-        toast('core.d.ts and the types folder were written again.', 'success')
-      }),
-      button(faFolderOpen, 'Folder', () => window.api.plugins.openFolder(id)),
+      ...(info.core
+        ? []
+        : [
+            button(faFileCode, 'Update Types', async () => {
+              await window.api.plugins.writeTypes(id)
+              toast('core.d.ts and the types folder were written again.', 'success')
+            }),
+            button(faFolderOpen, 'Folder', () => window.api.plugins.openFolder(id))
+          ]),
       h(
         'label',
         { class: 'plugin-toggle', title: info.enabled ? 'On: click to turn it off' : 'Off: click to turn it on' },
@@ -190,101 +228,9 @@ function card(state: PluginState, button: ButtonMaker): HTMLElement {
       state.status === 'error' && state.error ? h('p', { class: 'plugin-error' }, state.error) : null,
       !m && info.error ? h('p', { class: 'plugin-error' }, info.error) : null,
       checkView(state),
-      h('div', { class: 'plugin-query-sets', 'data-plugin': id }),
       log
     )
   )
-}
-
-/** Fills each card's query set row for the plugins that ship query sets (none: the card shows no row). */
-async function fillQuerySets(list: HTMLElement): Promise<void> {
-  let groups: PluginQuerySetGroup[] = []
-  try {
-    groups = await window.api.plugins.querySets()
-  } catch {
-    return
-  }
-  for (const group of groups) {
-    const slot = [...list.querySelectorAll<HTMLElement>('.plugin-query-sets')].find(
-      (el) => el.dataset.plugin === group.pluginId
-    )
-    slot?.replaceChildren(...querySetRow(group, () => void fillQuerySets(list)))
-  }
-}
-
-/** One plugin's query set: pick the set it runs its SQL from (kept at once), copy the default to edit. */
-function querySetRow(group: PluginQuerySetGroup, redraw: () => void): HTMLElement[] {
-  const fallback = group.sets.find((x) => x.isDefault)?.id ?? group.sets[0]!.id
-  const select = h(
-    'select',
-    { 'aria-label': 'Query set' },
-    ...group.sets.map((x) =>
-      h(
-        'option',
-        { value: x.id },
-        x.name +
-          (x.isDefault ? ' (default)' : '') +
-          (x.error ? ' (can’t be used)' : ` · ${plural(x.statements, 'statement')}`)
-      )
-    )
-  )
-  select.value = group.selected
-  const note = h('span', { class: 'muted' })
-  const showProblem = (): void => {
-    const problem = group.sets.find((x) => x.id === select.value)?.error
-    note.textContent = problem ? `${problem} The default set is used.` : ''
-  }
-  showProblem()
-  select.addEventListener('change', async () => {
-    try {
-      const current = (await window.api.settings.get()).pluginQueries
-      const selected = { ...current.selected }
-      // The default set is the absence of a choice, so the file stays free of it.
-      if (select.value === fallback) delete selected[group.pluginId]
-      else selected[group.pluginId] = select.value
-      await window.api.settings.update('pluginQueries', { selected })
-      showProblem()
-    } catch (err) {
-      toast(errorMessage(err), 'error')
-    }
-  })
-  const copy = h(
-    'button',
-    {
-      class: 'btn',
-      title:
-        'Writes a copy of the default set to custom.sql in the plugin’s queries folder, to change for another server'
-    },
-    fa(faFileExport),
-    'Make a Copy to Edit'
-  )
-  copy.addEventListener('click', async () => {
-    try {
-      const file = await window.api.plugins.copyQuerySet(group.pluginId)
-      toast(`Written to ${file}. Pick it in the list to use it.`, 'success')
-      void window.api.plugins.openQueryFolder(group.pluginId)
-      redraw()
-    } catch (err) {
-      toast(errorMessage(err), 'error')
-    }
-  })
-  const folder = h(
-    'button',
-    { class: 'btn', title: 'Open the plugin’s queries folder' },
-    fa(faFolderOpen),
-    'Query Folder'
-  )
-  folder.addEventListener('click', () => void window.api.plugins.openQueryFolder(group.pluginId))
-  return [
-    h('label', {}, 'Query set', select),
-    copy,
-    folder,
-    infoTip(
-      'Query sets',
-      'The SQL this plugin runs, one file per server. The default set is written for TrinityCore 3.3.5.\n\nFor another server, make a copy, change the statements that differ and pick the copy: a statement it leaves out is taken from the default set. Saved changes to a set file are used right away.'
-    ),
-    note
-  ]
 }
 
 /** The last check: ready / warnings / won't load, the problems, and what the plugin adds. */

@@ -1,5 +1,5 @@
-import { faCircleExclamation, faTriangleExclamation, type IconDefinition } from '@fortawesome/free-solid-svg-icons'
-import { fieldOf, type Row, type TableDef, type Value } from '@shared/schema'
+import { faCircleExclamation, faTableColumns, faTriangleExclamation, type IconDefinition } from '@fortawesome/free-solid-svg-icons'
+import { col, fieldOf, type FieldDef, type Row, type TableDef, type Value } from '@shared/schema'
 import { h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
 import { createField, type FieldOptions, type FieldView } from '../fields'
@@ -81,6 +81,8 @@ export class RecordEditor<R> {
   /** Registered by the current tab through ctx.onUpdate; cleared when the tab is re-rendered. */
   private updateCallbacks: (() => void)[] = []
   private readonly context: EditorContext<R>
+  /** The tab of columns the database has and the table definition doesn't (another server's schema); null when there are none. */
+  private otherTab: EditorTab<R> | null = null
 
   constructor(
     private readonly config: RecordEditorConfig<R>,
@@ -111,6 +113,7 @@ export class RecordEditor<R> {
     this.original = structuredClone(record)
     this.draft = structuredClone(record)
     this.extraChips = extraChips
+    this.syncOtherTab()
     this.renderTab()
     this.update()
   }
@@ -176,8 +179,49 @@ export class RecordEditor<R> {
 
   // ── Rendering ────────────────────────────────────────────────────
 
+  private allTabs(): EditorTab<R>[] {
+    return this.otherTab ? [...this.config.tabs, this.otherTab] : this.config.tabs
+  }
+
+  /**
+   * Columns the editor has no place for: ones the database has but the table definition doesn't (a later client, a fork:
+   * they come with the record and are saved as they are) and ones a plugin added to the definition (a game version's) that
+   * no tab places. Shown as fields so they can be edited too; the tab exists only when there are some.
+   */
+  private syncOtherTab(): void {
+    const known = new Set(this.config.table.fields.map((f) => f.column))
+    const placed = new Set(this.config.tabs.flatMap((t) => (t.sections ?? []).flatMap((s) => s.columns)))
+    const added = this.config.table.fields.filter((f) => f.custom && !placed.has(f.column))
+    const main = this.config.main(this.draft)
+    const unknown = Object.keys(main).filter((c) => !known.has(c))
+    if (!added.length && !unknown.length) {
+      if (this.otherTab) this.tabs.remove(OTHER_TAB)
+      this.otherTab = null
+      return
+    }
+    const guessed: FieldDef[] = unknown.map((c) => {
+      const v = main[c]
+      const type = typeof v === 'number' ? (Number.isInteger(v) ? 'i64' : 'float') : 'text'
+      return col(c, c, type, v ?? null, {
+        nullable: v === null,
+        hint: 'A column this table has in your database but the definition does not describe. Saved exactly as typed.'
+      })
+    })
+    const fields = [...added, ...guessed]
+    const columns = fields.map((f) => f.column)
+    const table: TableDef = { name: this.config.table.name, key: [], fields }
+    this.otherTab = {
+      id: OTHER_TAB,
+      label: 'Other columns',
+      icon: faTableColumns,
+      render: (ctx) => [ctx.section({ title: 'Columns with no place of their own', columns }, table, 't', () => this.config.main(this.draft))],
+      isDirty: (draft, original) => columns.some((c) => this.config.main(draft)[c] !== this.config.main(original)[c])
+    }
+    this.tabs.add({ id: OTHER_TAB, label: 'Other columns', icon: faTableColumns })
+  }
+
   private renderTab(): void {
-    const tab = this.config.tabs.find((t) => t.id === this.tabs.active())!
+    const tab = this.allTabs().find((t) => t.id === this.tabs.active()) ?? this.config.tabs[0]!
     this.views = new Map()
     this.updateCallbacks = []
     const nodes = tab.render
@@ -256,7 +300,7 @@ export class RecordEditor<R> {
   }
 
   private markTabs(): void {
-    for (const tab of this.config.tabs) {
+    for (const tab of this.allTabs()) {
       const dirty = tab.isDirty
         ? tab.isDirty(this.draft, this.original)
         : (tab.sections ?? []).some((s) =>
@@ -298,6 +342,8 @@ export class RecordEditor<R> {
     )
   }
 }
+
+const OTHER_TAB = '__other-columns'
 
 /** The main-table tab a column is on. */
 export function tabOfColumn<R>(tabs: EditorTab<R>[], column: string): string {

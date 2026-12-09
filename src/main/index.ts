@@ -1,6 +1,7 @@
 import { app, BrowserWindow, nativeTheme } from 'electron'
-import { migrateLegacyDataFolder } from './folders'
-import { ClientFiles } from './client/client-files'
+import { dataFolder, migrateLegacyDataFolder, migrateSharedSettings, useLocalProfile } from './folders'
+import { createClientFiles } from './client/client-files'
+import { VersionService } from './versions'
 import { DisplayCatalog } from './client/displays'
 import { ModelService } from './client/models'
 import { Tooltips } from './client/tooltips'
@@ -28,50 +29,97 @@ import { ServerData } from './server-data'
 import { WorldWorkers } from './world/workers'
 import { PluginHost, registerPluginScheme } from './plugins/host'
 import { QueryCatalog } from './database/queries'
+import { CoreBackends, lazy } from './core-backends'
 
+useLocalProfile() // before the app is ready
 registerPluginScheme() // must happen before the app is ready
 
 app.whenReady().then(async () => {
+  // The shared Oath Forge settings first; the BuildBuddy ones only when there are none of those either.
+  migrateSharedSettings()
   migrateLegacyDataFolder()
-  const settings = await SettingsStore.open(app.getPath('userData'))
+  const settings = await SettingsStore.open(dataFolder())
   nativeTheme.themeSource = settings.section('appearance').theme
   const world = new WorldDatabase(settings)
   const clientData = new ClientData(() => settings.section('clientData').dbcPath)
   // The archives are opened the first time a model, texture or tooltip is asked for, not at startup.
-  const clientFiles = new ClientFiles(() => settings.section('clientData').clientPath)
+  const clientFiles = createClientFiles(() => settings.section('clientData').clientPath)
   const models = new ModelService(clientFiles, () => settings.section('clientData').dbcPath)
   // Map page: tiles, models and textures are read by worker threads, started when a map is first opened.
-  const worldWorkers = new WorldWorkers(() => settings.section('clientData').clientPath)
+  let versions!: VersionService
+  const worldWorkers = new WorldWorkers(
+    () => settings.section('clientData').clientPath,
+    () => versions.engineModules()
+  )
   const plugins = new PluginHost(settings, world)
   plugins.serve()
-  const queries = new QueryCatalog(settings, app.getPath('userData'))
+  const queries = new QueryCatalog(settings, dataFolder())
+  // The game version selected, and the engine modules of the plugins that are on (the readers a plugin replaces).
+  versions = new VersionService(settings, plugins, queries, () => {
+    clientFiles.close()
+    worldWorkers.close()
+  })
+  plugins.onFilesChanged(() => void versions.sync())
+  await versions.sync()
   app.on('will-quit', () => {
     worldWorkers.close()
     queries.dispose()
     plugins.dispose()
   })
 
+  // Each tool's services are built when something first calls them and let go when its core plugin is turned off.
+  const backends = new CoreBackends(settings)
+  const creatures = lazy(() => new CreatureRepository(world))
+  const gameobjects = lazy(() => new GameObjectRepository(world))
+  const items = lazy(() => new ItemRepository(world))
+  const loot = lazy(() => new LootRepository(world, clientData))
+  const quests = lazy(() => new QuestRepository(world))
+  const npcText = lazy(() => new NpcTextRepository(world))
+  const npcVendor = lazy(() => new NpcVendorRepository(world))
+  const titles = lazy(() => new CharTitleRepository(settings))
+  const professions = lazy(() => new ProfessionRepository(settings))
+  const spells = lazy(() => new SpellRepository(settings))
+  const displays = lazy(() => new DisplayCatalog(models, () => settings.section('clientData').dbcPath))
+  const displayUsers = lazy(() => new DisplayRepository(world))
+  const worldService = lazy(() => new WorldService(clientFiles, models, worldWorkers))
+  const serverData = lazy(() => new ServerData(() => settings.section('clientData')))
+  const mapObjects = lazy(() => new MapObjectRepository(world, models))
+  backends.onStop('creatures', creatures)
+  backends.onStop('gameobjects', gameobjects)
+  backends.onStop('items', items)
+  backends.onStop('loot', loot)
+  backends.onStop('quests', quests)
+  backends.onStop('noteworthy', npcText, npcVendor)
+  backends.onStop('titles', titles)
+  backends.onStop('skills', professions)
+  backends.onStop('spells', spells)
+  backends.onStop('display-ids', displays, displayUsers)
+  // The Editor holds the world service, the server's maps and the worker threads that read the client's files.
+  backends.onStop('editor', worldService, serverData, mapObjects, () => worldWorkers.close())
+
   registerIpc({
     settings,
-    creatures: new CreatureRepository(world),
-    gameobjects: new GameObjectRepository(world),
-    items: new ItemRepository(world),
-    loot: new LootRepository(world, clientData),
-    quests: new QuestRepository(world),
-    npcText: new NpcTextRepository(world),
-    npcVendor: new NpcVendorRepository(world),
-    titles: new CharTitleRepository(settings),
-    professions: new ProfessionRepository(settings),
-    spells: new SpellRepository(settings),
+    backends,
+    versions,
+    creatures,
+    gameobjects,
+    items,
+    loot,
+    quests,
+    npcText,
+    npcVendor,
+    titles,
+    professions,
+    spells,
     lookups: new Lookups(world, clientData),
-    dbcDatabase: new DbcDatabase(settings),
+    dbcDatabase: lazy(() => new DbcDatabase(settings)),
     models,
     tooltips: new Tooltips(models),
-    displays: new DisplayCatalog(models, () => settings.section('clientData').dbcPath),
-    displayUsers: new DisplayRepository(world),
-    world: new WorldService(clientFiles, models, worldWorkers),
-    serverData: new ServerData(() => settings.section('clientData')),
-    mapObjects: new MapObjectRepository(world, models),
+    displays,
+    displayUsers,
+    world: worldService,
+    serverData,
+    mapObjects,
     plugins,
     queries
   })

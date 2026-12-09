@@ -5,7 +5,7 @@ import { plural } from '@shared/text'
 import { dbcExport } from '../../components/dbc-export'
 import { amountSort, entrySort, nameSort } from '../../components/record/record-list'
 import { renderRecordPage } from '../../components/record/record-page'
-import { professionIndex, spellIndex } from '../../data/indexes'
+import { indexOf } from '../../data/indexes'
 import { h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
 import { invalidateLookups } from '../../lib/lookup-cache'
@@ -48,7 +48,7 @@ export function renderProfessions(root: HTMLElement): PageInstance {
       'Saved to the DBC database. Export, then put the DBC files in a client patch (DBFilesClient\\) and in the server’s dbc folder, and restart worldserver. Spell.dbc is only exported when an ability spell changed.',
 
     list: {
-      index: professionIndex,
+      index: indexOf('professions'),
       settingsKey: 'professionList',
       plural: 'skills',
       placeholder: 'Filter by name or ID…',
@@ -91,7 +91,7 @@ export function renderProfessions(root: HTMLElement): PageInstance {
         // New and changed recipe spells show in the Spells page's list and the spell pickers.
         if (record.spells.length) {
           invalidateLookups('spell')
-          void spellIndex.load(true).catch(() => {})
+          void indexOf('spells').load(true).catch(() => {})
         }
         return saved
       },

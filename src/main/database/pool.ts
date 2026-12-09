@@ -2,11 +2,15 @@ import mysql from 'mysql2/promise'
 import type { MySqlSettings } from '@shared/settings'
 import type { SettingsStore } from '../settings/store'
 import { recorder } from './recorder'
+import { sql } from './queries'
+import { schemaFromRows, setSchema } from './schema-cache'
 
 /**
  * A MySQL connection pool, rebuilt automatically when the MySQL settings change, so a
  * save on the Settings page takes effect right away.
  */
+let poolCount = 0
+
 export class DatabasePool {
   private current: { key: string; pool: mysql.Pool } | null = null
   /** The settings the pool was last checked against: the same object means nothing changed. */
@@ -19,7 +23,9 @@ export class DatabasePool {
   constructor(
     private readonly settings: SettingsStore,
     private readonly database: (cfg: MySqlSettings) => string | undefined,
-    private readonly recordAs?: string
+    private readonly recordAs?: string,
+    /** The name this pool's table columns are kept under (schema-cache.ts). */
+    private readonly schemaName: string = recordAs ?? `pool-${++poolCount}`
   ) {}
 
   pool(): mysql.Pool {
@@ -43,8 +49,29 @@ export class DatabasePool {
         })
       }
       if (this.recordAs) recorder.hook(this.current.pool, this.recordAs)
+      this.readSchema(this.current.pool)
     }
     return this.current.pool
+  }
+
+  /** Closes the connections (a repository that opened its own pool lets go of it when its tool is turned off). */
+  close(): void {
+    void this.current?.pool.end().catch(() => {})
+    this.current = null
+    this.checked = null
+    setSchema(this.schemaName, null)
+  }
+
+  /** Reads which columns the tables have (one read-only query); until it is done the definitions are used as they are. */
+  private readSchema(pool: mysql.Pool): void {
+    setSchema(this.schemaName, null)
+    if (!this.database(this.settings.section('mysql'))) return
+    void pool
+      .query(sql('schema.columns'))
+      .then(([rows]) => {
+        if (this.current?.pool === pool) setSchema(this.schemaName, schemaFromRows(rows as never))
+      })
+      .catch(() => {})
   }
 
   /** Runs `work` in a transaction; rolls back if it throws. */

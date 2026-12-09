@@ -16,8 +16,7 @@ import { lootIndex } from '../../data/indexes'
 import { h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
 import type { PageInstance } from '../index'
-import { lootGrid } from './grid'
-import { findLootIssues } from './issues'
+import { provider } from '../../plugins/providers'
 import { plural } from '@shared/text'
 
 /** Lookups that show loot row counts, refreshed after saving that table. */
@@ -106,11 +105,11 @@ function config(id: LootTableId, subheader: HTMLElement): RecordPageConfig<LootR
           id: 'rows',
           label: 'Rows',
           icon: faTableList,
-          render: lootGrid,
+          render: (ctx) => provider('lootGrid')(ctx),
           isDirty: (draft, original) => JSON.stringify(draft.rows) !== JSON.stringify(original.rows)
         }
       ],
-      issues: (r) => findLootIssues(r, id),
+      issues: (r) => provider('lootIssues')(r, id),
       keyValue: (r, key) => {
         const [prefix, index, column] = key.split(':')
         return prefix === 'r' ? r.rows[Number(index)]?.[column!] : undefined

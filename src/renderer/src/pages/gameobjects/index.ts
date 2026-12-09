@@ -2,15 +2,14 @@ import { faDungeon } from '@fortawesome/free-solid-svg-icons'
 import { gameobjectTemplate, type GameObjectListItem, type GameObjectRecord } from '@shared/gameobject/tables'
 import { amountSort, entrySort, nameSort } from '../../components/record/record-list'
 import { renderRecordPage } from '../../components/record/record-page'
-import { gameobjectIndex } from '../../data/indexes'
+import { indexOf } from '../../data/indexes'
 import type { PageArgs } from '../../lib/navigation'
 import type { PageInstance } from '../index'
 import { findIssues } from './issues'
 import { GAMEOBJECT_TABS, typeLabel } from './layout'
-import { createGameObjectPreview } from './preview'
 import { deleteSpawnedPlan } from '../../components/record/delete-plans'
 import { plural } from '@shared/text'
-import { questRows } from '../quests/giver-tab'
+import { provider } from '../../plugins/providers'
 
 export function renderGameObjects(root: HTMLElement, args?: PageArgs): PageInstance {
   return renderRecordPage<GameObjectRecord, GameObjectListItem>(root, {
@@ -22,7 +21,7 @@ export function renderGameObjects(root: HTMLElement, args?: PageArgs): PageInsta
     savedMessage: 'Saved. Restart worldserver to apply; players may need to clear their WDB cache.',
 
     list: {
-      index: gameobjectIndex,
+      index: indexOf('gameobjects'),
       settingsKey: 'gameobjectList',
       plural: 'game objects',
       placeholder: 'Filter by name, type or entry…',
@@ -51,7 +50,7 @@ export function renderGameObjects(root: HTMLElement, args?: PageArgs): PageInsta
       chips: (r) => [typeLabel(r.template.type)]
     },
 
-    preview: createGameObjectPreview,
+    preview: () => provider('gameObjectPreview')(),
     api: window.api.gameobjects,
     toListItem: (r) => ({
       entry: Number(r.template.entry),
@@ -69,7 +68,7 @@ export function renderGameObjects(root: HTMLElement, args?: PageArgs): PageInsta
       const { spawns, quests } = await window.api.gameobjects.usage(entry)
       return deleteSpawnedPlan({
         what: `game object ${entry}`,
-        message: `Delete game object ${entry} "${name}"? This removes its gameobject_template and gameobject_template_addon rows${questRows(quests, 'gameobject')}. It cannot be undone.`,
+        message: `Delete game object ${entry} "${name}"? This removes its gameobject_template and gameobject_template_addon rows${provider('giverQuestRows')(quests, 'gameobject')}. It cannot be undone.`,
         spawns,
         noun: 'game object',
         spawnTables: 'gameobject and gameobject_addon',

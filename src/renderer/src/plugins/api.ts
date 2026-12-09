@@ -19,6 +19,9 @@ import type {
   NamedStatement,
   QueryOptions,
   RecordEditorDef,
+  SettingField,
+  SettingsApi,
+  SettingsValue,
   RenderFn,
   SlotName,
   SqlStatement,
@@ -29,13 +32,27 @@ import type {
 import { PLUGIN_API_VERSION } from '@shared/plugin-api'
 import type { Row } from '@shared/schema'
 import { asNumber, asText, col, defaultRow, optionList, validateRow } from '@shared/schema'
-import { getAppearance, onAppearanceChange } from '../lib/theme'
+import { applyAppearance, getAppearance, onAppearanceChange } from '../lib/theme'
+import {
+  allSettings,
+  checkSetting,
+  declareSettings,
+  getSetting,
+  notifyAppSettings,
+  onAppSettingsChange,
+  onSettingChange,
+  setSetting
+} from './plugin-settings'
 import { callout } from '../components/callout'
 import { createField, formatMoney } from '../components/fields'
 import { folderInput } from '../components/folder-input'
 import { infoTip } from '../components/info-tip'
 import { confirmModal, openModal, unsavedChangesModal } from '../components/modal'
 import { ModelViewer } from '../components/model-view/viewer'
+import { currentVersion, onVersionChange, versionList, whenVersion } from './versions'
+import { overridableEnums, overridableTables, overrideEnum, overrideTable } from '@shared/schema-overrides'
+import { provider, PROVIDER_NAMES, replaceProvider, type ProviderName } from './providers'
+import { indexOf, INDEX_NAMES, type IndexName } from '../data/indexes'
 import { pageHeader } from '../components/page-header'
 import { openPicker } from '../components/picker'
 import { buildCreatureTooltip } from '../components/preview/creature-tooltip'
@@ -47,8 +64,8 @@ import { debounce, errorMessage, h } from '../lib/dom'
 import { fa } from '../lib/icons'
 import { invalidateLookups, resolveLookup } from '../lib/lookup-cache'
 import { navigate } from '../lib/navigation'
-import { findLootIssues } from '../pages/loot/issues'
 import { pages, type PageDef, type PageInstance } from '../pages'
+import { corePageDefs } from '../core-plugins'
 import { slug } from './editor'
 import { PLUGIN_ICONS, pluginIcon } from './icons'
 import { pluginRecordPage } from './record-page-plugin'
@@ -182,7 +199,7 @@ export function createPluginApi(ctx: ApiContext): PluginApi {
     if (group !== undefined) warn(`${where}: group is no longer used; every plugin page is listed under Plugins.`)
   }
   /** Every page id there is now (the app's, every running plugin's, and this one's so far). */
-  const pageIds = (): string[] => [...pages.map((p) => p.id), ...pluginPageDefs().map((p) => p.id), ...ownPages]
+  const pageIds = (): string[] => [...pages.map((p) => p.id), ...corePageDefs().map((p) => p.id), ...pluginPageDefs().map((p) => p.id), ...ownPages]
   /** A page id given to a hook: must exist (another plugin's may just not be loaded yet). */
   const checkPage = (pageId: unknown, where: string, records: boolean): boolean => {
     if (!isText(pageId, `${where}: the page id`)) return false
@@ -493,6 +510,22 @@ export function createPluginApi(ctx: ApiContext): PluginApi {
     createField: (field, binding, options) =>
       createField(field, binding, options?.onChange ?? (() => {}), { compact: options?.compact }),
     createModelViewer: () => new ModelViewer(),
+    createWorldView: data('core.ui.createWorldView', () => provider('worldView')() as unknown as import('@shared/plugin-api').WorldView),
+    createMapEditor: data(
+      'core.ui.createMapEditor',
+      (options) => provider('mapEditor')(options as never) as unknown as import('@shared/plugin-api').MapEditor
+    ),
+    createMapInfoPanel: data(
+      'core.ui.createMapInfoPanel',
+      (options) =>
+        provider('mapInfoPanel')(options as never) as unknown as import('@shared/plugin-api').MapInfoPanel
+    ),
+    createSpawnTray: data(
+      'core.ui.createSpawnTray',
+      (options) =>
+        provider('spawnTray')(options?.open ?? true, options?.onToggle ?? (() => {}), options?.onResize) as unknown as import('@shared/plugin-api').SpawnTray
+    ),
+    readSpawnDrag: (event) => provider('readSpawnDrag')(event),
     itemTooltip: data('core.ui.itemTooltip', async (t: Row) => {
       const spells = [1, 2, 3, 4, 5].map((i) => asNumber(t[`spellid_${i}`])).filter((n) => n > 0)
       const info = await window.api.client
@@ -584,6 +617,66 @@ export function createPluginApi(ctx: ApiContext): PluginApi {
     ctx.log(prefix + text)
   }
 
+  // ── core.settings ────────────────────────────────────────────────
+
+  const ownSettingKeys = new Set<string>()
+  const SETTING_TYPES = ['text', 'password', 'number', 'bool', 'select', 'folder', 'color']
+
+  const defineSettings = (fields: SettingField[], where = 'core.settings.define'): Dispose => {
+    if (!Array.isArray(fields)) {
+      fail(`${where}: expected a list of settings.`)
+      return noop
+    }
+    const good: SettingField[] = []
+    for (const field of fields) {
+      if (!field || typeof field !== 'object' || !isText(field.key, `${where}: a setting's key`)) continue
+      const named = `${where}("${field.key}")`
+      const badDefault =
+        'default' in field && field.default !== undefined ? checkSetting(field, field.default as SettingsValue) : null
+      if (!/^[\w.-]+$/.test(field.key))
+        fail(`${named}: the key may only have letters, digits, dots, dashes and underscores.`)
+      else if (ownSettingKeys.has(field.key)) fail(`${named}: the key is declared twice.`)
+      else if (!isText(field.label, `${named}: label`)) continue
+      else if (!SETTING_TYPES.includes(field.type)) fail(`${named}: type must be ${SETTING_TYPES.join(', ')}.`)
+      else if (field.type === 'select' && (!Array.isArray(field.options) || !field.options.length))
+        fail(`${named}: a select needs options.`)
+      else if (badDefault) fail(`${named}: the default doesn't fit the type (${badDefault}).`)
+      else {
+        ownSettingKeys.add(field.key)
+        good.push(field)
+      }
+    }
+    return register(`Settings: ${good.map((f) => f.label).join(', ') || 'none'}`, () =>
+      declareSettings(id, manifest.name, good)
+    )
+  }
+
+  const settingsApi: SettingsApi = {
+    define: (fields) => defineSettings(fields),
+    get: <T extends SettingsValue = SettingsValue>(key: string): T => (live ? getSetting(id, key) : null) as T,
+    getAll: () => (live ? allSettings(id) : {}),
+    set: data('core.settings.set', (key: string, value: SettingsValue) => setSetting(id, key, value)),
+    onChange(handler) {
+      if (!isFunction(handler, 'core.settings.onChange')) return noop
+      return live ? ctx.track(onSettingChange(id, handler)) : noop
+    },
+    of: (pluginId) => (live ? allSettings(pluginId) : {}),
+    app: {
+      get: data('core.settings.app.get', () => window.api.settings.get()),
+      update: data('core.settings.app.update', async (section, value) => {
+        const result = await window.api.settings.update(section, value)
+        if (section === 'appearance') applyAppearance(result.appearance)
+        notifyAppSettings(result)
+        return result
+      }),
+      onChange(handler) {
+        if (!isFunction(handler, 'core.settings.app.onChange')) return noop
+        return live ? ctx.track(onAppSettingsChange(handler)) : noop
+      }
+    }
+  }
+  if (manifest.settings) defineSettings(manifest.settings, 'plugin.json settings')
+
   const api: PluginApi = {
     apiVersion: PLUGIN_API_VERSION,
     plugin: { id, name: manifest.name, version: manifest.version, baseUrl: base },
@@ -606,10 +699,44 @@ export function createPluginApi(ctx: ApiContext): PluginApi {
       validateRow,
       toNumber: asNumber,
       toText: asText,
+      override: (table, patch) => register(`Table definition: ${table}`, () => overrideTable(table, patch)),
+      overrideEnum: (list, patch) => register(`Value list: ${list}`, () => overrideEnum(list, patch)),
+      overridableTables,
+      overridableEnums,
       tables: TABLES,
       enums: ENUMS
     },
-    loot: { validate: (record, kind, options) => findLootIssues(record, kind, options) },
+    loot: { validate: (record, kind, options) => provider('lootIssues')(record, kind, options) },
+    providers: {
+      names: () => [...PROVIDER_NAMES],
+      get: (name) => {
+        if (!PROVIDER_NAMES.includes(name)) fail(`core.providers.get: there is no provider "${String(name)}". Names: ${PROVIDER_NAMES.join(', ')}.`)
+        return provider(name as ProviderName)
+      },
+      replace: (name, make) => {
+        const where = `core.providers.replace("${String(name)}")`
+        if (!PROVIDER_NAMES.includes(name)) fail(`${where}: there is no provider "${String(name)}". Names: ${PROVIDER_NAMES.join(', ')}.`)
+        if (typeof make !== 'function') fail(`${where}: the second argument is a function that gets the piece below and returns the new one.`)
+        return register(`Provider: ${name}`, () => replaceProvider(name, make, id))
+      }
+    },
+    versions: {
+      current: () => currentVersion(),
+      list: () => versionList(),
+      whenSelected: (run) => {
+        const own = manifest.gameVersion?.id
+        if (!own) fail('core.versions.whenSelected is for a game version plugin: add "gameVersion": { "id": "…", "name": "…" } to plugin.json.')
+        return register(`Game version: ${own}`, () => whenVersion(own ?? '', run))
+      },
+      onChange: (fn) => register('Game version listener', () => onVersionChange(fn))
+    },
+    indexes: {
+      get: (name) => {
+        if (!INDEX_NAMES.includes(name as IndexName)) fail(`core.indexes.get: there is no list "${name}". Names: ${INDEX_NAMES.join(', ')}.`)
+        return indexOf(name as IndexName) as never
+      }
+    },
+    settings: settingsApi,
     storage: {
       get: data(
         'core.storage.get',

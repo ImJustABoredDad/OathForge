@@ -18,7 +18,8 @@ export class ItemRepository extends SingleTableRepository<ItemListItem> {
       listColumns: ITEM_LIST_COLUMNS,
       newRow: NEW_ITEM_OVERRIDES,
       nameColumn: 'name',
-      noun: 'Item'
+      noun: 'Item',
+      owner: 'items'
     })
   }
 

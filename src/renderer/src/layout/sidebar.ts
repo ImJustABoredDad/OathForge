@@ -1,4 +1,4 @@
-import { faCubes, faPlay, faPuzzlePiece, faTriangleExclamation } from '@fortawesome/free-solid-svg-icons'
+import { faCubes, faPlay, faPuzzlePiece, faStar, faTriangleExclamation } from '@fortawesome/free-solid-svg-icons'
 import { openModal } from '../components/modal'
 import { errorMessage, h } from '../lib/dom'
 import { fa } from '../lib/icons'
@@ -22,7 +22,10 @@ export function createSidebar(root: HTMLElement, pages: () => PageDef[], onSelec
 
   const button = (page: PageDef): HTMLButtonElement => {
     const btn = h('button', { class: 'sidebar-btn' }, fa(page.icon), h('span', {}, page.title))
-    if (page.plugin) {
+    if (page.core) {
+      btn.title = `${page.title} (core plugin)`
+      btn.append(fa(faStar, 'sidebar-plugin-badge'))
+    } else if (page.plugin) {
       btn.title = `${page.title} (plugin: ${page.plugin})`
       btn.append(fa(faPuzzlePiece, 'sidebar-plugin-badge'))
     }

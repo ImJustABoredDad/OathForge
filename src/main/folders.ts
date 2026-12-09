@@ -37,6 +37,49 @@ export function canWrite(dir: string): boolean {
   return ok
 }
 
+/**
+ * Where this copy of Oath Forge keeps its own data: settings.json, query sets and plugin data, next to the exe
+ * (the project folder in dev). Every copy of the app has its own, so two copies set up for two servers
+ * never share a file. When that folder can't be written to (Program Files…) it is the system's per-user
+ * folder instead, and copies installed there do share it.
+ */
+export function dataFolder(): string {
+  const next = appFolder()
+  return canWrite(next) ? next : app.getPath('userData')
+}
+
+/**
+ * Called before the app is ready: Chromium's own files (cache, local storage) go in a Data folder next to the
+ * exe too, so two copies running at once don't fight over one profile. Not when the folder can't be written to.
+ */
+/** The per-user folder the app used before (shared by every copy): %APPDATA%\Oath Forge. */
+let sharedFolder = ''
+
+export function useLocalProfile(): void {
+  sharedFolder = app.getPath('userData')
+  const profile = join(appFolder(), 'Data')
+  if (canWrite(profile)) app.setPath('userData', profile)
+}
+
+/**
+ * The app kept settings.json, the query sets and the plugin data in %APPDATA%Oath Forge (shared by every
+ * copy). A copy that has no settings.json of its own yet takes one copy of them, once; after that it is on its own.
+ */
+export function migrateSharedSettings(): void {
+  const target = dataFolder()
+  if (existsSync(join(target, 'settings.json'))) return
+  const shared = sharedFolder
+  if (shared.toLowerCase() === target.toLowerCase() || !existsSync(join(shared, 'settings.json'))) return
+  try {
+    for (const name of ['settings.json', 'queries', 'plugin-data']) {
+      const from = join(shared, name)
+      if (existsSync(from)) cpSync(from, join(target, name), { recursive: true })
+    }
+  } catch (err) {
+    console.error('Could not copy the settings from the shared data folder:', err)
+  }
+}
+
 /** Where plugins live: a Plugins folder next to Oath Forge, else the app's data folder (the system default). */
 export function pluginsFolder(): { path: string; fallback: boolean } {
   const next = join(appFolder(), 'Plugins')
@@ -53,14 +96,13 @@ const LEGACY_DATA_FOLDER_NAME = 'BuildBuddy'
  * old folder is left alone). Only for the default data folder: not when --user-data-dir is used.
  */
 export function migrateLegacyDataFolder(): void {
-  const current = app.getPath('userData')
+  const current = dataFolder()
   const legacy = join(app.getPath('appData'), LEGACY_DATA_FOLDER_NAME)
   if (current.toLowerCase() === legacy.toLowerCase()) return
-  if (dirname(current).toLowerCase() !== app.getPath('appData').toLowerCase()) return
   if (existsSync(join(current, 'settings.json')) || !existsSync(join(legacy, 'settings.json'))) return
   try {
-    // Settings, query sets and plugin data; the old caches aren't worth copying.
-    for (const name of ['settings.json', 'queries', 'plugin-data', 'plugins']) {
+    // Settings, query sets and plugin data; the old caches aren't worth copying, and plugins live in the Plugins folder.
+    for (const name of ['settings.json', 'queries', 'plugin-data']) {
       const from = join(legacy, name)
       if (existsSync(from)) cpSync(from, join(current, name), { recursive: true })
     }

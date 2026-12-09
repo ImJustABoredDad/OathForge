@@ -53,7 +53,7 @@ export class CreatureRepository {
       addon: addons[0] ? pickRow(creatureTemplateAddon, addons[0]) : null,
       equipment: equipment.map((row) => pickRow(creatureEquipTemplate, row)),
       ...(await loadCreatureExtras(conn, entry)),
-      ...(await loadGiverQuests(conn, CREATURE_QUEST_TABLES, entry))
+      ...(await loadGiverQuests(conn, CREATURE_QUEST_TABLES, entry, 'creatures'))
     }
   }
 
@@ -67,7 +67,7 @@ export class CreatureRepository {
       await conn.query(sql('creature.update_template'), [withoutKey(creatureTemplate, rows.template), entry])
       await writeChildren(conn, entry, rows)
       await writeCreatureExtras(conn, entry, extras)
-      await writeGiverQuests(conn, CREATURE_QUEST_TABLES, entry, quests)
+      await writeGiverQuests(conn, CREATURE_QUEST_TABLES, entry, quests, 'creatures')
       return (await this.load(entry, conn))!
     })
   }
@@ -106,7 +106,7 @@ export class CreatureRepository {
       await conn.query(sql('creature.insert_template'), [rows.template])
       await writeChildren(conn, entry, rows)
       // Rows left at this entry by a creature deleted outside the app would make it a quest giver.
-      await deleteGiverQuests(conn, CREATURE_QUEST_TABLES, entry)
+      await deleteGiverQuests(conn, CREATURE_QUEST_TABLES, entry, 'creatures')
       // Rows left at this entry (a creature deleted outside the app) are replaced, not merged.
       await deleteCreatureExtras(conn, entry)
       await writeCreatureExtras(conn, entry, extras)
@@ -124,7 +124,7 @@ export class CreatureRepository {
         await conn.query(sql('creature.delete_spawn_addons'), [entry])
         await conn.query(sql('creature.delete_spawns'), [entry])
       }
-      await deleteGiverQuests(conn, CREATURE_QUEST_TABLES, entry)
+      await deleteGiverQuests(conn, CREATURE_QUEST_TABLES, entry, 'creatures')
       await deleteCreatureExtras(conn, entry)
       await conn.query(sql('creature.delete_equipment'), [entry])
       await conn.query(sql('creature.delete_addon'), [entry])
@@ -140,7 +140,7 @@ export class CreatureRepository {
     const pool = this.db.pool()
     const [spawns, quests] = await Promise.all([
       readNumber(pool, sql('creature.count_spawns'), [entry]),
-      countGiverQuests(pool, CREATURE_QUEST_TABLES, entry)
+      countGiverQuests(pool, CREATURE_QUEST_TABLES, entry, 'creatures')
     ])
     return { spawns, quests }
   }

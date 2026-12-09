@@ -5,6 +5,7 @@ import {
   faFloppyDisk,
   faFolderOpen,
   faFileExport,
+  faStar,
   faGear,
   faHardDrive,
   faPalette,
@@ -22,8 +23,15 @@ import {
   type AppearanceSettings,
   type ClientDataSettings,
   type ExportSettings,
-  type MySqlSettings
+  type MySqlSettings,
+  type GameVersionSettings,
+  type PluginQuerySettings,
+  type PluginSettingValues
 } from '@shared/settings'
+import type { PluginQuerySetGroup } from '@shared/queries'
+import { CORE_PLUGINS } from '../core-plugins'
+import { setVersion, versionList } from '../plugins/versions'
+import type { SettingField, SettingsValue } from '@shared/plugin-api'
 import { unsavedChangesModal } from '../components/modal'
 import { debounce, errorMessage, h } from '../lib/dom'
 import { fa } from '../lib/icons'
@@ -36,6 +44,14 @@ import { folderInput } from '../components/folder-input'
 import { applyAppearance } from '../lib/theme'
 import { plural } from '@shared/text'
 import { infoTip } from '../components/info-tip'
+import {
+  checkSetting,
+  defaultOf,
+  onDeclaredChange,
+  onSettingChange,
+  pluginsWithSettings,
+  saveAll
+} from '../plugins/plugin-settings'
 
 type StatusKind = '' | 'ok' | 'error' | 'busy'
 
@@ -57,6 +73,12 @@ interface Editable {
   clientData: ClientDataSettings
   exports: ExportSettings
   appearance: AppearanceSettings
+  /** What plugins keep here: each plugin's own settings (shown as panels, one per plugin). */
+  pluginSettings: PluginSettingValues
+  /** The query set each core plugin (and the app, and any plugin that ships sets) runs its SQL from. */
+  pluginQueries: PluginQuerySettings
+  /** The game version the app is set up for. */
+  gameVersion: GameVersionSettings
 }
 
 export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
@@ -65,7 +87,10 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     mysql: settings.mysql,
     clientData: settings.clientData,
     exports: settings.exports,
-    appearance: settings.appearance
+    appearance: settings.appearance,
+    pluginSettings: settings.pluginSettings,
+    pluginQueries: settings.pluginQueries,
+    gameVersion: settings.gameVersion
   }
   let draft: Editable = structuredClone(saved)
 
@@ -101,70 +126,6 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       h('span', { class: 'field-label label-with-tip' }, label, infoTip(label, hint)),
       input
     )
-  }
-
-  // ── Query set (which SQL the app runs; see main/database/queries.ts) ──
-  const querySetSelect = h('select', { id: 'mysql-querySet' })
-  const querySetStatus = h('span', { class: 'inline-status' })
-  querySetSelect.addEventListener('change', () => {
-    draft.mysql.querySet = querySetSelect.value
-    update()
-  })
-  const copySetBtn = h(
-    'button',
-    {
-      class: 'btn',
-      title: 'Writes the built-in statements to a .sql file in the queries folder, to change for another server'
-    },
-    fa(faFileExport),
-    'Make a Copy to Edit'
-  )
-  copySetBtn.addEventListener('click', async () => {
-    try {
-      const file = await window.api.queries.exportBuiltIn('custom')
-      await loadQuerySets()
-      setStatus(querySetStatus, 'ok', `Written to ${file}. Pick it above and save to use it.`)
-      void window.api.queries.openFolder()
-    } catch (err) {
-      setStatus(querySetStatus, 'error', fa(faTriangleExclamation), errorMessage(err))
-    }
-  })
-  const querySetFolderBtn = h(
-    'button',
-    { class: 'btn', title: 'Open the queries folder' },
-    fa(faFolderOpen),
-    'Open Folder'
-  )
-  querySetFolderBtn.addEventListener('click', () => void window.api.queries.openFolder())
-
-  /** Fills the list from the built-in set and the .sql files; says what's wrong with the one in use. */
-  async function loadQuerySets(): Promise<void> {
-    try {
-      const sets = await window.api.queries.list()
-      const wanted = draft.mysql.querySet
-      if (!sets.some((s) => s.id === wanted)) {
-        sets.push({
-          id: wanted,
-          name: wanted,
-          file: null,
-          overrides: 0,
-          active: false,
-          error: `${wanted}.sql isn't in the queries folder.`
-        })
-      }
-      querySetSelect.replaceChildren(
-        ...sets.map((s) =>
-          h('option', { value: s.id }, s.file ? `${s.name} (${plural(s.overrides, 'statement')} changed)` : s.name)
-        )
-      )
-      querySetSelect.value = wanted
-      const problem = sets.find((s) => s.id === wanted)?.error
-      if (problem)
-        setStatus(querySetStatus, 'error', fa(faTriangleExclamation), `${problem} The built-in statements are used.`)
-      else if (querySetStatus.dataset.kind === 'error') setStatus(querySetStatus, '')
-    } catch (err) {
-      setStatus(querySetStatus, 'error', fa(faTriangleExclamation), errorMessage(err))
-    }
   }
 
   // ── Exports ──────────────────────────────────────────────────────
@@ -390,7 +351,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
   function fillInputs(): void {
     for (const [key, input] of mysqlInputs) input.value = String(draft.mysql[key])
     showAppearance()
-    void loadQuerySets()
+    void loadQuerySets().then(drawPluginPanels)
     dbcInput.value = draft.clientData.dbcPath
     exportInput.value = draft.clientData.dbcExportPath
     exportsFolder.input.value = draft.exports.path
@@ -423,6 +384,12 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       return 'Every database name is required.'
     if ([m.authDatabase, m.worldDatabase, m.charactersDatabase].includes(m.dbcDatabase))
       return 'The DBC database must be a database of its own.'
+    for (const plugin of pluginsWithSettings())
+      for (const f of plugin.fields) {
+        const value = draft.pluginSettings[plugin.id]?.[f.key]
+        const problem = value === undefined ? null : checkSetting(f, value)
+        if (problem) return `${plugin.name}: ${problem}`
+      }
     return null
   }
 
@@ -456,11 +423,18 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       await window.api.settings.update('exports', draft.exports)
       await window.api.settings.update('appearance', draft.appearance)
       const result = await window.api.settings.update('clientData', draft.clientData)
+      await window.api.settings.update('gameVersion', draft.gameVersion)
+      setVersion(draft.gameVersion.selected)
+      await window.api.settings.update('pluginQueries', draft.pluginQueries)
+      await saveAll(draft.pluginSettings)
       saved = {
         mysql: result.mysql,
         clientData: result.clientData,
         exports: result.exports,
-        appearance: result.appearance
+        appearance: result.appearance,
+        pluginSettings: (await window.api.settings.get()).pluginSettings,
+        pluginQueries: (await window.api.settings.get()).pluginQueries,
+        gameVersion: (await window.api.settings.get()).gameVersion
       }
       draft = structuredClone(saved)
       invalidateLookups()
@@ -514,7 +488,10 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       mysql: structuredClone(defaultSettings.mysql),
       clientData: structuredClone(defaultSettings.clientData),
       exports: structuredClone(defaultSettings.exports),
-      appearance: structuredClone(defaultSettings.appearance)
+      pluginQueries: structuredClone(defaultSettings.pluginQueries),
+      gameVersion: structuredClone(defaultSettings.gameVersion),
+      appearance: structuredClone(defaultSettings.appearance),
+      pluginSettings: {}
     }
     applyAppearance(draft.appearance)
     fillInputs()
@@ -528,6 +505,285 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     }
   }
   window.addEventListener('keydown', onKey)
+
+  // ── Plugins' settings ───────────────────────────────────────────
+  // Every plugin that declares settings (core.settings.define, plugin.json "settings") gets a panel here.
+  // Values are part of the draft, so they save, revert and reset with the rest.
+  const corePanels = h('div', { class: 'plugin-setting-panels core-setting-panels' })
+  const pluginPanels = h('div', { class: 'plugin-setting-panels' })
+
+  // ── Query sets (which SQL each core plugin, the app and each plugin runs; see main/database/queries.ts) ──
+  let queryGroups: PluginQuerySetGroup[] = []
+  async function loadQuerySets(): Promise<void> {
+    try {
+      queryGroups = await window.api.plugins.querySets()
+    } catch {
+      queryGroups = []
+    }
+  }
+  const defaultSetOf = (g: PluginQuerySetGroup): string => g.sets.find((x) => x.isDefault)?.id ?? g.sets[0]?.id ?? ''
+  /** The set in use in the draft: the choice, or the default set. */
+  const chosenSet = (g: PluginQuerySetGroup): string => {
+    const own = draft.pluginQueries.selected[g.pluginId]
+    return own && g.sets.some((x) => x.id === own) ? own : defaultSetOf(g)
+  }
+
+  /** The Query set row: pick the set (kept with Save), copy the default to edit, open the folder. */
+  function querySetRow(g: PluginQuerySetGroup): HTMLElement {
+    const select = h(
+      'select',
+      { 'aria-label': 'Query set' },
+      ...g.sets.map((x) =>
+        h(
+          'option',
+          { value: x.id },
+          x.name + (x.isDefault ? ' (default)' : '') + (x.error ? ' (can’t be used)' : ` · ${plural(x.statements, 'statement')}`)
+        )
+      )
+    )
+    select.value = chosenSet(g)
+    const note = h('span', { class: 'muted' })
+    const showProblem = (): void => {
+      const problem = g.sets.find((x) => x.id === select.value)?.error
+      note.textContent = problem ? `${problem} The default statements are used.` : ''
+    }
+    showProblem()
+    select.addEventListener('change', () => {
+      const selected = { ...draft.pluginQueries.selected }
+      // The default set is the absence of a choice, so the file stays free of it.
+      if (select.value === defaultSetOf(g)) delete selected[g.pluginId]
+      else selected[g.pluginId] = select.value
+      draft.pluginQueries = { selected }
+      showProblem()
+      update()
+    })
+    const copy = h(
+      'button',
+      { class: 'btn', title: 'Writes a copy to a .sql file in the queries folder, to change for another server' },
+      fa(faFileExport),
+      'Make a Copy to Edit'
+    )
+    copy.addEventListener('click', async () => {
+      try {
+        const file = await window.api.plugins.copyQuerySet(g.pluginId)
+        setStatus(pageStatus, 'ok', `Written to ${file}. Pick it in the list to use it.`)
+        void window.api.plugins.openQueryFolder(g.pluginId)
+        await loadQuerySets()
+        drawPluginPanels()
+      } catch (err) {
+        setStatus(pageStatus, 'error', fa(faTriangleExclamation), errorMessage(err))
+      }
+    })
+    const folder = h('button', { class: 'btn', title: 'Open the queries folder' }, fa(faFolderOpen), 'Open Folder')
+    folder.addEventListener('click', () => void window.api.plugins.openQueryFolder(g.pluginId))
+    return setting(
+      'Query Set',
+      'The SQL it runs, one file per server. The default set is TrinityCore 3.3.5, a file in the queries folder next to the exe.\n\nFor another server, make a copy, change the statements that differ and pick the copy: a statement it leaves out is taken from the text the app ships with. Saved changes to a set file are used right away.',
+      [h('div', { class: 'setting-actions' }, select, copy, folder), note]
+    )
+  }
+
+  /** The rows of one plugin: the query set row (when it has sets), then its declared settings. */
+  function pluginRows(id: string): Node[] {
+    const group = queryGroups.find((g) => g.pluginId === id)
+    const fields = pluginsWithSettings().find((p) => p.id === id)?.fields ?? []
+    const rows: Node[] = []
+    if (group?.sets.length) rows.push(querySetRow(group))
+    let section: string | undefined
+    for (const f of fields) {
+      if (f.group && f.group !== section) rows.push(groupTitle(f.group))
+      section = f.group
+      rows.push(setting(f.label, f.description ?? f.label, pluginControl(id, f), `plugin-${id}-${f.key}`))
+    }
+    return rows
+  }
+
+  /** The game version: which plugin's version the whole app is set up for. */
+  function gameVersionRows(): Node[] {
+    const packs = versionList()
+    const select = h(
+      'select',
+      { 'aria-label': 'Game version' },
+      h('option', { value: '' }, 'TrinityCore 3.3.5 (built in)'),
+      ...packs.map((p) => h('option', { value: p.id }, p.name))
+    )
+    // A version whose plugin is off or gone can't be run: shown as the built-in one until it is back.
+    select.value = packs.some((p) => p.id === draft.gameVersion.selected) ? draft.gameVersion.selected : ''
+    select.addEventListener('change', () => {
+      draft.gameVersion = { selected: select.value }
+      update()
+    })
+    return [
+      groupTitle('Game Version', 'The game and server version the app is set up for.'),
+      setting(
+        'Game Version',
+        'Which game version the whole app follows: TrinityCore 3.3.5 (built in), or the version a game version plugin brings (turn it on on the Plugins page; plugin.json "gameVersion").\n\nWhile a version is selected its query sets are offered by every tool below and used by those that picked none, its table definitions and value lists replace 3.3.5’s, and its file readers (DBC, client files, maps) are the ones in use. Save to apply.',
+        [select]
+      )
+    ]
+  }
+
+  /** One panel for a plugin; null when it has nothing to set. */
+  function pluginPanel(id: string, name: string, icon: typeof faGear, hint: string): HTMLElement | null {
+    const rows = pluginRows(id)
+    if (!rows.length) return null
+    return h(
+      'section',
+      { class: 'panel', 'data-plugin': id },
+      panelHeader(icon, name, hint),
+      h('div', { class: 'panel-body setting-list' }, ...rows)
+    )
+  }
+
+
+  function pluginControl(pluginId: string, f: SettingField): HTMLElement[] {
+    const current = (): SettingsValue => draft.pluginSettings[pluginId]?.[f.key] ?? defaultOf(f)
+    const put = (value: SettingsValue): void => {
+      draft.pluginSettings[pluginId] = { ...(draft.pluginSettings[pluginId] ?? {}), [f.key]: value }
+      update()
+    }
+    const id = `plugin-${pluginId}-${f.key}`
+    switch (f.type) {
+      case 'bool': {
+        const box = h('input', { type: 'checkbox', id })
+        box.checked = current() === true
+        box.addEventListener('change', () => put(box.checked))
+        return [h('label', { class: 'check' }, box, h('span', {}, 'On'))]
+      }
+      case 'select': {
+        const select = h('select', { id }, ...f.options.map((o) => h('option', { value: String(o.value) }, o.label)))
+        select.value = String(current())
+        select.addEventListener('change', () => put(f.options.find((o) => String(o.value) === select.value)!.value))
+        return [select]
+      }
+      case 'number': {
+        const input = h('input', { type: 'number', id })
+        if (f.min !== undefined) input.min = String(f.min)
+        if (f.max !== undefined) input.max = String(f.max)
+        if (f.step !== undefined) input.step = String(f.step)
+        input.value = String(current())
+        input.addEventListener('input', () => put(input.value === '' ? Number.NaN : Number(input.value)))
+        return [input]
+      }
+      case 'color': {
+        const input = h('input', { type: 'color', id })
+        input.value = String(current())
+        input.addEventListener('input', () => put(input.value))
+        return [input]
+      }
+      case 'folder': {
+        const folder = folderInput({
+          placeholder: f.label,
+          dialogTitle: f.label,
+          current: () => String(current() ?? ''),
+          changed: (path) => put(path.trim()),
+          id
+        })
+        folder.input.value = String(current() ?? '')
+        return [folder.row]
+      }
+      case 'text': {
+        if (f.multiline) {
+          const area = h('textarea', { id, rows: '4', spellcheck: 'false' })
+          area.value = String(current() ?? '')
+          area.addEventListener('input', () => put(area.value))
+          return [area]
+        }
+        const input = h('input', { type: 'text', id, spellcheck: 'false', placeholder: f.placeholder ?? '' })
+        input.value = String(current() ?? '')
+        input.addEventListener('input', () => put(input.value))
+        return [input]
+      }
+      default: {
+        const input = h('input', { type: 'password', id, autocomplete: 'off' })
+        input.value = String(current() ?? '')
+        input.addEventListener('input', () => put(input.value))
+        return [input]
+      }
+    }
+  }
+
+  function drawPluginPanels(): void {
+    const coreList: [string, string][] = [['app', 'Oath Forge'], ...CORE_PLUGINS.map((p): [string, string] => [p.id, p.name])]
+    const coreRows = [...gameVersionRows(), ...coreList.flatMap(([id, name]) => {
+      const rows = [...pluginRows(id), ...(id === 'editor' ? editorRows : [])]
+      return rows.length
+        ? [
+            groupTitle(
+              name,
+              id === 'app'
+                ? 'The app’s own statements: the connection test, name lookups, the schema read and the recorder.'
+                : `The core plugin "${name}": the SQL it runs, and any settings it declares.`
+            ),
+            ...rows
+          ]
+        : []
+    })]
+    corePanels.replaceChildren(
+      ...(coreRows.length
+        ? [
+            h(
+              'div',
+              { class: 'settings-heading' },
+              fa(faStar, 'core-star'),
+              h('h2', {}, 'Core Plugins'),
+              h('span', { class: 'muted' }, 'The app and its built-in tools: each runs its SQL from the query set picked here.')
+            ),
+            h(
+              'section',
+              { class: 'panel', 'data-plugin': 'core' },
+              h('div', { class: 'panel-body setting-list' }, ...coreRows)
+            )
+          ]
+        : [])
+    )
+    const coreIds = new Set(coreList.map(([id]) => id))
+    const others = new Map<string, string>()
+    for (const p of pluginsWithSettings()) if (!coreIds.has(p.id)) others.set(p.id, p.name)
+    for (const g of queryGroups) if (!coreIds.has(g.pluginId) && !others.has(g.pluginId)) others.set(g.pluginId, g.pluginName)
+    const panels = [...others]
+      .sort((a, b) => a[1].localeCompare(b[1]))
+      .map(([id, name]) =>
+        pluginPanel(id, name, faPlug, `Settings and query sets of the plugin "${name}". Settings are saved in settings.json under pluginSettings.${id}.`)
+      )
+      .filter((p): p is HTMLElement => p !== null)
+    pluginPanels.replaceChildren(
+      ...(panels.length
+        ? [
+            h(
+              'div',
+              { class: 'settings-heading' },
+              fa(faPlug),
+              h('h2', {}, 'Plugins'),
+              h('span', { class: 'muted' }, 'Settings and query sets of the plugins that are on.')
+            ),
+            ...panels
+          ]
+        : [])
+    )
+  }
+  // A plugin starting, stopping or reloading adds or drops its panel; a value saved by a plugin shows here.
+  const stopDeclared = onDeclaredChange(() => drawPluginPanels())
+  const stopValues = new Set<() => void>()
+  const watchPlugin = new Set<string>()
+  const followValues = (): void => {
+    for (const plugin of pluginsWithSettings()) {
+      if (watchPlugin.has(plugin.id)) continue
+      watchPlugin.add(plugin.id)
+      stopValues.add(
+        onSettingChange(plugin.id, (key, value) => {
+          // Saved elsewhere (core.settings.set): keep the page's copies in step, unless it is being edited.
+          const touched = draft.pluginSettings[plugin.id]?.[key] !== saved.pluginSettings[plugin.id]?.[key]
+          saved.pluginSettings[plugin.id] = { ...(saved.pluginSettings[plugin.id] ?? {}), [key]: value }
+          if (!touched) draft.pluginSettings[plugin.id] = { ...(draft.pluginSettings[plugin.id] ?? {}), [key]: value }
+          drawPluginPanels()
+          update()
+        })
+      )
+    }
+  }
+  const stopFollow = onDeclaredChange(followValues)
+  followValues()
 
   // ── Layout ───────────────────────────────────────────────────────
   /** One row of a settings list: its name and (i) icon on the left, the controls on the right. */
@@ -584,6 +840,16 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       `server-${f.kind}-path`
     )
   )
+
+  /** What only the Editor core plugin uses: shown in its section under Core Plugins. */
+  const editorRows: Node[] = [
+    setting(
+      'Server Data Folders',
+      'The server’s maps, vmaps and mmaps. The Editor uses them for exact ground heights, building collision and navigation paths, and falls back to the client’s files for what is missing.\n\nOff: the maps, vmaps and mmaps folders next to the DBC folder (its parent is the server’s Data folder).\n\nOn: pick each folder yourself, for setups that keep them apart.',
+      [check(customServerBox, 'Use custom Maps, VMaps and MMaps folders'), serverNote]
+    ),
+    ...serverRows
+  ]
 
   root.replaceChildren(
     pageHeader(
@@ -654,13 +920,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
               'DBC',
               'Where the DBC page imports the DBC files (one table per file).\n\nThe DBC page creates it the first time it’s opened. It must be a database of its own.'
             )
-          ),
-          groupTitle(
-            'Query Set',
-            'The SQL the app runs on the world database.\n\nA .sql file in the queries folder changes any statement for another server’s schema; the rest stay built in. Saved changes to the file are used right away.'
-          ),
-          h('div', { class: 'setting-actions' }, querySetSelect, copySetBtn, querySetFolderBtn),
-          querySetStatus
+          )
         )
       ),
       h(
@@ -669,7 +929,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
         panelHeader(
           faHardDrive,
           'Data Settings',
-          'DBC files for names, the server’s maps for the Map page, and the WoW client for 3D models and icons.'
+          'DBC files for names, and the WoW client for 3D models and icons. The server’s maps are under Core Plugins → Editor.'
         ),
         h(
           'div',
@@ -697,13 +957,8 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
             'The extracted .dbc files: names of factions, spells, emotes, models…\n\nUsually Data\\dbc, next to worldserver.exe.',
             [dbcFolder.row, dbcStatus],
             'dbc-path'
-          ),
-          setting(
-            'Server Data Folders',
-            'The server’s maps, vmaps and mmaps. The Map page uses them for exact ground heights, building collision and navigation paths, and falls back to the client’s files for what is missing.\n\nOff: the maps, vmaps and mmaps folders next to the DBC folder (its parent is the server’s Data folder).\n\nOn: pick each folder yourself, for setups that keep them apart.',
-            [check(customServerBox, 'Use custom Maps, VMaps and MMaps folders'), serverNote]
-          ),
-          ...serverRows
+          )
+          // The server's maps, vmaps and mmaps are the Editor's: Core Plugins → Editor.
         )
       ),
       h(
@@ -730,8 +985,8 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     )
   )
 
-  // Plugins' 'settings.section' slot, at the end of the page.
-  root.querySelector('.page-body')?.append(fillSlot('settings.section', {}))
+  // Plugins' settings panels, then their 'settings.section' slot, at the end of the page.
+  root.querySelector('.page-body')?.append(corePanels, pluginPanels, fillSlot('settings.section', {}))
 
   fillInputs()
   update()
@@ -748,6 +1003,11 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       }
       return false
     },
-    dispose: () => window.removeEventListener('keydown', onKey)
+    dispose: () => {
+      window.removeEventListener('keydown', onKey)
+      stopDeclared()
+      stopFollow()
+      stopValues.forEach((stop) => stop())
+    }
   }
 }

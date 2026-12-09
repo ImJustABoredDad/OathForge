@@ -1,6 +1,6 @@
 import type { ValidationResult, EditorHandle, TabDef, TabEditor } from '@shared/plugin-api'
 import type { Row, TableDef, Value } from '@shared/schema'
-import { lootGrid } from '../pages/loot/grid'
+import { provider } from './providers'
 import { dataGrid } from '../components/record/data-grid'
 import { toast } from '../components/toast'
 import type {
@@ -138,7 +138,7 @@ function tabEditor<R>(
       // Field keys of loot rows are "r:<index>:<column>".
       for (let i = 0; i < (ctx.draft() as { rows: Row[] }).rows.length; i++)
         page.keys.set(`r:${i}`, (record) => (record as { rows: Row[] }).rows[i])
-      return lootGrid(ctx as unknown as EditorContext<{ rows: Row[] }>, title)
+      return provider('lootGrid')(ctx as unknown as EditorContext<{ rows: Row[] }>, title)
     },
     onUpdate: (callback) => ctx.onUpdate(callback),
     rebuild: () => ctx.rebuild()

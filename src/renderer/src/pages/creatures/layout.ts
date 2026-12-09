@@ -17,7 +17,7 @@ import { h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
 import { CREATURE_QUEST_TABLES, NPC_FLAG_QUESTGIVER } from '@shared/quest/tables'
 import { asNumber } from '@shared/schema'
-import { giverQuestsTab } from '../quests/giver-tab'
+import { late, provider } from '../../plugins/providers'
 import { faPersonRunning, faWandSparkles } from '@fortawesome/free-solid-svg-icons'
 import {
   creatureOnkillReputation,
@@ -125,11 +125,13 @@ export const CREATURE_TABS: EditorTab<CreatureRecord>[] = [
     render: extraTab,
     isDirty: changed('movement', 'onkillReputation')
   },
-  giverQuestsTab<CreatureRecord>({
-    tables: CREATURE_QUEST_TABLES,
-    noun: 'creature',
-    problem: (r) => (asNumber(r.template.npcflag) & NPC_FLAG_QUESTGIVER ? null : CREATURE_NOT_GIVER)
-  })
+  late(() =>
+    provider('giverQuestsTab')<CreatureRecord>({
+      tables: CREATURE_QUEST_TABLES,
+      noun: 'creature',
+      problem: (r) => (asNumber(r.template.npcflag) & NPC_FLAG_QUESTGIVER ? null : CREATURE_NOT_GIVER)
+    })
+  )
 ]
 
 /** Key prefixes of the creature's other tables, for "changed" markers and issues. */

@@ -42,8 +42,14 @@ export class SpellRepository extends SingleTableRepository<SpellListItem> {
       listColumns: ['id'],
       newRow: NEW_SPELL,
       nameColumn: 'spell_name_enus',
-      noun: 'Spell'
+      noun: 'Spell',
+      owner: 'spells'
     })
+  }
+
+  /** Lets go of the connections this repository opened (its tool was turned off). */
+  dispose(): void {
+    ;(this.db as unknown as DatabasePool).close()
   }
 
   override async list(): Promise<SpellListItem[]> {

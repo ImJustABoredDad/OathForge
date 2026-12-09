@@ -59,6 +59,8 @@ export interface FieldDef {
   control?: Control
   /** Shown but never written (primary keys of existing rows). */
   readonly?: boolean
+  /** Added by a plugin (a game version's column): the editor lists it under Other columns when no tab places it. */
+  custom?: boolean
 }
 
 export interface TableDef {

@@ -13,7 +13,8 @@ import type {
   WorldTextureRequest,
   WorldWmo
 } from '@shared/world'
-import { ClientFilesUnavailable, type ClientFiles } from '../client/client-files'
+import { ClientFilesUnavailable } from '../client/client-files'
+import type { ClientFilesLike } from '../engine'
 import type { ModelService } from '../client/models'
 import { readWdt, WDT_BIG_ALPHA } from './wdt'
 import type { WorldWorkers } from './workers'
@@ -61,7 +62,7 @@ export class WorldService {
   private areaCache = new Map<string, Promise<MapAreas>>()
 
   constructor(
-    private readonly files: ClientFiles,
+    private readonly files: ClientFilesLike,
     private readonly models: ModelService,
     private readonly workers: WorldWorkers
   ) {}

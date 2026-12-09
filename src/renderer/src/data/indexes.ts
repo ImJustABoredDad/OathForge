@@ -9,18 +9,51 @@ import type { ProfessionListItem } from '@shared/profession/tables'
 import type { SpellListItem } from '@shared/spell/tables'
 import type { QuestListItem } from '@shared/quest/tables'
 import { createRecordIndex, type RecordIndex } from '../components/record/record-index'
+import { provider } from '../plugins/providers'
+
+/** The lists the app keeps in memory, by name, and what a row of each holds. */
+export interface IndexRows {
+  creatures: CreatureListItem
+  items: ItemListItem
+  gameobjects: GameObjectListItem
+  quests: QuestListItem
+  titles: CharTitleListItem
+  professions: ProfessionListItem
+  spells: SpellListItem
+  npcText: NpcTextListItem
+  vendors: VendorListItem
+}
+export type IndexName = keyof IndexRows
+export const INDEX_NAMES: IndexName[] = ['creatures', 'items', 'gameobjects', 'quests', 'titles', 'professions', 'spells', 'npcText', 'vendors']
+
+const sources: { [K in IndexName]: () => Promise<IndexRows[K][]> } = {
+  creatures: () => window.api.creatures.list(),
+  items: () => window.api.items.list(),
+  gameobjects: () => window.api.gameobjects.list(),
+  quests: () => window.api.quests.list(),
+  titles: () => window.api.titles.list(),
+  professions: () => window.api.professions.list(),
+  spells: () => window.api.spells.list(),
+  npcText: () => window.api.npcText.list(),
+  vendors: () => window.api.npcVendor.list()
+}
+const made = new Map<string, RecordIndex<never>>()
+
+/** The built-in list of a table: one read-only SELECT of just the columns the list shows, loaded on first use. */
+export function defaultIndex<K extends IndexName>(name: K): RecordIndex<IndexRows[K]> {
+  let index = made.get(name)
+  if (!index) {
+    index = createRecordIndex(sources[name] as never) as RecordIndex<never>
+    made.set(name, index)
+  }
+  return index as unknown as RecordIndex<IndexRows[K]>
+}
 
 /**
- * The lists loaded when the app opens: one read-only SELECT each, with only the columns
- * the list shows (see CLAUDE.md).
+ * The list of a table, whichever tool needs it. It comes through the 'recordIndex' provider, so a
+ * plugin can replace where a list comes from (another database, another version) for everyone at once.
  */
-export const creatureIndex = createRecordIndex<CreatureListItem>(() => window.api.creatures.list())
-export const itemIndex = createRecordIndex<ItemListItem>(() => window.api.items.list())
-
-export function loadIndexes(): void {
-  void creatureIndex.load()
-  void itemIndex.load()
-}
+export const indexOf = <K extends IndexName>(name: K): RecordIndex<IndexRows[K]> => provider('recordIndex')(name)
 
 const lootIndexes = new Map<LootTableId, RecordIndex<LootListItem>>()
 
@@ -34,23 +67,8 @@ export function lootIndex(table: LootTableId): RecordIndex<LootListItem> {
   return index
 }
 
-/** gameobject_template, loaded the first time the Game Objects page is opened (not at startup). */
-export const gameobjectIndex = createRecordIndex<GameObjectListItem>(() => window.api.gameobjects.list())
-
-/** quest_template, loaded the first time the Quests page is opened (not at startup). */
-export const questIndex = createRecordIndex<QuestListItem>(() => window.api.quests.list())
-
-/** CharTitles.dbc in the DBC database (DBC page, Titles tab), loaded the first time the tab is opened. */
-export const titleIndex = createRecordIndex<CharTitleListItem>(() => window.api.titles.list())
-
-/** SkillLine.dbc in the DBC database (Skills page), loaded the first time the page is opened. */
-export const professionIndex = createRecordIndex<ProfessionListItem>(() => window.api.professions.list())
-
-/** Spell.dbc in the DBC database (Spells page), loaded the first time the page is opened. */
-export const spellIndex = createRecordIndex<SpellListItem>(() => window.api.spells.list())
-
-/** npc_text (Noteworthy page), loaded the first time its tab is opened. */
-export const npcTextIndex = createRecordIndex<NpcTextListItem>(() => window.api.npcText.list())
-
-/** npc_vendor (Noteworthy page), loaded the first time its tab is opened. */
-export const vendorIndex = createRecordIndex<VendorListItem>(() => window.api.npcVendor.list())
+/** The lists read when the app opens (creatures and items: what other tools name ids with). */
+export function loadIndexes(): void {
+  void indexOf('creatures').load()
+  void indexOf('items').load()
+}

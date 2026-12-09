@@ -331,6 +331,8 @@ export const BUILT_IN_QUERIES = {
     FROM spell ORDER BY id`,
   'spell.radii': 'SELECT id, radius, radius_per_level, max_radius FROM spellradius ORDER BY id',
   'spell.ranges': 'SELECT id, min_range_hostile, max_range_hostile, name_enus AS name FROM spellrange ORDER BY id',
+  'schema.columns':
+    'SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()',
   'table.delete_row': 'DELETE FROM ?? WHERE ?? = ?',
   'table.insert_row': 'INSERT INTO ?? SET ?',
   'table.list': 'SELECT ?? FROM ?? ORDER BY ??',

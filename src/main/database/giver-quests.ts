@@ -15,10 +15,10 @@ export type GiverQuests = Record<GiverQuestKey, Row[]>
 
 const KEYS: GiverQuestKey[] = ['questStarts', 'questEnds']
 
-export async function loadGiverQuests(conn: Queryable, tables: GiverQuestTables, id: number): Promise<GiverQuests> {
+export async function loadGiverQuests(conn: Queryable, tables: GiverQuestTables, id: number, owner: string): Promise<GiverQuests> {
   const result = {} as GiverQuests
   for (const key of KEYS) {
-    const [rows] = await conn.query<RowDataPacket[]>(sql('giver.load_quests', { table: tables[key].name }), [id])
+    const [rows] = await conn.query<RowDataPacket[]>(sql('giver.load_quests', { table: tables[key].name }, owner), [id])
     result[key] = rows.map((r) => pickRow(tables[key], r))
   }
   return result
@@ -37,8 +37,8 @@ export function prepareGiverQuests(tables: GiverQuestTables, record: GiverQuests
   return result
 }
 
-export async function deleteGiverQuests(conn: PoolConnection, tables: GiverQuestTables, id: number): Promise<void> {
-  for (const key of KEYS) await conn.query(sql('giver.delete_quests', { table: tables[key].name }), [id])
+export async function deleteGiverQuests(conn: PoolConnection, tables: GiverQuestTables, id: number, owner: string): Promise<void> {
+  for (const key of KEYS) await conn.query(sql('giver.delete_quests', { table: tables[key].name }, owner), [id])
 }
 
 /** Replaces the giver's rows with `rows` (from prepareGiverQuests). */
@@ -46,16 +46,17 @@ export async function writeGiverQuests(
   conn: PoolConnection,
   tables: GiverQuestTables,
   id: number,
-  rows: GiverQuests
+  rows: GiverQuests,
+  owner: string
 ): Promise<void> {
-  await deleteGiverQuests(conn, tables, id)
+  await deleteGiverQuests(conn, tables, id, owner)
   for (const key of KEYS)
-    for (const row of rows[key]) await conn.query(sql('quest.insert_row', { table: tables[key].name }), [row])
+    for (const row of rows[key]) await conn.query(sql('quest.insert_row', { table: tables[key].name }, owner), [row])
 }
 
 /** How many quests the giver starts or ends, for the Delete dialog. */
-export function countGiverQuests(conn: Queryable, tables: GiverQuestTables, id: number): Promise<number> {
-  return readNumber(conn, sql('giver.count_quests', { starts: tables.questStarts.name, ends: tables.questEnds.name }), [
+export function countGiverQuests(conn: Queryable, tables: GiverQuestTables, id: number, owner: string): Promise<number> {
+  return readNumber(conn, sql('giver.count_quests', { starts: tables.questStarts.name, ends: tables.questEnds.name }, owner), [
     id,
     id
   ])

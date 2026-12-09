@@ -10,11 +10,11 @@ import { MOVEMENT_TYPE } from '@shared/creature/enums'
 import { objectMatrix, rotatedMatrix, spawnMatrix, toServer, yawRotation } from '@shared/spawn'
 import type { MapObject, ObjectDetails, WaypointPath } from '@shared/world'
 import type { DeleteImpactItem, SpawnEdit, SpawnTemplate, WaypointEdit, WorldEdits } from '@shared/world-edit'
-import { openModal } from '../../components/modal'
-import { ALL_PHASES, type ViewTool, type WorldView } from '../../components/world/world-view'
+import { openModal } from '../modal'
+import { ALL_PHASES, type ViewTool, type WorldView } from '../world/world-view'
 import { errorMessage, h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
-import { matrixScale } from '../../components/world/math'
+import { matrixScale } from '../world/math'
 
 /**
  * The Map page's editor: spawning, moving, turning and deleting creatures and game objects, and

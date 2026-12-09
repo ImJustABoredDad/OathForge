@@ -1,7 +1,10 @@
-import type { Dispose, PluginApi } from '@shared/plugin-api'
+import { PLUGIN_API_VERSION, type Dispose, type PluginApi } from '@shared/plugin-api'
 import type { PluginInfo } from '@shared/plugins'
 import { debounce, errorMessage } from '../lib/dom'
 import { CheckStop, createPluginApi, type CheckReport } from './api'
+import { CORE_PLUGINS, type CorePlugin } from '../core-plugins'
+import { addPage } from './registry'
+import { loadPluginSettings } from './plugin-settings'
 
 /**
  * Runs the plugins that are turned on. Starting one: the main process checks its files
@@ -60,7 +63,11 @@ const apis = new Map<string, PluginApi>()
 
 /** Every plugin folder found, with how it's doing. */
 export function pluginStates(): PluginState[] {
-  return [...states.values()].sort((a, b) => a.info.id.localeCompare(b.info.id))
+  // The core plugins in their own order (the sidebar's), then the others by id.
+  const order = (id: string): number => CORE_PLUGINS.findIndex((p) => p.id === id)
+  return [...states.values()].sort((a, b) =>
+    a.info.core && b.info.core ? order(a.info.id) - order(b.info.id) : a.info.core ? -1 : b.info.core ? 1 : a.info.id.localeCompare(b.info.id)
+  )
 }
 
 /** The ids of the plugins that are running. */
@@ -80,9 +87,10 @@ const changed = debounce(() => watchers.forEach((fn) => fn()), 50)
 
 /** Reads the plugins folder and starts every plugin that's on. Errors stay with each plugin. */
 export async function loadPlugins(): Promise<void> {
+  await loadPluginSettings()
   let infos: PluginInfo[]
   try {
-    infos = await window.api.plugins.list()
+    infos = [...(await coreInfos()), ...(await window.api.plugins.list())]
   } catch (err) {
     console.error('Could not list the plugins:', err)
     return
@@ -103,12 +111,65 @@ export async function loadPlugins(): Promise<void> {
       })
   }
   for (const id of [...states.keys()]) if (!infos.some((i) => i.id === id)) await stopPlugin(id, true)
-  await Promise.all(infos.filter((i) => i.enabled && !running.has(i.id)).map((i) => startPlugin(i.id, false)))
+  // The core plugins first and one after the other: the sidebar lists their pages in the order they start.
+  for (const i of infos.filter((i) => i.core && i.enabled && !running.has(i.id))) await startPlugin(i.id, false)
+  await Promise.all(
+    infos.filter((i) => !i.core && i.enabled && !running.has(i.id)).map((i) => startPlugin(i.id, false))
+  )
   changed()
+}
+
+/** Starts the core plugins that are on, nothing else: the app's own tools, ready before the first page opens. */
+export async function startCorePlugins(): Promise<void> {
+  await loadPluginSettings()
+  for (const info of await coreInfos()) {
+    if (!states.has(info.id))
+      states.set(info.id, { info, status: 'off', error: null, log: [], added: [], check: null, checking: false, runs: 0 })
+    else states.get(info.id)!.info = info
+    if (info.enabled && !running.has(info.id)) await startPlugin(info.id, false)
+  }
+  changed()
+}
+
+const corePlugin = (id: string): CorePlugin | undefined => CORE_PLUGINS.find((p) => p.id === id)
+
+/** The core plugins as the Plugins page lists them: on unless settings say otherwise. */
+async function coreInfos(): Promise<PluginInfo[]> {
+  const off = new Set((await window.api.settings.get()).plugins.coreDisabled)
+  return CORE_PLUGINS.map((p) => ({
+    id: p.id,
+    folder: '',
+    enabled: !off.has(p.id),
+    core: true,
+    error: null,
+    manifest: {
+      id: p.id,
+      name: p.name,
+      version: 'built in',
+      description: p.description,
+      author: 'Oath Forge',
+      main: '',
+      apiVersion: PLUGIN_API_VERSION
+    }
+  }))
 }
 
 /** Turns a plugin on (after checking it: errors stop it from being turned on) or off. */
 export async function setPluginEnabled(id: string, on: boolean): Promise<void> {
+  if (states.get(id)?.info.core) {
+    const plugins = (await window.api.settings.get()).plugins
+    const off = new Set(plugins.coreDisabled)
+    if (on) off.delete(id)
+    else off.add(id)
+    await window.api.settings.update('plugins', { ...plugins, coreDisabled: [...off].sort() })
+    const state = states.get(id)!
+    state.info = { ...state.info, enabled: on }
+    if (on) await startPlugin(id, true)
+    else await stopPlugin(id)
+    // The sidebar lists pages in start order; the others start again behind this one, so it keeps its place.
+    if (on) await restartCoreAfter(id)
+    return
+  }
   if (on) {
     const check = await checkPlugin(id)
     if (check.errors.length) throw new Error(`It can't be turned on:\n${check.errors.join('\n')}`)
@@ -118,6 +179,14 @@ export async function setPluginEnabled(id: string, on: boolean): Promise<void> {
   if (state) state.info = { ...state.info, enabled: on }
   if (on) await startPlugin(id, true)
   else await stopPlugin(id)
+}
+
+/** After a core plugin was turned on: the ones listed after it restart so the sidebar keeps the list's order. */
+async function restartCoreAfter(id: string): Promise<void> {
+  const later = CORE_PLUGINS.slice(CORE_PLUGINS.findIndex((p) => p.id === id) + 1).map((p) => p.id)
+  const again = later.filter((l) => running.has(l))
+  for (const l of again) await stopPlugin(l)
+  for (const l of again) await startPlugin(l, false)
 }
 
 /** Stops the plugin and starts it again with its files (and plugin.json) read afresh. */
@@ -134,6 +203,13 @@ export async function reloadPlugin(id: string): Promise<void> {
 export async function checkPlugin(id: string): Promise<PluginCheck> {
   const state = states.get(id)
   const result: PluginCheck = { errors: [], warnings: [], added: [], stoppedAt: null }
+  const core = corePlugin(id)
+  if (core) {
+    result.added.push(...core.pages.map((p) => "Page: " + p.title))
+    if (state) state.check = result
+    changed()
+    return result
+  }
   if (state) {
     state.checking = true
     changed()
@@ -188,6 +264,8 @@ async function startPlugin(id: string, restart: boolean): Promise<void> {
     return
   }
   const manifest = info.manifest
+  const core = corePlugin(id)
+  if (core) return startCore(state, core)
   state.status = 'loading'
   state.error = null
   state.added = []
@@ -240,6 +318,29 @@ async function startPlugin(id: string, restart: boolean): Promise<void> {
   changed()
 }
 
+/** A core plugin starts in this window: its pages are added as any plugin's are, and go with it. */
+function startCore(state: PluginState, core: CorePlugin): void {
+  const run: Running = { host: '', disposers: [], stops: [] }
+  running.set(core.id, run)
+  state.error = null
+  state.added = []
+  try {
+    for (const page of core.pages) {
+      run.disposers.push(addPage({ ...page, plugin: core.name, core: true }))
+      state.added.push("Page: " + page.title)
+    }
+    const stop = core.activate?.()
+    if (typeof stop === 'function') run.disposers.push(stop)
+    state.status = 'active'
+    state.runs++
+  } catch (err) {
+    for (const dispose of run.disposers.reverse()) dispose()
+    running.delete(core.id)
+    fail(state, errorMessage(err))
+  }
+  changed()
+}
+
 async function stopPlugin(id: string, forget = false): Promise<void> {
   const run = running.get(id)
   running.delete(id)
@@ -263,7 +364,7 @@ async function stopPlugin(id: string, forget = false): Promise<void> {
   }
   if (forget) states.delete(id)
   else if (state && state.status !== 'error') state.status = 'off'
-  if (state && !state.info.enabled) void window.api.plugins.nodeStop(id).catch(() => {})
+  if (state && !state.info.enabled && !state.info.core) void window.api.plugins.nodeStop(id).catch(() => {})
   changed()
 }
 

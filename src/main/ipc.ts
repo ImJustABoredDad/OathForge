@@ -22,7 +22,7 @@ import type { DisplayKind, ItemSceneOptions, ItemTooltipRequest } from '@shared/
 import type { DisplayCatalog } from './client/displays'
 import type { DisplayRepository } from './database/displays'
 import { ClientData } from './dbc/client-data'
-import { ClientFiles, ClientFilesUnavailable } from './client/client-files'
+import { ClientFiles, ClientFilesUnavailable, createClientFiles } from './client/client-files'
 import { launchClient } from './client/launch'
 import type { ModelService } from './client/models'
 import type { Tooltips } from './client/tooltips'
@@ -34,13 +34,18 @@ import type { MapObjectRepository } from './world/objects'
 import type { ModelRef, WorldTextureRequest } from '@shared/world'
 import type { WorldEdits } from '@shared/world-edit'
 import type { SettingsStore } from './settings/store'
+import type { CoreBackends } from './core-backends'
+import type { VersionService } from './versions'
 import type { PluginHost } from './plugins/host'
 import type { QueryCatalog } from './database/queries'
 import type { PluginQueryRequest, PluginTemplate, PluginWindowRequest } from '@shared/plugins'
 import { errorText } from '@shared/text'
+import { CORE_QUERY_PREFIXES } from '@shared/core-plugins'
 
 export interface Services {
   settings: SettingsStore
+  backends: CoreBackends
+  versions: VersionService
   creatures: CreatureRepository
   gameobjects: GameObjectRepository
   items: ItemRepository
@@ -65,8 +70,17 @@ export interface Services {
 }
 
 /** Every IPC handler lives here, one per channel in IpcChannel. */
+/** Opens the app's query set folder in Explorer. */
+async function openQueriesFolder(folder: string): Promise<void> {
+  mkdirSync(folder, { recursive: true })
+  const error = await shell.openPath(folder)
+  if (error) throw new Error(error)
+}
+
 export function registerIpc({
   settings,
+  backends,
+  versions,
   creatures,
   gameobjects,
   items,
@@ -94,6 +108,10 @@ export function registerIpc({
     const result = await settings.update(section, value)
     // The window frame and the native controls follow the theme.
     if (section === 'appearance') nativeTheme.themeSource = result.appearance.theme
+    // A core plugin turned off lets go of what its services hold.
+    if (section === 'plugins') backends.sync()
+    // A plugin turned on or off, or another game version picked: the file readers follow.
+    if (section === 'plugins' || section === 'gameVersion') await versions.sync()
     return result
   })
 
@@ -133,7 +151,7 @@ export function registerIpc({
     const data = ClientFiles.dataFolder(path)
     if (!data)
       return { ok: false, archives: 0, error: path ? 'No Data folder with .MPQ archives here.' : 'No folder set.' }
-    const files = new ClientFiles(() => path)
+    const files = createClientFiles(() => path)
     try {
       files.has('(listfile)')
       return { ok: true, archives: files.count(), error: files.problems().join('; ') || undefined }
@@ -248,9 +266,11 @@ export function registerIpc({
   })
   ipcMain.handle(IpcChannel.pluginCheck, (_e, id: string) => plugins.check(id))
   ipcMain.handle(IpcChannel.pluginQuery, (_e, request: PluginQueryRequest) => plugins.query(request))
-  ipcMain.handle(IpcChannel.pluginQuerySets, () => plugins.listQuerySets())
-  ipcMain.handle(IpcChannel.pluginCopyQuerySet, (_e, id: string) => plugins.copyQuerySet(id))
-  ipcMain.handle(IpcChannel.pluginQueryFolder, (_e, id: string) => plugins.openQueryFolder(id))
+  ipcMain.handle(IpcChannel.pluginQuerySets, () => [...queries.coreGroups(), ...plugins.listQuerySets()])
+  ipcMain.handle(IpcChannel.pluginCopyQuerySet, (_e, id: string) => (id in CORE_QUERY_PREFIXES || id === 'app' ? queries.copyForCore(id) : plugins.copyQuerySet(id)))
+  ipcMain.handle(IpcChannel.pluginQueryFolder, (_e, id: string) =>
+    id in CORE_QUERY_PREFIXES || id === 'app' ? openQueriesFolder(queries.folder) : plugins.openQueryFolder(id)
+  )
   ipcMain.handle(IpcChannel.pluginWriteFile, (_e, id: string, path: string, text: string) =>
     plugins.writeFile(id, path, text)
   )
@@ -279,10 +299,5 @@ export function registerIpc({
   })
 
   ipcMain.handle(IpcChannel.queryList, () => queries.list())
-  ipcMain.handle(IpcChannel.queryExport, (_e, id: string) => queries.exportBuiltIn(id))
-  ipcMain.handle(IpcChannel.queryOpenFolder, async () => {
-    mkdirSync(queries.folder, { recursive: true })
-    const error = await shell.openPath(queries.folder)
-    if (error) throw new Error(error)
-  })
+  ipcMain.handle(IpcChannel.queryOpenFolder, () => openQueriesFolder(queries.folder))
 }

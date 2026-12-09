@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DbcCheckResult } from '@shared/ipc'
 import { DbcFile } from './reader'
+import { engineVersion } from '../engine'
 
 /** Raised when the DBC folder isn't set or a file is missing; shown to the user as a hint, not an error. */
 export class ClientDataUnavailable extends Error {}
@@ -96,6 +97,7 @@ const INVENTORY_TYPE: Record<number, string> = {
  */
 export class ClientData {
   private cachedPath = ''
+  private cachedEngine = -1
   private cache = new Map<string, NamedMap>()
 
   constructor(private readonly dbcPath: () => string) {}
@@ -304,9 +306,11 @@ export class ClientData {
 
   private cached(key: string, load: () => NamedMap): NamedMap {
     const path = this.dbcPath()
-    if (path !== this.cachedPath) {
+    // A new folder, or a plugin that replaced the DBC reader: what was read is read again.
+    if (path !== this.cachedPath || this.cachedEngine !== engineVersion()) {
       this.cache.clear()
       this.cachedPath = path
+      this.cachedEngine = engineVersion()
     }
     let value = this.cache.get(key)
     if (!value) {

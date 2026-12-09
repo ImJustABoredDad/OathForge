@@ -16,7 +16,7 @@ import { checkEntry, copySource } from './repository'
 /** npc_text. Rows have no name of their own; the list shows their first text. */
 export class NpcTextRepository extends SingleTableRepository<NpcTextListItem> {
   constructor(db: WorldDatabase) {
-    super(db, npcText, { listColumns: ['ID'], newRow: {}, nameColumn: 'text0_0', noun: 'NPC text' })
+    super(db, npcText, { listColumns: ['ID'], newRow: {}, nameColumn: 'text0_0', noun: 'NPC text', owner: 'noteworthy' })
   }
 
   /** Every row: id, its first text (or broadcast text) cut short, and how many gossip menus show it. */

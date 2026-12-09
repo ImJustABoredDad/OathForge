@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url'
-import type { NodeContext } from '@shared/plugin-api'
+import type { NodeContext, SettingField, SettingsValue } from '@shared/plugin-api'
+import type { SettingsStore } from '../settings/store'
 import type { PluginQueryRequest } from '@shared/plugins'
 import { errorText } from '@shared/text'
 
@@ -19,7 +20,12 @@ interface Running {
 export class NodeScripts {
   private readonly running = new Map<string, Running>()
 
-  constructor(private readonly runQuery: (request: PluginQueryRequest) => Promise<unknown>) {}
+  constructor(
+    private readonly runQuery: (request: PluginQueryRequest) => Promise<unknown>,
+    private readonly settings: SettingsStore,
+    /** The settings a plugin's plugin.json declares (their defaults). */
+    private readonly declared: (id: string) => SettingField[]
+  ) {}
 
   /** Starts the script unless it's running (or `restart`: stops it and loads the file afresh). */
   async start(id: string, file: string, restart: boolean): Promise<void> {
@@ -53,6 +59,17 @@ export class NodeScripts {
           this.runQuery({ statements, database: options?.database, transaction: true, named: true, plugin: id }) as Promise<
             unknown[]
           >
+      },
+      settings: {
+        get: <T extends SettingsValue = SettingsValue>(key: string, fallback?: T): T => {
+          const saved = this.settings.section('pluginSettings')[id]?.[key]
+          if (saved !== undefined) return saved as T
+          const field = this.declared(id).find((f) => f.key === key)
+          const def = field && 'default' in field ? field.default : undefined
+          return (def ?? fallback ?? null) as T
+        },
+        of: (pluginId) => ({ ...(this.settings.section('pluginSettings')[pluginId] ?? {}) }),
+        app: () => this.settings.get()
       },
       log: (...values) => console.log(`[plugin ${id}]`, ...values)
     }

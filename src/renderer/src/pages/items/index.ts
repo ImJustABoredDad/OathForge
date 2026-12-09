@@ -4,10 +4,10 @@ import { itemTemplate, type ItemListItem, type ItemRecord } from '@shared/item/t
 import type { Option } from '@shared/schema'
 import { entrySort, nameSort } from '../../components/record/record-list'
 import { renderRecordPage } from '../../components/record/record-page'
-import { itemIndex } from '../../data/indexes'
+import { indexOf } from '../../data/indexes'
 import { h } from '../../lib/dom'
 import type { PageInstance } from '../index'
-import { createItemPreview } from './preview'
+import { provider } from '../../plugins/providers'
 import { findItemIssues } from './issues'
 import { ITEM_TABS } from './layout'
 import { plural } from '@shared/text'
@@ -32,7 +32,7 @@ export function renderItems(root: HTMLElement): PageInstance {
     savedMessage: 'Saved. Restart worldserver to apply; players may also need to clear their client cache (WDB).',
 
     list: {
-      index: itemIndex,
+      index: indexOf('items'),
       settingsKey: 'itemList',
       plural: 'items',
       placeholder: 'Filter by name or entry…',
@@ -73,7 +73,7 @@ export function renderItems(root: HTMLElement): PageInstance {
       ]
     },
 
-    preview: createItemPreview,
+    preview: () => provider('itemPreview')(),
     api: window.api.items,
     toListItem: (r) => ({
       entry: Number(r.template.entry),

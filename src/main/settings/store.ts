@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import {
   defaultSettings,
   normalizeAppearance,
+  normalizePluginSettings,
   type MySqlSettings,
   type Settings,
   type SettingsSection
@@ -60,7 +61,8 @@ export class SettingsStore {
    */
   async update<K extends SettingsSection>(section: K, value: Settings[K]): Promise<Settings> {
     if (!Object.hasOwn(defaultSettings, section)) throw new Error(`Unknown settings section "${section}".`)
-    const merged = mergeSection(defaultSettings[section], value)
+    // Plugin settings have no fixed keys: each plugin's own values are kept as they are.
+    const merged = section === 'pluginSettings' ? normalizePluginSettings(value) : mergeSection(defaultSettings[section], value)
     this.settings = {
       ...this.settings,
       [section]: section === 'appearance' ? normalizeAppearance(merged as Settings['appearance']) : merged
@@ -115,6 +117,7 @@ async function readSettingsFile(
   }
   const result = settings as Settings
   result.appearance = normalizeAppearance(result.appearance)
+  result.pluginSettings = normalizePluginSettings(raw['pluginSettings'])
   migrate(raw, result)
 
   // A plain "password" typed into the file by hand was taken by mergeSection; it's encrypted on the next save.

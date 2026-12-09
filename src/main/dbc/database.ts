@@ -20,7 +20,7 @@ import { DatabasePool } from '../database/pool'
 import { exportFolders } from '../exports'
 import type { SettingsStore } from '../settings/store'
 import { buildDbc, compareDbc, layoutProblem, parseDbc, readHeader, type DbcRow } from './codec'
-import { AUTO_ID, DBC_DEFINITIONS, definitionForTable, type DbcColumn, type DbcDefinition } from './definitions'
+import { AUTO_ID, dbcDefinitions, definitionForTable, type DbcColumn, type DbcDefinition } from './definitions'
 import { sql } from '../database/queries'
 import { errorText } from '@shared/text'
 
@@ -97,7 +97,7 @@ export class DbcDatabase {
       status.mysqlError = errorText(err)
     }
 
-    for (const def of DBC_DEFINITIONS) {
+    for (const def of dbcDefinitions()) {
       const file = files.get(def.file.toLowerCase())
       status.tables.push({
         file: def.file,
@@ -128,7 +128,7 @@ export class DbcDatabase {
     if (!names.length) status.sourceProblem = `There are no .dbc files in ${this.sourcePath}.`
     await Promise.all(
       names.map(async (name) => {
-        const def = DBC_DEFINITIONS.find((d) => d.file.toLowerCase() === name.toLowerCase())
+        const def = dbcDefinitions().find((d) => d.file.toLowerCase() === name.toLowerCase())
         if (!def) {
           status.undefinedFiles.push(name)
           return
@@ -496,7 +496,7 @@ export class DbcDatabase {
   // ── Helpers ──
 
   private pick(tables?: string[]): DbcDefinition[] {
-    if (!tables) return DBC_DEFINITIONS
+    if (!tables) return dbcDefinitions()
     return tables.map((t) => {
       const def = definitionForTable(t)
       if (!def) throw new Error(`${t} is not a DBC table.`)

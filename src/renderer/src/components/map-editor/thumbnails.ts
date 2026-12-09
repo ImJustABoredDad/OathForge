@@ -1,5 +1,5 @@
 import type { SceneResult } from '@shared/model'
-import { ModelViewer } from '../../components/model-view/viewer'
+import { ModelViewer } from '../model-view/viewer'
 import { h } from '../../lib/dom'
 
 type Kind = 'creature' | 'gameobject'

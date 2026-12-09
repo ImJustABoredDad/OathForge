@@ -1,6 +1,6 @@
 import { lootTemplate, type LootTableId } from '@shared/loot/tables'
 import { asNumber, validateRow, type Row } from '@shared/schema'
-import type { EditorIssue } from '../../components/record/record-editor'
+import type { EditorIssue } from '../record/record-editor'
 
 /** The client shows at most this many non-quest items in one loot window. */
 const CLIENT_ITEM_LIMIT = 16

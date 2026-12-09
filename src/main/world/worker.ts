@@ -1,6 +1,8 @@
 import { parentPort } from 'node:worker_threads'
 import { WorldLoader, type WorldJob } from './loader'
 import { errorText } from '@shared/text'
+import { engine, setEngineDefault } from '../engine'
+import { installEngineModules, type EngineModuleRef } from '../engine-modules'
 
 /**
  * A world worker thread: runs WorldLoader jobs (ADT tiles, models, WMOs, textures) posted by
@@ -11,15 +13,36 @@ export interface WorkerRequest {
   id: number
   job: WorldJob
   clientPath: string
+  /** The plugins' engine modules this worker must have installed (it reinstalls when they change). */
+  engineModules: EngineModuleRef[]
 }
 
 export type WorkerResponse = { id: number; result: unknown } | { id: number; error: string }
 
 const loader = new WorldLoader()
+setEngineDefault('world.run', (job, clientPath) => loader.run(job, clientPath))
 
-parentPort!.on('message', (request: WorkerRequest) => {
+let installedKey = ''
+let uninstall: (() => void) | null = null
+/** Makes this worker's engine match the plugins that are on: their modules replace the readers here too. */
+async function installModules(modules: EngineModuleRef[]): Promise<void> {
+  const key = JSON.stringify(modules)
+  if (key === installedKey) return
+  uninstall?.()
+  uninstall = null
+  installedKey = key
+  loader.reset()
+  if (modules.length) uninstall = await installEngineModules(modules)
+}
+
+let ready: Promise<void> = Promise.resolve()
+
+parentPort!.on('message', async (request: WorkerRequest) => {
   try {
-    const result = loader.run(request.job, request.clientPath)
+    // One install at a time: jobs that arrive while the modules load wait for them.
+    ready = ready.then(() => installModules(request.engineModules ?? []))
+    await ready
+    const result = engine('world.run')(request.job, request.clientPath)
     parentPort!.postMessage({ id: request.id, result } satisfies WorkerResponse, buffersOf(result))
   } catch (err) {
     parentPort!.postMessage({ id: request.id, error: errorText(err) } satisfies WorkerResponse)

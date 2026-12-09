@@ -22,8 +22,14 @@ export class CharTitleRepository extends SingleTableRepository<CharTitleListItem
       listColumns: ['id'],
       newRow: {},
       nameColumn: 'male_enus',
-      noun: 'Title'
+      noun: 'Title',
+      owner: 'titles'
     })
+  }
+
+  /** Lets go of the connections this repository opened (its tool was turned off). */
+  dispose(): void {
+    ;(this.db as unknown as DatabasePool).close()
   }
 
   override async list(): Promise<CharTitleListItem[]> {

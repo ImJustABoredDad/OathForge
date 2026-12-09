@@ -1,3 +1,4 @@
+import { engine, setEngineDefault } from '../engine'
 import { columnSize, type DbcColumn, type DbcDefinition } from './definitions'
 
 /** A record's values in column order: numbers, and strings for string columns. */
@@ -61,7 +62,7 @@ export interface ParsedDbc {
 }
 
 /** Reads every record of a DBC file, with string offsets replaced by the strings. */
-export function parseDbc(data: Buffer, def: DbcDefinition): ParsedDbc {
+export function defaultParseDbc(data: Buffer, def: DbcDefinition): ParsedDbc {
   const header = readHeader(data, def.file)
   const problem = layoutProblem(header, def)
   if (problem) throw new Error(`${def.file}: ${problem}`)
@@ -140,7 +141,7 @@ function writeValue(data: Buffer, offset: number, column: DbcColumn, value: numb
  * Builds a DBC file from rows. Like the client's own files (and DBCTool), the string block
  * starts with an empty string and every distinct string is stored once.
  */
-export function buildDbc(def: DbcDefinition, rows: DbcRow[]): Buffer {
+export function defaultBuildDbc(def: DbcDefinition, rows: DbcRow[]): Buffer {
   const stringParts: Buffer[] = [Buffer.alloc(1)]
   const stringOffsets = new Map<string, number>([['', 0]])
   let stringSize = 1
@@ -207,3 +208,11 @@ export function compareDbc(def: DbcDefinition, a: Buffer, b: Buffer): CompareRes
     }
   return { same: 'data' }
 }
+
+setEngineDefault('dbc.parse', defaultParseDbc)
+setEngineDefault('dbc.build', defaultBuildDbc)
+
+/** Reads every record of a DBC file, with the engine's reader (WDBC unless a plugin brings another format). */
+export const parseDbc = (data: Buffer, def: DbcDefinition): ParsedDbc => engine('dbc.parse')(data, def)
+/** Builds a DBC file from rows, with the engine's writer. */
+export const buildDbc = (def: DbcDefinition, rows: DbcRow[]): Buffer => engine('dbc.build')(def, rows)

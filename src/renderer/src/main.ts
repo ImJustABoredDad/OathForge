@@ -1,13 +1,15 @@
 import type { Dispose } from '@shared/plugin-api'
 import { unsavedChangesModal } from './components/modal'
 import { confirmCloseWhileRecording, recordButton } from './components/record-button'
-import { loadIndexes } from './data/indexes'
 import { createSidebar } from './layout/sidebar'
 import { errorMessage } from './lib/dom'
 import { setNavigator, type PageArgs } from './lib/navigation'
+import { toast } from './components/toast'
+import { CORE_PLUGINS } from './core-plugins'
 import { applyAppearance } from './lib/theme'
 import { pages, type PageDef, type PageInstance } from './pages'
-import { loadPlugins, pluginStates, runningPlugins, watchPlugins } from './plugins/loader'
+import { setVersion } from './plugins/versions'
+import { loadPlugins, pluginStates, runningPlugins, startCorePlugins, watchPlugins } from './plugins/loader'
 import {
   clearSlots,
   fillSlot,
@@ -27,6 +29,12 @@ const pageRoot = document.getElementById('page') as HTMLElement
 /** The app's pages with the plugins' pages before the bottom-pinned ones (Settings). */
 function allPages(): PageDef[] {
   return [...pages.filter((p) => !p.bottom), ...pluginPageDefs(), ...pages.filter((p) => p.bottom)]
+}
+
+/** The page the app opens on: the Editor, or the first tool that is on, or Plugins when every tool is off. */
+function homePage(): string {
+  const list = allPages()
+  return (list.find((p) => p.id === 'map') ?? list.find((p) => !p.bottom && !p.action) ?? list.find((p) => p.id === 'plugins'))?.id ?? 'plugins'
 }
 
 let currentId = ''
@@ -113,8 +121,14 @@ function openMainWindow(): void {
       page.action(args)
       return
     }
+    // A link to a tool that is turned off (Creatures' Open button, the Editor's Template button…): say so.
+    if (!page) {
+      const owner = CORE_PLUGINS.find((p) => p.pages.some((pg) => pg.id === id))
+      if (owner) toast(`The ${owner.name} plugin is turned off. Turn it on on the Plugins page.`, 'info')
+      return
+    }
     // The open page again, with a record to open: it's opened afresh.
-    if (!page || (id === currentId && !args)) return
+    if (id === currentId && !args) return
     if (current.canLeave && !(await current.canLeave())) return
     sidebar.setActive(id)
     await show(id, page.render, args)
@@ -125,13 +139,18 @@ function openMainWindow(): void {
     // A plugin page that was open went away with its plugin (unless it's back soon: a reload).
     if (currentId && !allPages().some((p) => p.id === currentId))
       setTimeout(() => {
-        if (!allPages().some((p) => p.id === currentId)) void openPage('map')
+        if (!allPages().some((p) => p.id === currentId)) void openPage(homePage())
       }, 1000)
   })
 
-  // Load the lists (creatures, items) in the background as soon as the app opens.
-  loadIndexes()
-  void openPage('map')
+  // The core plugins (the app's own tools) start first: the sidebar and the first page come from them.
+  // Their lists (creatures, items) load in the background as they start.
+  // The game version first: a game version plugin's hooks run when it starts, if its version is the one selected.
+  void window.api.settings.get().then((s) => setVersion(s.gameVersion.selected))
+  void startCorePlugins().then(() => {
+    sidebar.refresh()
+    void openPage(homePage())
+  })
   // Plugins start after the first page has drawn, and can be turned on, off and reloaded at any
   // time: the open page is drawn again with their additions (editor tabs, buttons…) when it has
   // no unsaved changes; otherwise (and on the Editor, which is slow to draw) only its header slot
@@ -173,7 +192,6 @@ async function openWindowContent(target: string, rawArgs: string | null): Promis
       pageRoot.textContent = `There is no page "${id}".`
       return
     }
-    if (page.id !== 'map') loadIndexes()
     await show(id, page.render, args)
     return
   }

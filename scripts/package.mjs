@@ -3,7 +3,8 @@
 // (default: build\ in the project). Run it with Build.bat (or CustomBuild.bat).
 import { packager } from '@electron/packager'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -34,13 +35,18 @@ run('Compile', 'npm run build')
 
 console.log(`\n== Package ==\nOath Forge ${pkg.version} -> ${out}`)
 // Only the compiled app (out\) and the production node_modules go in; the source, the build
-// folder, and the folders the app makes next to its exe (Exports, Plugins) stay out.
+// folder, this copy's own data (settings.json, queries, plugin-data, Data) and the folders the app
+// makes next to its exe (Exports, Plugins) stay out.
 const ignore = [
   /^\/src(\/|$)/,
   /^\/build(\/|$)/,
   /^\/scripts(\/|$)/,
   /^\/Exports(\/|$)/,
   /^\/Plugins(\/|$)/,
+  /^\/queries(\/|$)/,
+  /^\/plugin-data(\/|$)/,
+  /^\/Data(\/|$)/,
+  /^\/settings\.json$/,
   /^\/\.[^/]*/,
   /^\/tsconfig[^/]*$/,
   /^\/electron\.vite\.config\.ts$/,
@@ -59,5 +65,16 @@ const [appPath] = await packager({
   appVersion: pkg.version,
   ignore
 })
+
+// The queries folder next to the exe: a folder for each core plugin (and the app) with its TrinityCore 3.3.5 set,
+// written from the compiled app's own text (out/main/query-files.js), so the shipped files always match the build.
+const { defaultQueryFiles } = createRequire(import.meta.url)(join(root, 'out', 'main', 'query-files.js'))
+const files = defaultQueryFiles()
+for (const [path, text] of Object.entries(files)) {
+  const file = join(appPath, 'queries', path)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, text)
+}
+console.log(`Queries: ${Object.keys(files).length} sets written to ${join(appPath, 'queries')}`)
 
 console.log(`\nDone: ${join(appPath, 'Oath Forge.exe')}`)

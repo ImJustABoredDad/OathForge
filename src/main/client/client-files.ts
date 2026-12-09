@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { MpqArchive } from './mpq'
 import { errorText } from '@shared/text'
+import { engine, engineVersion, setEngineDefault, type ClientFilesLike } from '../engine'
 
 /** Raised when the client folder isn't set or has no archives; shown to the user as a hint. */
 export class ClientFilesUnavailable extends Error {}
@@ -145,5 +146,32 @@ export class ClientFiles {
     for (const source of this.sources) source.close()
     this.sources = []
     this.openedFor = ''
+  }
+}
+
+setEngineDefault('client.files', (clientPath) => new ClientFiles(clientPath))
+
+/** The client's files, through whatever the engine has for them (the MPQ archives unless a plugin brings another loader). */
+export function createClientFiles(clientPath: () => string): ClientFilesLike {
+  let current: ClientFilesLike | null = null
+  let built = -1
+  // Rebuilt when a plugin replaces or lets go of the loader, so a version switch needs no restart.
+  const files = (): ClientFilesLike => {
+    if (!current || built !== engineVersion()) {
+      current?.close()
+      current = engine('client.files')(clientPath)
+      built = engineVersion()
+    }
+    return current
+  }
+  return {
+    has: (file) => files().has(file),
+    read: (file) => files().read(file),
+    count: () => files().count(),
+    problems: () => files().problems(),
+    close: () => {
+      current?.close()
+      current = null
+    }
   }
 }

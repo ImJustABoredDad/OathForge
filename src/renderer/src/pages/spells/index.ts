@@ -8,7 +8,7 @@ import { amountSort, entrySort, nameSort } from '../../components/record/record-
 import { renderRecordPage } from '../../components/record/record-page'
 import { resetSpellIcons, spellIcons } from '../../components/spell-icon'
 import { loadSpellLists, resetSpellLists } from '../../components/spell-lists'
-import { spellIndex } from '../../data/indexes'
+import { indexOf } from '../../data/indexes'
 import { h } from '../../lib/dom'
 import type { PageArgs } from '../../lib/navigation'
 import { fa } from '../../lib/icons'
@@ -55,7 +55,7 @@ export async function renderSpells(root: HTMLElement, args?: PageArgs): Promise<
       'Saved to the DBC database. Export Spell.dbc, then put it in a client patch (DBFilesClient\\Spell.dbc) and in the server’s dbc folder, and restart worldserver.',
 
     list: {
-      index: spellIndex,
+      index: indexOf('spells'),
       settingsKey: 'spellList',
       plural: 'spells',
       placeholder: 'Filter by name, rank or ID…',

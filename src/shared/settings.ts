@@ -1,6 +1,6 @@
 /**
  * Every setting the app has. All of it is stored in one file, settings.json, in the
- * app's data folder (%APPDATA%\Oath Forge). To add a setting: add it to the right
+ * app's data folder (next to the exe; see folders.ts dataFolder). To add a setting: add it to the right
  * section here and give it a default below. Values missing from the file, or of the
  * wrong type, fall back to these defaults.
  */
@@ -17,8 +17,8 @@ export interface MySqlSettings {
   /** Database the DBC page imports DBC files into (one table per file). */
   dbcDatabase: string
   /**
-   * The SQL the app runs: the built-in set (TrinityCore 3.3.5) or a .sql file in
-   * %APPDATA%\Oath Forge\queries for another server's schema (see QueryCatalog).
+   * Retired: every core plugin picks its own query set now (pluginQueries). A value other than the default
+   * left here by an older version is moved into those choices once at start (see QueryCatalog).
    */
   querySet: string
 }
@@ -160,6 +160,8 @@ export interface PluginSettings {
   enabled: string[]
   /** Ask before turning a plugin on (until "Don't ask again"). */
   warnOnEnable: boolean
+  /** The ids of the core plugins (the app's own tools) that are turned off; they are on by default. */
+  coreDisabled: string[]
 }
 
 /** How the app looks: dark or light, and the colour of buttons, links and selections. */
@@ -172,8 +174,34 @@ export interface AppearanceSettings {
 export const DEFAULT_ACCENT_COLOR = '#f28c28'
 
 /** Which query set each plugin uses (plugin id → set id). A plugin that isn't listed uses its default set. */
+/** The game version the app is set up for: a game version plugin's id, or '' for the built-in TrinityCore 3.3.5. */
+export interface GameVersionSettings {
+  selected: string
+}
+
 export interface PluginQuerySettings {
   selected: Record<string, string>
+}
+
+/** One value a plugin keeps in settings.json. */
+export type SettingValue = string | number | boolean | null
+
+/** The settings plugins declare (core.settings, plugin.json "settings"), by plugin id then setting key. */
+export type PluginSettingValues = Record<string, Record<string, SettingValue>>
+
+/** Takes the plugin settings out of a parsed file: plugin → key → plain value; anything else is dropped. */
+export function normalizePluginSettings(raw: unknown): PluginSettingValues {
+  const result: PluginSettingValues = {}
+  if (typeof raw !== 'object' || raw === null) return result
+  for (const [plugin, values] of Object.entries(raw)) {
+    if (typeof values !== 'object' || values === null) continue
+    const clean: Record<string, SettingValue> = {}
+    for (const [key, value] of Object.entries(values))
+      if (value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)))
+        clean[key] = value
+    result[plugin] = clean
+  }
+  return result
 }
 
 export interface WindowSettings {
@@ -210,6 +238,9 @@ export interface Settings {
   mapView: MapViewSettings
   plugins: PluginSettings
   pluginQueries: PluginQuerySettings
+  gameVersion: GameVersionSettings
+  /** What plugins keep here: their own settings, shown on the Settings page under the plugin's name. */
+  pluginSettings: PluginSettingValues
   window: WindowSettings
 }
 
@@ -337,9 +368,12 @@ export const defaultSettings: Settings = {
   },
   plugins: {
     enabled: [],
-    warnOnEnable: true
+    warnOnEnable: true,
+    coreDisabled: []
   },
   pluginQueries: { selected: {} },
+  gameVersion: { selected: '' },
+  pluginSettings: {},
   window: {
     x: null,
     y: null,

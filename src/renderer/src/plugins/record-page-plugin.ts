@@ -3,8 +3,7 @@ import type { ListRow, RecordEditorDef, SortSpec } from '@shared/plugin-api'
 import type { Row } from '@shared/schema'
 import type { RecordPreview } from '../components/preview/preview-panel'
 import { callout } from '../components/callout'
-import { createGameObjectPreview } from '../pages/gameobjects/preview'
-import { createItemPreview } from '../pages/items/preview'
+import { provider } from './providers'
 import { createRecordIndex } from '../components/record/record-index'
 import { collator, entrySort, nameSort, type SortDef } from '../components/record/record-list'
 import { renderRecordPage } from '../components/record/record-page'
@@ -50,9 +49,9 @@ export function pluginRecordPage<R>(
       noun: def.noun,
       lookupKind: def.lookupKind,
       preview: (def.preview === 'item'
-        ? createItemPreview
+        ? () => provider('itemPreview')()
         : def.preview === 'gameobject'
-          ? createGameObjectPreview
+          ? () => provider('gameObjectPreview')()
           : undefined) as (() => RecordPreview<R>) | undefined,
       hasName: def.hasName,
       entryHint: def.entryHint,

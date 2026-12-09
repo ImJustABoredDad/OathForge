@@ -1,5 +1,6 @@
 import { faBolt, faIdCard, faListOl } from '@fortawesome/free-solid-svg-icons'
-import { GO_DATA, GO_TYPE } from '@shared/gameobject/enums'
+import { GO_DATA } from '@shared/gameobject/enums'
+import { typeLabel } from '@shared/gameobject/labels'
 import {
   DATA_COLUMNS,
   dataFieldsFor,
@@ -12,10 +13,9 @@ import type { EditorContext, EditorTab, SectionDef } from '../../components/reco
 import { addonTab } from '../../components/record/addon-tab'
 import { h } from '../../lib/dom'
 import { GAMEOBJECT_QUEST_TABLES, GAMEOBJECT_TYPE_QUESTGIVER } from '@shared/quest/tables'
-import { giverQuestsTab } from '../quests/giver-tab'
+import { late, provider } from '../../plugins/providers'
 
-export const typeLabel = (type: unknown): string =>
-  GO_TYPE.find((t) => t.value === type)?.label ?? `Type ${String(type)}`
+export { typeLabel }
 
 /**
  * Where every column appears. Data0–Data23 are on the Data tab, labelled for the object's
@@ -46,11 +46,13 @@ export const GAMEOBJECT_TABS: EditorTab<GameObjectRecord>[] = [
     render: renderAddon,
     isDirty: (draft, original) => JSON.stringify(draft.addon) !== JSON.stringify(original.addon)
   },
-  giverQuestsTab<GameObjectRecord>({
-    tables: GAMEOBJECT_QUEST_TABLES,
-    noun: 'game object',
-    problem: (r) => (Number(r.template.type) === GAMEOBJECT_TYPE_QUESTGIVER ? null : GAMEOBJECT_NOT_GIVER)
-  })
+  late(() =>
+    provider('giverQuestsTab')<GameObjectRecord>({
+      tables: GAMEOBJECT_QUEST_TABLES,
+      noun: 'game object',
+      problem: (r) => (Number(r.template.type) === GAMEOBJECT_TYPE_QUESTGIVER ? null : GAMEOBJECT_NOT_GIVER)
+    })
+  )
 ]
 
 /** Shown when a game object has quests but isn't a quest giver. */

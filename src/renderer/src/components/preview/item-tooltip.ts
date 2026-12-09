@@ -2,7 +2,7 @@ import type { Row } from '@shared/schema'
 import type { ItemTooltipInfo } from '@shared/model'
 import type { LookupKind } from '@shared/lookups'
 import { CLASS_MASK, RACE_MASK, REPUTATION_RANK } from '@shared/item/enums'
-import { itemIndex } from '../../data/indexes'
+import { indexOf } from '../../data/indexes'
 import { h } from '../../lib/dom'
 import { resolveLookup } from '../../lib/lookup-cache'
 import { loadTexture } from '../model-view/viewer'
@@ -271,7 +271,7 @@ export async function buildItemTooltip(t: Row, info: ItemTooltipInfo | null): Pr
 
   if (info?.set) {
     const set = info.set
-    const items = itemIndex.items()
+    const items = indexOf('items').items()
     lines.push(h('div', { class: 'tt-gap' }))
     lines.push(line('tt-yellow', `${set.name} (0/${set.items.length})`))
     for (const id of set.items) {

@@ -4,7 +4,9 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
-    resolve: { alias: { '@shared': resolve('src/shared') } }
+    resolve: { alias: { '@shared': resolve('src/shared') } },
+    // query-files.js is the shipped query set text with no Electron in it: the packaging script writes the queries folder from it.
+    build: { rollupOptions: { input: { index: resolve('src/main/index.ts'), 'query-files': resolve('src/main/database/query-files.ts') } } }
   },
   preload: {
     plugins: [externalizeDepsPlugin()],

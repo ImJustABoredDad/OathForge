@@ -29,3 +29,11 @@ desktop.ini
 
 # Claude Code local files (CLAUDE.md is kept)
 .claude/
+
+# This copy of the app's own data (settings.json holds the encrypted MySQL password)
+/settings.json
+/settings.invalid-*.json
+/Data/
+/queries/
+/plugin-data/
+/Plugins/

@@ -38,7 +38,7 @@ export class GameObjectRepository {
     return {
       template: pickRow(gameobjectTemplate, templates[0]),
       addon: addons[0] ? pickRow(gameobjectTemplateAddon, addons[0]) : null,
-      ...(await loadGiverQuests(conn, GAMEOBJECT_QUEST_TABLES, entry))
+      ...(await loadGiverQuests(conn, GAMEOBJECT_QUEST_TABLES, entry, 'gameobjects'))
     }
   }
 
@@ -50,7 +50,7 @@ export class GameObjectRepository {
       await lockRow(conn, sql('gameobject.lock_template'), [entry], `Game object ${entry}`)
       await conn.query(sql('gameobject.update_template'), [withoutKey(gameobjectTemplate, rows.template), entry])
       await writeAddon(conn, entry, rows.addon)
-      await writeGiverQuests(conn, GAMEOBJECT_QUEST_TABLES, entry, quests)
+      await writeGiverQuests(conn, GAMEOBJECT_QUEST_TABLES, entry, quests, 'gameobjects')
       return (await this.load(entry, conn))!
     })
   }
@@ -81,7 +81,7 @@ export class GameObjectRepository {
       await conn.query(sql('gameobject.insert_template'), [rows.template])
       await writeAddon(conn, entry, rows.addon)
       // Rows left at this entry by an object deleted outside the app would make it a quest giver.
-      await deleteGiverQuests(conn, GAMEOBJECT_QUEST_TABLES, entry)
+      await deleteGiverQuests(conn, GAMEOBJECT_QUEST_TABLES, entry, 'gameobjects')
       return (await this.load(entry, conn))!
     })
   }
@@ -96,7 +96,7 @@ export class GameObjectRepository {
         await conn.query(sql('gameobject.delete_spawn_addons'), [entry])
         await conn.query(sql('gameobject.delete_spawns'), [entry])
       }
-      await deleteGiverQuests(conn, GAMEOBJECT_QUEST_TABLES, entry)
+      await deleteGiverQuests(conn, GAMEOBJECT_QUEST_TABLES, entry, 'gameobjects')
       await conn.query(sql('gameobject.delete_addon'), [entry])
       await conn.query(sql('gameobject.delete_template'), [entry])
     })
@@ -110,7 +110,7 @@ export class GameObjectRepository {
     const pool = this.db.pool()
     const [spawns, quests] = await Promise.all([
       readNumber(pool, sql('gameobject.count_spawns'), [entry]),
-      countGiverQuests(pool, GAMEOBJECT_QUEST_TABLES, entry)
+      countGiverQuests(pool, GAMEOBJECT_QUEST_TABLES, entry, 'gameobjects')
     ])
     return { spawns, quests }
   }

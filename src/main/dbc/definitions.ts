@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { engine, setEngineDefault } from '../engine'
 /**
  * Column definitions of every 3.3.5 DBC file, one meta/<name>.meta.json each, in
  * DBCTool's format (see meta/README.md for where they come from). They're bundled into
@@ -51,7 +52,8 @@ const SIZES: Record<DbcColumn['type'], number> = {
 
 export const columnSize = (column: DbcColumn): number => SIZES[column.type]
 
-function expand(meta: DbcMeta): DbcDefinition {
+/** A DBC definition from DBCTool's meta format (what a plugin's own layouts are written in). */
+export function expandMeta(meta: DbcMeta): DbcDefinition {
   const columns: DbcColumn[] = []
   for (const field of meta.fields) {
     const count = field.count && field.count > 1 ? field.count : 1
@@ -87,11 +89,24 @@ const files = import.meta.glob<DbcMeta>('./meta/*.meta.json', { eager: true, imp
 
 /** Every definition, by file name. */
 export const DBC_DEFINITIONS: DbcDefinition[] = Object.values(files)
-  .map(expand)
+  .map(expandMeta)
   .sort((a, b) => a.file.localeCompare(b.file))
 
-const byFile = new Map(DBC_DEFINITIONS.map((d) => [d.file.toLowerCase(), d]))
-const byTable = new Map(DBC_DEFINITIONS.map((d) => [d.table, d]))
+setEngineDefault('dbc.definitions', () => DBC_DEFINITIONS)
 
-export const definitionForFile = (file: string): DbcDefinition | undefined => byFile.get(file.toLowerCase())
-export const definitionForTable = (table: string): DbcDefinition | undefined => byTable.get(table.toLowerCase())
+/** The DBC definitions in use: the app's 3.3.5 ones, with whatever a plugin added or replaced (engine 'dbc.definitions'). */
+export const dbcDefinitions = (): DbcDefinition[] => engine('dbc.definitions')()
+
+let lookupFor: DbcDefinition[] | null = null
+let byFile = new Map<string, DbcDefinition>()
+let byTable = new Map<string, DbcDefinition>()
+function lookups(): void {
+  const list = dbcDefinitions()
+  if (list === lookupFor) return
+  lookupFor = list
+  byFile = new Map(list.map((d) => [d.file.toLowerCase(), d]))
+  byTable = new Map(list.map((d) => [d.table, d]))
+}
+
+export const definitionForFile = (file: string): DbcDefinition | undefined => (lookups(), byFile.get(file.toLowerCase()))
+export const definitionForTable = (table: string): DbcDefinition | undefined => (lookups(), byTable.get(table.toLowerCase()))

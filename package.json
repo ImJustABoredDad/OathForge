@@ -1,7 +1,7 @@
 {
   "name": "oath-forge-trinitycore",
   "productName": "Oath Forge",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Editor for a TrinityCore 3.3.5 server",
   "main": "out/main/index.js",
   "private": true,

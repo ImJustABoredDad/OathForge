@@ -1,7 +1,8 @@
 import type { M2Model, TextureData } from '@shared/model'
 import type { LiquidFrames, ModelRef, TerrainTile, WorldTextureRequest, WorldWmo } from '@shared/world'
 import { decodeBlp } from '../client/blp'
-import { ClientFiles } from '../client/client-files'
+import { createClientFiles } from '../client/client-files'
+import type { ClientFilesLike } from '../engine'
 import { M2File } from '../client/m2'
 import { readWmo } from '../client/wmo'
 import { DoodadPacker, readAdt, readAdtAreas } from './adt'
@@ -31,11 +32,17 @@ const LIQUID_FRAMES = 32
 const NO_NAMES = new Map<number, string>()
 
 export class WorldLoader {
-  private files: ClientFiles
+  private files: ClientFilesLike
   private clientPath = ''
 
   constructor() {
-    this.files = new ClientFiles(() => this.clientPath)
+    this.files = createClientFiles(() => this.clientPath)
+  }
+
+  /** Lets go of the open archives (the engine's file loader changed). */
+  reset(): void {
+    this.files.close()
+    this.files = createClientFiles(() => this.clientPath)
   }
 
   run(job: WorldJob, clientPath: string): WorldJobResult {

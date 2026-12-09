@@ -12,7 +12,7 @@ import { plural } from '@shared/text'
 import { usageNote } from '../../components/record/delete-plans'
 import { amountSort, entrySort, nameSort } from '../../components/record/record-list'
 import { renderRecordPage } from '../../components/record/record-page'
-import { questIndex } from '../../data/indexes'
+import { indexOf } from '../../data/indexes'
 import { h } from '../../lib/dom'
 import type { PageArgs } from '../../lib/navigation'
 import type { PageInstance } from '../index'
@@ -37,7 +37,7 @@ export function renderQuests(root: HTMLElement, args?: PageArgs): PageInstance {
     savedMessage: 'Saved. Restart worldserver (or .reload all quest) to apply.',
 
     list: {
-      index: questIndex,
+      index: indexOf('quests'),
       settingsKey: 'questList',
       plural: 'quests',
       placeholder: 'Filter by title or ID…',

@@ -143,7 +143,6 @@ const api: Api = {
   },
   queries: {
     list: () => ipcRenderer.invoke(IpcChannel.queryList),
-    exportBuiltIn: (id) => ipcRenderer.invoke(IpcChannel.queryExport, id),
     openFolder: () => ipcRenderer.invoke(IpcChannel.queryOpenFolder)
   }
 }

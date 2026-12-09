@@ -38,6 +38,8 @@ import type { AppearanceSettings } from './settings'
 import type { LootTableId } from './loot/tables'
 import type { LookupKind, LookupResult } from './lookups'
 import type { ModelScene } from './model'
+import type { MapObject, ObjectDetails, WorldMapInfo } from './world'
+import type { SpawnEdit, SpawnTemplate, WaypointEdit } from './world-edit'
 import type { ColumnType, FieldDef, Option, Row, TableDef, Value } from './schema'
 
 export type { Api, ColumnType, FieldDef, LookupKind, LookupResult, ModelScene, Option, Row, TableDef, Value }
@@ -68,6 +70,21 @@ export interface PluginManifest {
    * for. Default: the first one.
    */
   defaultQuerySet?: string
+  /** Settings the plugin has: added to the Settings page and kept in settings.json (see core.settings). */
+  settings?: SettingField[]
+  /**
+   * An ES module (.mjs) run in the main process and in every world worker, exporting install(engine): it replaces or
+   * wraps the app's file readers (DBC definitions, DBC reader and codec, the client's file loader, the world reader).
+   * Installed while the plugin is on (a game version plugin: while its version is the one selected).
+   */
+  engine?: string
+  /**
+   * Makes the plugin a game version: it shows in Settings → Game Version, and while it is selected its
+   * query sets (queries/<core plugin id or app>/<set>.sql in the plugin's folder) are listed on every tool, the one named by
+   * "querySet" is what each tool uses unless it picked another, its engine module is installed, and core.versions.whenSelected
+   * runs (table definitions, value lists, providers).
+   */
+  gameVersion?: { id: string; name: string; querySet?: string }
 }
 
 /** Undoes something. Everything a plugin adds is undone for it when it stops. */
@@ -471,6 +488,186 @@ export interface ModelViewer {
   dispose(): void
 }
 
+/** What the world view draws and how (core.ui.createWorldView().setOptions). */
+export interface WorldViewOptions {
+  viewDistance: number
+  showCreatures: boolean
+  showObjects: boolean
+  showNames: boolean
+  showPaths: boolean
+  showNavmesh: boolean
+  showModels: boolean
+  showWmos: boolean
+  showWater: boolean
+  fog: boolean
+  lighting: boolean
+  shadows: boolean
+  /** Minutes since midnight (0–1440). */
+  timeOfDay: number
+  /** Only spawns in these phases are drawn (0xffffffff: all). */
+  phaseMask: number
+  gameEvents: boolean
+}
+
+/** What the world view reports a few times a second (render coordinates: x = −server Y, y = height, z = −server X). */
+export interface WorldViewStatus {
+  position: { x: number; y: number; z: number }
+  yaw: number
+  pitch: number
+  speed: number
+  tile: [number, number] | null
+  area: string
+  areaId: number
+  tilesLoaded: number
+  tilesWanted: number
+  loading: number
+  models: number
+  drawn: number
+  creatures: number
+  objects: number
+  objectsLoading: boolean
+  fps: number
+  drawCalls: number
+  triangles: number
+}
+
+/**
+ * The app's 3D world view, the one the Editor core plugin is built on: a map's terrain, water, models and
+ * buildings from the client files, lit by the map's light, with its creatures and game objects. Put `el` on
+ * the page, call openMap (core.services.world.map gives the WorldMapInfo), and dispose() when the page closes.
+ * The editor's own tools (spawning, gizmo, panels) are not part of it: build them with a plugin, using this,
+ * core.services.mapObjects and core.services.serverData.
+ */
+export interface WorldView {
+  readonly el: HTMLElement
+  /** The free-fly camera (Noggit's): position (render coordinates), yaw, pitch, speed, mouseDirection. */
+  readonly camera: { speed: number; mouseDirection: number; [key: string]: any }
+  onStatus: ((status: WorldViewStatus) => void) | null
+  /** The camera stopped moving (save its place with cameraState()). */
+  onSettled: (() => void) | null
+  onNotice: ((text: string | null) => void) | null
+  onSelect: ((o: MapObject | null) => void) | null
+  onHover: ((o: MapObject | null, clientX: number, clientY: number) => void) | null
+  /** The map's creatures and game objects came in from the database. */
+  onObjects: ((objects: readonly MapObject[]) => void) | null
+  /** An editing tool: gets left-button presses before the view selects anything. */
+  tool: {
+    down(e: PointerEvent): boolean
+    move(e: PointerEvent): void
+    up(e: PointerEvent): void
+    click(e: PointerEvent): boolean
+  } | null
+  /** Which objects can be hovered and clicked (all when null). */
+  pickFilter: ((o: MapObject) => boolean) | null
+  setOptions(options: Partial<WorldViewOptions>): void
+  /** Shows a map; `start`: a camera state from cameraState(), or null for the default start. */
+  openMap(info: WorldMapInfo, start: number[] | null): void
+  cameraState(): number[]
+  /** Moves the camera over a server position (height: over the ground when omitted). */
+  goTo(x: number, y: number, z?: number, above?: number): void
+  readonly selection: MapObject | null
+  readonly objects: readonly MapObject[]
+  selectObject(o: MapObject | null): void
+  pickObject(clientX: number, clientY: number): MapObject | null
+  focusObject(o: MapObject): void
+  focusPoint(x: number, y: number, z: number): void
+  addObject(o: MapObject): void
+  removeObject(o: MapObject): void
+  /** Moves an object to a 4×4 matrix (render space). */
+  moveObject(o: MapObject, matrix: number[]): void
+  reloadObjects(): Promise<void>
+  /** The terrain's height at a server X, Y (null: not loaded). */
+  groundHeight(x: number, y: number): number | null
+  /** The terrain or building point under a client position. */
+  groundPoint(clientX: number, clientY: number): { x: number; y: number; z: number } | null
+  dispose(): void
+}
+
+/** What createMapEditor needs. */
+export interface MapEditorOptions {
+  view: WorldView
+  /** The open map's id (null: none). */
+  mapId: () => number | null
+  /** The changes or the mode changed: update your header and panel. */
+  onChange: () => void
+  /** The selected spawn's values changed (dragged…): show them again. */
+  onEdited: () => void
+  setStatus: (text: string, kind?: 'ok' | 'error' | 'busy') => void
+}
+
+/**
+ * The Editor core plugin's editing tools, as a piece to build an editor from: spawn, move, turn, scale and
+ * delete creatures and game objects, draw waypoint paths, undo and redo. Install it on a WorldView with
+ * `view.tool = editor`. Changes stay here (and show in the view) until save() writes them in one transaction.
+ */
+export interface MapEditor {
+  /** A template being spawned: each click on the ground puts one down. */
+  placing: SpawnTemplate | null
+  /** Clicks on the ground add waypoints to the selected creature's path. */
+  addingPoints: boolean
+  gizmoMode: 'translate' | 'rotate' | 'scale'
+  setGizmoMode(mode: 'translate' | 'rotate' | 'scale'): void
+  /** Puts the gizmo on the selection (call after selecting). */
+  syncGizmo(): void
+  readonly changeCount: number
+  isDirty(): boolean
+  readonly saving: boolean
+  /** Stops placing and adding points (Esc); true when there was something to stop. */
+  stopTool(): boolean
+  startPlacing(template: SpawnTemplate): void
+  /** The details of a spawn that isn't in the database yet. */
+  localDetails(o: MapObject): ObjectDetails | null
+  /** Changes a spawn's values (position, orientation, respawn time, phase, movement…). */
+  edit(o: MapObject, patch: Partial<SpawnEdit>): void
+  spawn(template: SpawnTemplate, at: { x: number; y: number; z: number }): MapObject
+  remove(o: MapObject): void
+  pointsOf(o: MapObject): WaypointEdit[]
+  addPath(o: MapObject): void
+  removePath(o: MapObject): void
+  addPoint(o: MapObject, at: { x: number; y: number; z: number }, fromTemplate: boolean): void
+  movePoint(o: MapObject, index: number, at: { x: number; y: number; z: number }, fromTemplate: boolean): void
+  editPoint(o: MapObject, index: number, patch: Partial<WaypointEdit>, fromTemplate: boolean): void
+  deletePoint(o: MapObject, index: number, fromTemplate: boolean): void
+  scaleOf(entry: number): number
+  setScale(entry: number, scale: number): void
+  /** Writes every change in one transaction; false when it failed (the status says why). */
+  save(): Promise<boolean>
+  /** Drops every change and reads the spawns again. */
+  discard(): Promise<void>
+  readonly canUndo: boolean
+  readonly canRedo: boolean
+  readonly undoLabel: string | null
+  readonly redoLabel: string | null
+  undo(): boolean
+  redo(): boolean
+  history(): { label: string; at: number; undone: boolean }[]
+  /** Jumps to a step of history() (undoing or redoing up to it). */
+  goTo(index: number): void
+  /** The editor's tool hooks for WorldView.tool. */
+  down(e: PointerEvent): boolean
+  move(e: PointerEvent): void
+  up(e: PointerEvent): void
+  click(e: PointerEvent): boolean
+}
+
+/** The panel at the right of the Editor: the selected creature or game object, its template and movement. */
+export interface MapInfoPanel {
+  readonly el: HTMLElement
+  /** Shows an object (null hides the panel); its details are read from the database. */
+  show(o: MapObject | null): void
+  refresh(): void
+  setFollowing(on: boolean): void
+  dispose(): void
+}
+
+/** The entity tray at the left of the Editor: creature and game object templates as model previews to drag into the world. */
+export interface SpawnTray {
+  readonly el: HTMLElement
+  readonly open: boolean
+  setOpen(open: boolean): void
+  dispose(): void
+}
+
 export interface UiApi {
   /** Builds an element, with functions for on* attributes (onclick: fn). */
   createElement: ElementBuilder
@@ -521,6 +718,24 @@ export interface UiApi {
   ): FieldControl
   /** The app's 3D model view. */
   createModelViewer(): ModelViewer
+  /** The app's 3D world view (the map). See WorldView. */
+  createWorldView(): WorldView
+  /** The Editor's editing tools on a world view (spawning, gizmo, waypoints, undo). See MapEditor. */
+  createMapEditor(options: MapEditorOptions): MapEditor
+  /** The Editor's info panel for the selected object. */
+  createMapInfoPanel(options: {
+    view: WorldView
+    editor?: MapEditor
+    mapId: () => number | null
+    /** Section names folded shut, and a call to keep them. */
+    folded: Set<string>
+    onFold: (folded: Set<string>) => void
+    onCopied: (text: string) => void
+  }): MapInfoPanel
+  /** The Editor's entity tray. Dropping a tile on the view: read it with readSpawnDrag. */
+  createSpawnTray(options?: { open?: boolean; onToggle?: (open: boolean) => void; onResize?: (width: number, final: boolean) => void }): SpawnTray
+  /** What a tile of the entity tray carries when dropped (null: not a tray tile). */
+  readSpawnDrag(data: DataTransfer | null): { kind: 'creature' | 'gameobject'; entry: number } | null
   /** An item's in-game tooltip from its item_template row (spells, set and icon read from the client). */
   itemTooltip(template: Row): Promise<HTMLElement>
   /** A creature's in-game tooltip from its creature_template row. */
@@ -621,6 +836,28 @@ export interface LookupsApi {
 }
 
 /** Building rows and tables like the app's own (src/shared/schema.ts). */
+/** What a plugin changes in a table's definition. Applied in this order: remove, change, add, key. */
+export interface TablePatch {
+  /** Columns the table no longer has in this version. */
+  remove?: string[]
+  /** Columns to relabel or re-type: { quality: { label: 'Rarity' } }. */
+  change?: Record<string, Partial<FieldDef>>
+  /** Columns this version has (a column that is already defined is replaced). */
+  add?: FieldDef[]
+  /** Insert the added columns after this one (default: at the end). */
+  after?: string
+  /** The primary key, when this version's differs. */
+  key?: string[]
+}
+
+/** What a plugin changes in a value list. */
+export interface EnumPatch {
+  replace?: Option[]
+  remove?: (number | string)[]
+  /** Values to add; one that exists is replaced. */
+  add?: Option[]
+}
+
 export interface SchemaApi {
   /** One column: column('maxcount', 'Max count', 'u8', 0, { hint: '…' }). */
   column(column: string, label: string, type: ColumnType, defaultValue: Value, extra?: Partial<FieldDef>): FieldDef
@@ -635,10 +872,188 @@ export interface SchemaApi {
   /** A value as a number (0 when it isn't one) or text ('' when it isn't text). */
   toNumber(value: Value | undefined): number
   toText(value: Value | undefined): string
+  /**
+   * Changes a table's definition for as long as the plugin runs (a game version's columns): the editors, validation and
+   * field controls follow. Columns it adds that no tab places are listed under "Other columns" with their label and control.
+   * `table` is the SQL name ('creature_template'); core.schema.tables lists what the app defines.
+   */
+  override(table: string, patch: TablePatch): Dispose
+  /** Changes a value list ('item.QUALITY': see core.schema.enums) for as long as the plugin runs. */
+  overrideEnum(list: string, patch: EnumPatch): Dispose
+  /** The SQL names of the tables override() accepts. */
+  overridableTables(): string[]
+  /** The names of the value lists overrideEnum() accepts. */
+  overridableEnums(): string[]
   /** The app's table definitions, by folder of src/shared: tables.creature.creatureTemplate… */
   readonly tables: Record<string, Record<string, any>>
   /** The app's value lists: enums.item.QUALITY… */
   readonly enums: Record<string, Record<string, any>>
+}
+
+/**
+ * The pieces the app's tools share. No tool uses another tool's code: each asks for the piece by
+ * name, so any one can be replaced (or wrapped) by a plugin and every tool that uses it follows.
+ *
+ *  giverQuestsTab(options)       the Quests tab of a creature / game object editor
+ *  giverQuestRows(count, kind)   the Delete dialog's note about those rows
+ *  itemPreview()                 the tooltip + 3D preview beside an item editor
+ *  gameObjectPreview()           the same for a game object
+ *  lootGrid(ctx, title?)         the loot rows grid
+ *  lootIssues(record, kind, o?)  the loot checks
+ *  worldView()                   a 3D world view
+ *  mapEditor(options)            the map editor on a world view
+ *  mapInfoPanel(options)         the selected-spawn panel
+ *  spawnTray(open, onToggle, onResize?)  the tray of spawns to drag onto the map
+ *  readSpawnDrag(event.dataTransfer)     what a tray drag carries
+ *  recordIndex(name)             the in-memory list of a table (see IndexesApi)
+ */
+export type ProviderName =
+  | 'giverQuestsTab'
+  | 'giverQuestRows'
+  | 'itemPreview'
+  | 'gameObjectPreview'
+  | 'lootGrid'
+  | 'lootIssues'
+  | 'worldView'
+  | 'mapEditor'
+  | 'mapInfoPanel'
+  | 'spawnTray'
+  | 'readSpawnDrag'
+  | 'recordIndex'
+
+export interface ProvidersApi {
+  /** Every provider name. */
+  names(): ProviderName[]
+  /** The piece as it is now (this plugin's and every other plugin's replacements included). */
+  get(name: ProviderName): (...args: any[]) => any
+  /**
+   * Puts your piece on top. `make` gets the piece below (the app's own, or an earlier plugin's) and returns
+   * the one to use: call `below` to wrap it, ignore it to replace it. Taken off again when the plugin stops.
+   */
+  replace(name: ProviderName, make: (below: (...args: any[]) => any) => (...args: any[]) => any): Dispose
+}
+
+/** A table's rows kept in memory (what the lists of the app's editors are drawn from). */
+export interface RecordIndexApi<T = { entry: number; name: string; [key: string]: unknown }> {
+  items(): readonly T[]
+  error(): string | null
+  isLoading(): boolean
+  load(force?: boolean): Promise<void>
+  upsert(item: T): void
+  remove(entry: number): void
+  /** Called whenever the rows or the loading state change. Returns the function that stops it. */
+  subscribe(listener: () => void): () => void
+}
+
+export interface IndexesApi {
+  /** 'creatures' | 'items' | 'gameobjects' | 'quests' | 'titles' | 'professions' | 'spells' | 'npcText' | 'vendors'. */
+  get(name: string): RecordIndexApi
+}
+
+/**
+ * Engine modules (plugin.json "engine"): an ES module (.mjs) run in the main process and in every world worker thread, exporting
+ * install(engine). It replaces or wraps the pieces of the app that know a game version's file formats. Each piece has the app's
+ * 3.3.5 default; the newest layer wins and `below` is the one under it. A game version plugin's module is installed while its
+ * version is selected, any other plugin's while it is on.
+ *
+ *   export function install(engine) {
+ *     engine.replace('dbc.definitions', (below) => () => [...below(), ...mopDefinitions(engine.base.expandDbcMeta)])
+ *     engine.replace('client.files', () => (clientPath) => new CascFiles(clientPath()))
+ *     engine.schema.override('item_template', { add: [...] })
+ *     return () => {}   // optional cleanup
+ *   }
+ */
+export interface EngineDbcDefinition {
+  /** "Spell.dbc". */
+  file: string
+  /** Table name in the DBC database: lower case. */
+  table: string
+  /** Columns in file order: uint32, int32, float, string (an offset into the string block), int16, uint16, int8, uint8. */
+  columns: { name: string; type: string }[]
+  /** Size of one record in the file, in bytes. */
+  recordSize: number
+  primaryKey: string[]
+  uniqueKeys: string[][]
+  orderBy: { name: string; descending: boolean }[]
+}
+
+/** What a DBC reader gives (field numbers are the file's 4-byte fields; a reader of another format maps them). */
+export interface EngineDbcReader {
+  readonly path: string
+  readonly records: number
+  readonly fields: number
+  uint(record: number, field: number): number
+  float(record: number, field: number): number
+  string(record: number, field: number): string
+  localized(record: number, field: number): string
+}
+
+/** The client's files: every file of its Data folder, through its archives in load order (MPQ, CASC, a folder…). */
+export interface EngineClientFiles {
+  has(file: string): boolean
+  /** The file, or null. */
+  read(file: string): Uint8Array | null
+  /** How many archives are open. */
+  count(): number
+  /** Archives that could not be opened. */
+  problems(): string[]
+  close(): void
+}
+
+export interface EnginePieces {
+  /** () → every DBC definition (file layout): add another version's, or replace them. */
+  'dbc.definitions': () => EngineDbcDefinition[]
+  /** (path) → a DBC file on disk. */
+  'dbc.open': (path: string) => EngineDbcReader
+  /** (data, path) → a DBC file in memory (read from an archive). */
+  'dbc.from': (data: Uint8Array, path: string) => EngineDbcReader
+  /** (data, definition) → { rows: (number|string)[][], problems: string[] }: the import of a DBC file into MySQL. */
+  'dbc.parse': (data: Uint8Array, def: EngineDbcDefinition) => { rows: (number | string)[][]; problems: string[] }
+  /** (definition, rows) → the bytes of a DBC file: the export. */
+  'dbc.build': (def: EngineDbcDefinition, rows: (number | string)[][]) => Uint8Array
+  /** (clientPath) → the client's files. */
+  'client.files': (clientPath: () => string) => EngineClientFiles
+  /**
+   * (job, clientPath) → what a world worker reads for the map: job.kind 'tile' (an ADT: terrain, doodads, WMOs), 'model' (an M2),
+   * 'wmo', 'texture', 'liquid', 'areas'. The results are the shapes of the Editor's own (TerrainTile, M2Model, WorldWmo… in the types
+   * of src/shared), so a reader of another version's files feeds the same renderer.
+   */
+  'world.run': (job: { kind: string; [key: string]: unknown }, clientPath: string) => unknown
+}
+
+export interface EngineModuleContext {
+  /** The plugin's id and folder. */
+  plugin: string
+  folder: string
+  /** Puts `make(below)` on top of a piece; returns what takes it off (done for you when the plugin stops). */
+  replace<N extends keyof EnginePieces>(name: N, make: (below: EnginePieces[N]) => EnginePieces[N]): () => void
+  use<N extends keyof EnginePieces>(name: N): EnginePieces[N]
+  /** The same table and value list patches as core.schema.override, for the main process (validation, the SQL that is written). */
+  schema: { override(table: string, patch: TablePatch): () => void; overrideEnum(list: string, patch: EnumPatch): () => void }
+  /** The app's own readers, to build on: the MPQ archive reader, DBCTool meta expansion, the WDBC codec. */
+  base: {
+    MpqArchive: new (path: string) => { read(file: string): Uint8Array | null | undefined; close(): void }
+    expandDbcMeta(meta: unknown): EngineDbcDefinition
+    parseWdbc: EnginePieces['dbc.parse']
+    buildWdbc: EnginePieces['dbc.build']
+  }
+  log(...values: unknown[]): void
+}
+
+/** The game version the app is set up for (Settings → Game Version). A plugin with "gameVersion" in plugin.json is one of the choices. */
+export interface VersionsApi {
+  /** The selected version's id: a game version plugin's, or '' for the built-in TrinityCore 3.3.5. */
+  current(): string
+  /** The game versions to choose from (the plugins that are on and declare one). */
+  list(): { id: string; name: string; plugin: string }[]
+  /**
+   * Runs `run` while this plugin's own version is selected (now, if it is) and undoes what it returns when another is picked or
+   * the plugin stops: the place for core.schema.override, core.providers.replace and anything else that makes up the version.
+   * Only for a plugin with "gameVersion" in plugin.json.
+   */
+  whenSelected(run: () => void | Dispose): Dispose
+  /** Called when another version is picked. */
+  onChange(fn: (id: string) => void): Dispose
 }
 
 export interface LootApi {
@@ -648,6 +1063,64 @@ export interface LootApi {
     kind: LootTableId,
     options?: { tab?: string; allowEmpty?: boolean }
   ): Issue[]
+}
+
+/** One setting a plugin declares: it gets a control on the Settings page and its value is kept in settings.json. */
+export type SettingField = {
+  /** Letters, digits, dots, dashes and underscores. The value is read and written by this key. */
+  key: string
+  label: string
+  /** Shown behind the (i) icon on the Settings page. */
+  description?: string
+  /** Fields with the same group are listed under that heading. */
+  group?: string
+} & (
+  | { type: 'text'; default: string; placeholder?: string; multiline?: boolean }
+  | { type: 'password'; default?: string }
+  | { type: 'number'; default: number; min?: number; max?: number; step?: number }
+  | { type: 'bool'; default: boolean }
+  | { type: 'select'; default: string | number; options: { value: string | number; label: string }[] }
+  | { type: 'folder'; default?: string }
+  | { type: 'color'; default: string }
+)
+
+/** A setting's value. */
+export type SettingsValue = string | number | boolean | null
+
+/** The app's own settings (core.settings.app): the same object as settings.json's sections. */
+export interface AppSettingsApi {
+  /** Every section of settings.json (mysql, clientData, exports, appearance, mapView, list sorts…) except the plugins'. */
+  get(): Promise<import('./settings').Settings>
+  /** Replaces one section (its keys are checked like the Settings page does); resolves with all settings. */
+  update<K extends import('./settings').SettingsSection>(
+    section: K,
+    value: import('./settings').Settings[K]
+  ): Promise<import('./settings').Settings>
+  /** Calls back after any settings change made in the app (the Settings page, another plugin), until the plugin stops. */
+  onChange(handler: (settings: import('./settings').Settings) => void): Dispose
+}
+
+/**
+ * The plugin's settings. Declare them here or in plugin.json ("settings": [...]) and they appear on the
+ * Settings page under the plugin's name, saved with the rest in settings.json (pluginSettings.<id>), so
+ * every copy of the app keeps its own. Declared settings disappear from the page when the plugin is off;
+ * their values stay in the file.
+ */
+export interface SettingsApi {
+  /** Adds settings to the Settings page (plugin.json's "settings" are added for you). */
+  define(fields: SettingField[]): Dispose
+  /** The saved value of a declared setting, or its default. */
+  get<T extends SettingsValue = SettingsValue>(key: string): T
+  /** Every declared setting's value by key. */
+  getAll(): Record<string, SettingsValue>
+  /** Saves a value now (the Settings page shows it); checked against the field's type. */
+  set(key: string, value: SettingsValue): Promise<void>
+  /** Calls back when a value changes (key set here or saved on the Settings page), until the plugin stops. */
+  onChange(handler: (key: string, value: SettingsValue) => void): Dispose
+  /** Another plugin's saved values (read only), e.g. a core plugin's: 'editor'. */
+  of(pluginId: string): Record<string, SettingsValue>
+  /** The app's own settings: connection, folders, appearance… everything the Settings page edits. */
+  readonly app: AppSettingsApi
 }
 
 export interface StorageApi {
@@ -709,8 +1182,16 @@ export interface PluginApi {
   readonly lookups: LookupsApi
   readonly schema: SchemaApi
   readonly loot: LootApi
+  /** The game version: which one is selected, and what runs while yours is. */
+  readonly versions: VersionsApi
+  /** Replace or wrap the pieces the app's tools share (a quest tab, a preview, the map editor…). */
+  readonly providers: ProvidersApi
+  /** The in-memory lists of the app's tables. */
+  readonly indexes: IndexesApi
   /** The plugin's own saved data. */
   readonly storage: StorageApi
+  /** The plugin's settings (on the Settings page, in settings.json) and the app's own. */
+  readonly settings: SettingsApi
   readonly files: FilesApi
   /** The plugin's node script (plugin.json "node"). */
   readonly nodeScript: {
@@ -735,5 +1216,13 @@ export interface NodeContext {
   query(sql: string, params?: unknown[], options?: QueryOptions): Promise<any>
   /** Named statements, as core.database.queries. */
   queries: NamedQueriesApi
+  /** The plugin's settings as saved on the Settings page (or its plugin.json default, or `fallback`), and the app's own. */
+  settings: {
+    get<T extends SettingsValue = SettingsValue>(key: string, fallback?: T): T
+    /** Another plugin's saved values. */
+    of(pluginId: string): Record<string, SettingsValue>
+    /** Every app setting (a copy; change them from the page with core.settings.app.update). */
+    app(): import('./settings').Settings
+  }
   log(...values: unknown[]): void
 }

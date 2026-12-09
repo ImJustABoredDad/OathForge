@@ -531,3 +531,32 @@ input[type='checkbox'].switch:disabled {
 .swatch.selected {
   border-color: var(--text);
 }
+
+/* Plugins' settings panels sit in the settings grid like the app's own. */
+.plugin-setting-panels {
+  display: contents;
+}
+
+/* A colour setting is a small swatch, not a full-width bar. */
+.setting-control input[type="color"] {
+  width: 64px;
+  min-width: 0;
+  padding: 2px;
+}
+
+/* The headings above the core plugins' and the plugins' settings panels. */
+.settings-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 18px 0 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.settings-heading h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.settings-heading .core-star {
+  color: var(--accent-text);
+}

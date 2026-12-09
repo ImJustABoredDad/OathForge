@@ -180,7 +180,6 @@ export const IpcChannel = {
   /** Main → every window: a plugin event (sent with name and data). */
   pluginEvent: 'plugin:event',
   queryList: 'query:list',
-  queryExport: 'query:export',
   queryOpenFolder: 'query:open-folder',
   recordingState: 'recording:state',
   recordingStart: 'recording:start',
@@ -529,7 +528,6 @@ export interface Api {
   queries: {
     list(): Promise<QuerySetInfo[]>
     /** Writes the built-in set to <id>.sql in the queries folder; returns the file's path. */
-    exportBuiltIn(id: string): Promise<string>
     openFolder(): Promise<void>
   }
 }

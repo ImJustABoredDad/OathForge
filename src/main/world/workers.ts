@@ -3,6 +3,7 @@ import type { Worker } from 'node:worker_threads'
 import createWorker from './worker?nodeWorker'
 import type { WorldJob, WorldJobResult } from './loader'
 import type { WorkerRequest, WorkerResponse } from './worker'
+import type { EngineModuleRef } from '../engine-modules'
 
 /**
  * A few worker threads that read and parse world files (worker.ts). Jobs go to the first
@@ -21,12 +22,16 @@ export class WorldWorkers {
   private pending = new Map<number, { resolve: (v: WorldJobResult) => void; reject: (e: Error) => void }>()
   private nextId = 1
 
-  constructor(private readonly clientPath: () => string) {}
+  constructor(
+    private readonly clientPath: () => string,
+    /** The plugins' engine modules the workers install (read at each job, so a change reaches them). */
+    private readonly engineModules: () => EngineModuleRef[] = () => []
+  ) {}
 
   run(job: WorldJob): Promise<WorldJobResult> {
     this.start()
     return new Promise((resolve, reject) => {
-      this.queue.push({ request: { id: this.nextId++, job, clientPath: this.clientPath() }, resolve, reject })
+      this.queue.push({ request: { id: this.nextId++, job, clientPath: this.clientPath(), engineModules: this.engineModules() }, resolve, reject })
       this.dispatch()
     })
   }

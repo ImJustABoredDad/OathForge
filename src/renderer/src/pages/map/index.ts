@@ -31,13 +31,12 @@ import type { MapViewSettings } from '@shared/settings'
 import type { MapListItem, MapObject } from '@shared/world'
 import type { MapAreas, MapZone } from '@shared/world-edit'
 import { confirmModal, unsavedChangesModal } from '../../components/modal'
-import { ALL_PHASES, WorldView, type WorldViewStatus } from '../../components/world/world-view'
+import { ALL_PHASES, type WorldViewStatus } from '../../components/world/world-view'
 import { debounce, errorMessage, h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
 import type { PageInstance } from '../index'
-import { MapEditor } from './editor'
-import { InfoPanel } from './info'
-import { MAX_WIDTH, MIN_WIDTH, readSpawnDrag, SPAWN_DRAG_TYPE, SpawnPanel } from './spawn-panel'
+import { provider } from '../../plugins/providers'
+import { MAX_WIDTH, MIN_WIDTH, SPAWN_DRAG_TYPE } from '../../components/map-editor/spawn-panel'
 import { pageHeader } from '../../components/page-header'
 import { clockText } from '@shared/light'
 import { plural } from '@shared/text'
@@ -202,7 +201,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
   )
 
   // ── Body ─────────────────────────────────────────────────────────
-  const view = new WorldView()
+  const view = provider('worldView')()
   view.camera.speed = settings.moveSpeed > 0 ? settings.moveSpeed : 200.6
   view.camera.mouseDirection = settings.invertMouse ? -1 : 1
   view.setOptions({
@@ -269,7 +268,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
   tip.hidden = true
 
   // ── Editor ───────────────────────────────────────────────────────
-  const editor = new MapEditor({
+  const editor = provider('mapEditor')({
     view,
     mapId: () => currentId,
     onChange: () => editorChanged(),
@@ -311,7 +310,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
   const hint = h('div', { class: 'map-hint' })
   hint.hidden = true
 
-  const info = new InfoPanel({
+  const info = provider('mapInfoPanel')({
     editor,
     view,
     folded: new Set(settings.foldedSections),
@@ -323,7 +322,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     mapId: () => currentId
   })
 
-  const spawns = new SpawnPanel(
+  const spawns = provider('spawnTray')(
     settings.spawnPanelOpen,
     (open) => {
       settings = { ...settings, spawnPanelOpen: open }
@@ -578,7 +577,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     e.dataTransfer.dropEffect = 'copy'
   })
   view.el.addEventListener('drop', (e) => {
-    const spawn = readSpawnDrag(e.dataTransfer)
+    const spawn = provider('readSpawnDrag')(e.dataTransfer)
     if (!spawn) return
     e.preventDefault()
     void dropSpawn(spawn.kind, spawn.entry, e.clientX, e.clientY)

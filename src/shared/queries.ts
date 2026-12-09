@@ -1,4 +1,4 @@
-/** A query set: the built-in one, or a .sql file in %APPDATA%\Oath Forge\queries (see QueryCatalog). */
+/** A query set: the built-in one, or a .sql file in the queries folder next to the exe (see QueryCatalog). */
 export interface QuerySetInfo {
   /** What Settings stores (mysql.querySet): the file's name without .sql, or the built-in set's id. */
   id: string

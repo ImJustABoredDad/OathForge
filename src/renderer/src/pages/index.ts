@@ -1,32 +1,4 @@
-import {
-  faDragon,
-  faDungeon,
-  faBookmark,
-  faEye,
-  faGear,
-  faCrown,
-  faHammer,
-  faWandMagicSparkles,
-  faMap,
-  faSackDollar,
-  faShieldHalved,
-  faTable,
-  faPuzzlePiece,
-  faScroll,
-  type IconDefinition
-} from '@fortawesome/free-solid-svg-icons'
-import { renderCreatures } from './creatures'
-import { renderDbc } from './dbc/index'
-import { renderTitles } from './titles/index'
-import { renderProfessions } from './professions/index'
-import { renderSpells } from './spells/index'
-import { renderDisplays } from './displays/index'
-import { renderGameObjects } from './gameobjects/index'
-import { renderItems } from './items'
-import { renderLoot } from './loot'
-import { renderQuests } from './quests/index'
-import { renderMap } from './map/index'
-import { renderOther } from './other/index'
+import { faGear, faPuzzlePiece, type IconDefinition } from '@fortawesome/free-solid-svg-icons'
 import { renderSettings } from './settings'
 import { renderPlugins } from './plugins'
 import type { PageArgs } from '../lib/navigation'
@@ -58,30 +30,24 @@ export interface PageDef {
   action?: (args?: PageArgs) => void
   /** The name of the plugin that added it: listed under Plugins, with a plugin badge. */
   plugin?: string
+  /** Added by a core plugin (one of the app's own tools): shown with a star instead of the plugin badge. */
+  core?: boolean
 }
 
 /**
  * Sidebar headings, in order: the client's files, the world database's editors, then Tools
- * (pages that build or find things across tables and files rather than editing one table). Client
- * also holds the editors of the DBC tables (Spells, Skills, Titles).
+ * (pages that build or find things across tables and files rather than editing one table), then
+ * the pages of plugins. Client also holds the editors of the DBC tables (Spells, Skills, Titles).
  */
 export const PAGE_GROUPS = ['Client', 'Database', 'Tools', 'Plugins'] as const
 export type PageGroup = (typeof PAGE_GROUPS)[number]
 
-/** Every page in the app, in sidebar order. Add new pages here. */
+/**
+ * The pages that belong to the shell itself: Plugins and Settings, pinned to the bottom. Every
+ * tool (the Editor, Items, Creatures…) is a core plugin (src/renderer/src/core-plugins) and adds
+ * its page while it is on.
+ */
 export const pages: PageDef[] = [
-  { id: 'map', title: 'Editor', icon: faMap, render: renderMap },
-  { id: 'dbc', title: 'DBC', icon: faTable, render: renderDbc, group: 'Client' },
-  { id: 'spells', title: 'Spells', icon: faWandMagicSparkles, render: renderSpells, group: 'Client' },
-  { id: 'professions', title: 'Skills', icon: faHammer, render: renderProfessions, group: 'Client' },
-  { id: 'titles', title: 'Titles', icon: faCrown, render: renderTitles, group: 'Client' },
-  { id: 'items', title: 'Items', icon: faShieldHalved, render: renderItems, group: 'Database' },
-  { id: 'creatures', title: 'Creatures', icon: faDragon, render: renderCreatures, group: 'Database' },
-  { id: 'gameobjects', title: 'Game Objects', icon: faDungeon, render: renderGameObjects, group: 'Database' },
-  { id: 'quests', title: 'Quests', icon: faScroll, render: renderQuests, group: 'Database' },
-  { id: 'loot', title: 'Loot', icon: faSackDollar, render: renderLoot, group: 'Database' },
-  { id: 'other', title: 'Noteworthy', icon: faBookmark, render: renderOther, group: 'Database' },
-  { id: 'displays', title: 'Display IDs', icon: faEye, render: renderDisplays, group: 'Tools' },
   { id: 'plugins', title: 'Plugins', icon: faPuzzlePiece, render: renderPlugins, bottom: true },
   { id: 'settings', title: 'Settings', icon: faGear, render: renderSettings, bottom: true }
 ]
