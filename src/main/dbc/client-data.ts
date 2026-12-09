@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DbcCheckResult } from '@shared/ipc'
 import { DbcFile } from './reader'
@@ -6,6 +6,25 @@ import { engineVersion } from '../engine'
 
 /** Raised when the DBC folder isn't set or a file is missing; shown to the user as a hint, not an error. */
 export class ClientDataUnavailable extends Error {}
+
+/**
+ * Where a DBC file is in the folder: itself, or (a table that later versions keep as a DB2 file, an empty
+ * placeholder beside it included) its .db2 twin. Null when neither is there.
+ */
+export function locateDbc(folder: string, file: string): string | null {
+  const path = join(folder, file)
+  const filled = (p: string): boolean => {
+    try {
+      return statSync(p).size > 0
+    } catch {
+      return false
+    }
+  }
+  if (filled(path)) return path
+  const db2 = path.replace(/\.dbc$/i, '.db2')
+  if (db2 !== path && filled(db2)) return db2
+  return existsSync(path) ? path : null
+}
 
 export interface NamedEntry {
   label: string
@@ -105,7 +124,7 @@ export class ClientData {
   static check(path: string): DbcCheckResult {
     if (!path) return { ok: false, missing: REQUIRED_DBC_FILES, error: 'No folder set.' }
     if (!existsSync(path)) return { ok: false, missing: REQUIRED_DBC_FILES, error: 'The folder does not exist.' }
-    const missing = REQUIRED_DBC_FILES.filter((file) => !existsSync(join(path, file)))
+    const missing = REQUIRED_DBC_FILES.filter((file) => !locateDbc(path, file))
     return { ok: missing.length === 0, missing }
   }
 
@@ -324,8 +343,8 @@ export class ClientData {
     const folder = this.dbcPath()
     if (!folder)
       throw new ClientDataUnavailable('Set the DBC folder under Settings → Data Settings to see these names.')
-    const path = join(folder, file)
-    if (!existsSync(path)) throw new ClientDataUnavailable(`${file} was not found in the DBC folder.`)
+    const path = locateDbc(folder, file)
+    if (!path) throw new ClientDataUnavailable(`${file} was not found in the DBC folder.`)
     return DbcFile.open(path)
   }
 }

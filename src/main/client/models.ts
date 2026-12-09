@@ -1,5 +1,3 @@
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import type {
   ItemSceneOptions,
   M2Animation,
@@ -11,6 +9,7 @@ import type {
   TextureRef
 } from '@shared/model'
 import type { ModelRef } from '@shared/world'
+import { locateDbc } from '../dbc/client-data'
 import { DbcFile } from '../dbc/reader'
 import { decodeBlp } from './blp'
 import { ClientFilesUnavailable } from './client-files'
@@ -860,9 +859,9 @@ export class ModelService {
     }
     let table = this.tables.get(file)
     if (!table) {
-      const path = folder ? join(folder, file) : ''
+      const path = folder ? locateDbc(folder, file) : null
       let dbc: DbcFile
-      if (path && existsSync(path)) dbc = DbcFile.open(path)
+      if (path) dbc = DbcFile.open(path)
       else {
         const data = this.files.read(`DBFilesClient\\${file}`)
         if (!data) throw new Error(`${file} was found neither in the DBC folder nor in the client's archives.`)
