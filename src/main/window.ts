@@ -15,6 +15,7 @@ function appWindow(options: BrowserWindowConstructorOptions, hash?: string): Bro
     minHeight: 240,
     show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#17181c' : '#f3f4f6',
+    icon: join(app.getAppPath(), 'assets', 'oath-forge.ico'),
     title: 'Oath Forge',
     autoHideMenuBar: true,
     ...options,

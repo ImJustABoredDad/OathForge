@@ -567,8 +567,9 @@
   z-index: 10;
 }
 
+/* Starts where the tray ends; the tray can be dragged wider, so this follows its width. */
 .map-body.spawns-open .map-status {
-  left: 312px;
+  left: var(--tray-width, 312px);
 }
 
 .map-status-sep {

@@ -225,6 +225,7 @@ export const CREATURE_SPELL_SLOTS = 8
 export const creatureSpells: TableDef = {
   name: 'creature_template_spell',
   key: [],
+  view: true,
   fields: Array.from({ length: CREATURE_SPELL_SLOTS }, (_, i): FieldDef =>
     col(`Spell${i}`, `Slot ${i + 1}`, 'u32', null, {
       nullable: true,
@@ -241,6 +242,7 @@ export const RESISTANCE_SCHOOLS = DAMAGE_SCHOOL.filter((s) => Number(s.value) >=
 export const creatureResistances: TableDef = {
   name: 'creature_template_resistance',
   key: [],
+  view: true,
   fields: RESISTANCE_SCHOOLS.map((s): FieldDef =>
     col(`School${s.value}`, s.label, 'i16', null, {
       nullable: true,

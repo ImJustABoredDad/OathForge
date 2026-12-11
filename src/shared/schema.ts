@@ -68,6 +68,11 @@ export interface TableDef {
   /** Primary key columns. */
   key: string[]
   fields: FieldDef[]
+  /**
+   * The columns are the editor's own (one per slot, say), not the table's: writes don't match
+   * them against the database's real columns (the code that writes the view maps them itself).
+   */
+  view?: true
 }
 
 export function fieldOf(table: TableDef, column: string): FieldDef {

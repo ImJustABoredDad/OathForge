@@ -62,6 +62,7 @@ const [appPath] = await packager({
   out,
   overwrite: true,
   prune: true,
+  icon: join(root, 'assets', 'oath-forge.ico'),
   appVersion: pkg.version,
   ignore
 })

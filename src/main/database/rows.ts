@@ -26,7 +26,8 @@ export function pickRow(table: TableDef, raw: Record<string, unknown>): Row {
  * column the table doesn't have is left out, and an undefined one it does have is kept as it came.
  */
 export function sanitizeRow(table: TableDef, row: Row): Row {
-  const actual = columnsOf(table.name)
+  // A view's columns aren't the table's, so the real columns say nothing about them.
+  const actual = table.view ? undefined : columnsOf(table.name)
   const clean: Row = {}
   for (const field of table.fields) {
     if (actual && !actual.has(field.column.toLowerCase())) continue

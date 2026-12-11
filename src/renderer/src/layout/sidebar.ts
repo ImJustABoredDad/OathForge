@@ -1,4 +1,4 @@
-import { faCubes, faPlay, faPuzzlePiece, faStar, faTriangleExclamation } from '@fortawesome/free-solid-svg-icons'
+import { faPlay, faPuzzlePiece, faStar, faTriangleExclamation } from '@fortawesome/free-solid-svg-icons'
 import { openModal } from '../components/modal'
 import { errorMessage, h } from '../lib/dom'
 import { fa } from '../lib/icons'
@@ -39,7 +39,12 @@ export function createSidebar(root: HTMLElement, pages: () => PageDef[], onSelec
     const all = pages()
     buttons.clear()
     root.replaceChildren(
-      h('div', { class: 'sidebar-brand' }, fa(faCubes), h('span', {}, 'Oath Forge')),
+      h(
+        'div',
+        { class: 'sidebar-brand' },
+        h('img', { class: 'sidebar-logo', src: './branding/oath-forge-icon.png', alt: '' }),
+        h('span', {}, 'Oath Forge')
+      ),
       ...all.filter((p) => !p.bottom && !p.group).map(button),
       ...PAGE_GROUPS.flatMap((group) => {
         const members = all.filter((p) => !p.bottom && p.group === group)

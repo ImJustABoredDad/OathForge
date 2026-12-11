@@ -28,9 +28,11 @@
   font-weight: 600;
 }
 
-.sidebar-brand .icon {
-  color: var(--accent-text);
-  font-size: 16px;
+.sidebar-brand .sidebar-logo {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  object-fit: contain;
 }
 
 /* A heading over a group of pages (Client, Database), with a rule above it. */
