@@ -79,7 +79,7 @@ const SELECTION_KEYS: [string, string][] = [
 
 const EDIT_KEYS: [string, string][] = [
   ['Drag from the panel', 'Spawn a creature or object where it is dropped'],
-  ['T / R', 'Gizmo: move along the axes / turn'],
+  ['T / R', 'Move along the axes / turn with the ring or drag the model sideways'],
   ['Ctrl+Z / Ctrl+Y', 'Undo / redo (Ctrl+Shift+Z redoes too)'],
   ['Drag', 'Move the selected spawn on the ground'],
   ['Ctrl+drag', 'Turn it to face the cursor'],
@@ -288,7 +288,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
         faArrowsUpDownLeftRight,
         'Move along the axes (T): drag an arrow, or a square to move on its plane'
       ],
-      ['rotate', faRotate, 'Turn (R): drag the ring to set the facing'],
+      ['rotate', faRotate, 'Turn (R): drag the ring or drag the selected model left or right'],
       [
         'scale',
         faUpRightAndDownLeftFromCenter,
@@ -627,7 +627,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
   }
 
   const onKey = (e: KeyboardEvent): void => {
-    if (document.querySelector('.modal-overlay')) return
+    if (editor.saving || document.querySelector('.modal-overlay')) return
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement
     if (e.ctrlKey && e.key.toLowerCase() === 'f') {
       e.preventDefault()
@@ -707,6 +707,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
 
   /** Resolves true when it's fine to leave the map (saved, discarded, or nothing to save). */
   async function canLeave(): Promise<boolean> {
+    if (editor.saving) return false
     if (!editor.isDirty()) return true
     const choice = await unsavedChangesModal('The map')
     if (choice === 'save') return editor.save()
@@ -720,6 +721,8 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
 
   /** A template dropped from the spawn panel: one spawn where it landed on the ground, selected. */
   async function dropSpawn(kind: 'creature' | 'gameobject', entry: number, x: number, y: number): Promise<void> {
+    if (editor.saving) return
+    const revision = editor.editRevision
     const what = kind === 'creature' ? 'Creature' : 'Game object'
     const at = await view.surfacePoint(x, y)
     if (!at) {
@@ -728,6 +731,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     }
     try {
       const template = await window.api.world.spawnTemplate(kind, entry)
+      if (editor.saving || revision !== editor.editRevision) return
       if (!template) {
         setStatus(`${what} ${entry} is not in the world database.`, 'error')
         return
@@ -759,6 +763,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     const count = editor.changeCount
     changesLabel.textContent = count ? `${plural(count, 'unsaved change')}` : ''
     saveBtn.hidden = discardBtn.hidden = !count && !editor.saving
+    body.inert = editor.saving
     saveBtn.disabled = discardBtn.disabled = editor.saving
     const text = editor.hint()
     hint.hidden = !text

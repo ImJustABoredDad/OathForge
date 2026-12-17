@@ -29,6 +29,7 @@ export interface RecordApi<R> {
   load(entry: number): Promise<R | null>
   /** Writes the record (only when Save is pressed) and returns it as saved. */
   save(record: R): Promise<R>
+  changeId?(from: number, to: number): Promise<R>
   create(entry: number, name: string, copyFrom?: number): Promise<R>
   /** The entry New suggests; without it the entry box starts empty. */
   nextEntry?(): Promise<number>
@@ -106,6 +107,7 @@ export function renderRecordPage<R, L extends ListItem>(
     fa(faClone),
     'Duplicate'
   )
+  const changeIdBtn = h('button', { class: 'btn', title: 'Change the ID of this ' + noun }, 'Change ID')
   const deleteBtn = h('button', { class: 'btn ghost danger-text', title: `Delete this ${noun}` }, fa(faTrash), 'Delete')
   const revertBtn = h('button', { class: 'btn', title: 'Undo unsaved changes' }, fa(faRotateLeft), 'Revert')
   const saveBtn = h('button', { class: 'btn primary', title: 'Save (Ctrl+S)' }, fa(faFloppyDisk), 'Save')
@@ -138,6 +140,7 @@ export function renderRecordPage<R, L extends ListItem>(
       config.title,
       newBtn,
       duplicateBtn,
+      ...(config.api.changeId ? [changeIdBtn] : []),
       deleteBtn,
       status,
       h('span', { class: 'spacer' }),
@@ -180,6 +183,8 @@ export function renderRecordPage<R, L extends ListItem>(
     saveBtn.disabled = !dirty || errors > 0
     saveBtn.title = errors ? `Fix ${plural(errors, 'problem')} first` : 'Save (Ctrl+S)'
     revertBtn.disabled = !dirty
+    changeIdBtn.disabled = !loaded || dirty
+    changeIdBtn.title = dirty ? 'Save or revert edits before changing the ID' : 'Change the ID of this ' + noun
     duplicateBtn.disabled = !loaded
     deleteBtn.disabled = !loaded
     for (const button of pluginButtons) button.disabled = !loaded
@@ -253,6 +258,52 @@ export function renderRecordPage<R, L extends ListItem>(
       return false
     }
   }
+
+  changeIdBtn.addEventListener('click', () => {
+    if (!loaded || editor.isDirty() || !config.api.changeId) return
+    const from = editor.entry()
+    const input = h('input', { type: 'text', class: 'num', value: String(from) })
+    openModal({
+      title: `Change ID of ${noun} ${from}`,
+      width: 460,
+      body: h(
+        'div',
+        { class: 'form-stack' },
+        h('p', {}, editor.name()),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'New ID'), input),
+        h(
+          'p',
+          { class: 'muted' },
+          'This immediately moves the record and known world database references. Check scripts, custom tables, character data and client files separately. Reload other open editors before saving them.'
+        )
+      ),
+      buttons: [
+        { label: 'Cancel', kind: 'ghost', onClick: () => {} },
+        {
+          label: 'Change ID',
+          kind: 'primary',
+          onClick: async () => {
+            const text = input.value.trim()
+            const to = Number(text)
+            if (!/^\d+$/.test(text) || to < 1 || to > 4294967295) throw new Error('Enter an ID from 1 to 4294967295.')
+            if (to === from) throw new Error('Choose a different ID.')
+            const saved = await config.api.changeId!(from, to)
+            const chips = (await config.loadChips?.(to).catch(() => [])) ?? []
+            const previous = index.items().find((item) => item.entry === from)
+            index.remove(from)
+            index.upsert(previous ? { ...previous, entry: to } : config.toListItem(saved))
+            if (config.lookupKind) invalidateLookups(config.lookupKind)
+            show(saved, chips)
+            setStatus('ok', `Changed ${noun} ID from ${from} to ${to}.`)
+            hooks.afterSave(saved)
+            emitLocal('record:saved', { pageId, entry: to })
+          }
+        }
+      ]
+    })
+    input.focus()
+    input.select()
+  })
 
   async function create(copyFrom?: R): Promise<void> {
     if (!(await canLeave())) return

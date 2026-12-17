@@ -1,3 +1,5 @@
+import { DEFAULT_WEIGHTS, type GearWeights } from './item/gear-weights'
+
 /**
  * Every setting the app has. All of it is stored in one file, settings.json, in the
  * app's data folder (next to the exe; see folders.ts dataFolder). To add a setting: add it to the right
@@ -107,7 +109,7 @@ export interface DbcPageSettings {
 /** The Display ID Finder page. */
 export interface DisplayFinderSettings {
   /** Which list was open last. */
-  kind: 'creature' | 'item' | 'gameobject' | 'wmo' | 'spell'
+  kind: 'creature' | 'item' | 'gameobject' | 'wmo' | 'spell' | 'set'
 }
 
 /** The Map page. */
@@ -234,6 +236,8 @@ export interface Settings {
   dbcPage: DbcPageSettings
   modelView: ModelViewSettings
   displayList: ListSortSettings
+  setMakerWeights: GearWeights
+  setList: ListSortSettings
   displayFinder: DisplayFinderSettings
   mapView: MapViewSettings
   plugins: PluginSettings
@@ -337,6 +341,11 @@ export const defaultSettings: Settings = {
   },
   displayList: {
     sortBy: 'entry',
+    descending: false
+  },
+  setMakerWeights: { ...DEFAULT_WEIGHTS },
+  setList: {
+    sortBy: 'name',
     descending: false
   },
   displayFinder: {

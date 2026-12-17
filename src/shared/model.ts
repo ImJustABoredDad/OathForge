@@ -316,3 +316,43 @@ export interface DisplayUser {
   /** Items: quality, for the name colour. */
   quality?: number
 }
+
+export interface SetPiece {
+  /** Item entry (item_template.entry or Item.dbc ID). */
+  entry: number
+  name: string
+  displayId: number
+  inventoryType: number
+  level?: number
+  quality?: number
+  icon?: string
+}
+
+/** A robe and a chest piece occupy the same armor slot. */
+export const armorSlot = (type: number): number => (type === 20 ? 5 : type)
+
+export type ArmorSlot = 'head' | 'shoulders' | 'chest' | 'waist' | 'legs' | 'feet' | 'wrists' | 'hands' | 'back'
+
+export interface EquippedSetPiece extends SetPiece {
+  /** Equipment slot. Robes use chest and retain inventoryType 20. */
+  slot: ArmorSlot
+}
+
+export interface DisplaySet {
+  /** Unique Oath Forge appearance ID for displays.getSet(). */
+  entry: number
+  /** Original ItemSet.dbc ID or item_template.itemset, shared by recolors. */
+  sourceSetId: number
+  name: string
+  /** Distinguishes appearances with the same source set. */
+  variant: string
+  /** One item per occupied armor slot. */
+  pieces: EquippedSetPiece[]
+}
+
+export interface SetCatalog {
+  sets: DisplaySet[]
+  warning?: string
+}
+
+export type OutfitPiece = Pick<SetPiece, 'displayId' | 'inventoryType'>

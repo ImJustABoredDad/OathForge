@@ -1,6 +1,14 @@
-import { faArrowDownShortWide, faArrowDownWideShort, faShieldHalved } from '@fortawesome/free-solid-svg-icons'
+import { createTabs } from '../../components/tabs'
+import type { PageArgs } from '../../lib/navigation'
+import { renderSetMaker } from './set-maker'
+import {
+  faLayerGroup,
+  faArrowDownShortWide,
+  faArrowDownWideShort,
+  faShieldHalved
+} from '@fortawesome/free-solid-svg-icons'
 import { INVENTORY_TYPE, ITEM_CLASS, ITEM_SUBCLASS, qualityName } from '@shared/item/enums'
-import { itemTemplate, type ItemListItem, type ItemRecord } from '@shared/item/tables'
+import { itemListItem, itemTemplate, type ItemListItem, type ItemRecord } from '@shared/item/tables'
 import type { Option } from '@shared/schema'
 import { entrySort, nameSort } from '../../components/record/record-list'
 import { renderRecordPage } from '../../components/record/record-page'
@@ -23,9 +31,42 @@ function kindOf(itemClass: number, subclass: number, slot: number): string {
   return where ? `${sub} · ${where}` : sub
 }
 
-export function renderItems(root: HTMLElement): PageInstance {
+export function renderItems(root: HTMLElement, args?: PageArgs): PageInstance {
+  const views = [
+    { id: 'item', label: 'Item', icon: faShieldHalved, render: renderItem },
+    { id: 'set', label: 'Set', icon: faLayerGroup, render: renderSetMaker }
+  ]
+  let current = views.find((v) => v.id === args?.tab) ?? views[0]!
+  const tabs = createTabs(views, (id) => void switchTo(id))
+  const subheader = h('div', { class: 'subtabs' }, tabs.el)
+  const show = (entry?: number): PageInstance => {
+    tabs.select(current.id)
+    return current.render(root, subheader, entry)
+  }
+  let page = show(args?.entry)
+  async function switchTo(id: string) {
+    const next = views.find((v) => v.id === id)
+    if (!next || next === current) return
+    if (page.canLeave && !(await page.canLeave())) {
+      tabs.select(current.id)
+      return
+    }
+    page.dispose?.()
+    current = next
+    page = show()
+  }
+  return {
+    isDirty: () => page.isDirty?.() ?? false,
+    canLeave: () => page.canLeave?.() ?? Promise.resolve(true),
+    dispose: () => page.dispose?.()
+  }
+}
+
+function renderItem(root: HTMLElement, subheader: HTMLElement, openEntry?: number): PageInstance {
   return renderRecordPage<ItemRecord, ItemListItem>(root, {
     title: 'Items',
+    subheader,
+    openEntry,
     icon: faShieldHalved,
     noun: 'item',
     lookupKind: 'item',
@@ -75,16 +116,7 @@ export function renderItems(root: HTMLElement): PageInstance {
 
     preview: () => provider('itemPreview')(),
     api: window.api.items,
-    toListItem: (r) => ({
-      entry: Number(r.template.entry),
-      name: String(r.template.name ?? ''),
-      Quality: Number(r.template.Quality),
-      ItemLevel: Number(r.template.ItemLevel),
-      RequiredLevel: Number(r.template.RequiredLevel),
-      class: Number(r.template.class),
-      subclass: Number(r.template.subclass),
-      InventoryType: Number(r.template.InventoryType)
-    }),
+    toListItem: itemListItem,
     duplicateNote: (r) => `Copies item ${r.template.entry} with all its values.`,
     prepareDelete: async (entry, name) => {
       const usage = await window.api.items.usage(entry)

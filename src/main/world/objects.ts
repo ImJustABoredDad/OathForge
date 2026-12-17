@@ -543,6 +543,24 @@ export class MapObjectRepository {
         }
       }
 
+      // Verify the whole batch before commit, including updates to rows deleted elsewhere.
+      for (const kind of ['creature', 'gameobject'] as const) {
+        const spawns = edits.spawns.filter((s) => s.kind === kind)
+        if (!spawns.length) continue
+        const ids = spawns.map((s) => realGuid(kind, s.guid))
+        const [rows] = await conn.query<RowDataPacket[]>(sql('map.verify_spawns', { table: kind }), [ids])
+        const byGuid = new Map(rows.map((row) => [Number(row.guid), row]))
+        for (const s of spawns) {
+          const guid = realGuid(kind, s.guid)
+          const row = byGuid.get(guid)
+          const mismatch = spawnMismatch(row, s, edits.map)
+          if (mismatch)
+            throw new Error(
+              `Could not verify ${kind} ${s.entry} (GUID ${guid}) on map ${edits.map}. ${mismatch} Changes rolled back.`
+            )
+        }
+      }
+
       for (const s of edits.creatureScales ?? []) {
         await conn.query(sql('map.update_creature_scale'), [s.scale, s.entry])
       }
@@ -620,6 +638,30 @@ async function existingTables(conn: PoolConnection): Promise<Set<string>> {
   return new Set(rows.map((r) => String(Object.values(r)[0]).toLowerCase()))
 }
 
+/** Keep verification strict and identify the field that failed if the server changed a value. */
+function spawnMismatch(row: RowDataPacket | undefined, edit: SpawnEdit, map: number): string | null {
+  if (!row) return 'Spawn or template missing.'
+  const expected = { id: edit.entry, map, phaseMask: edit.phaseMask, spawnMask: edit.spawnMask }
+  for (const [field, value] of Object.entries(expected)) {
+    if (value !== undefined && Number(row[field]) !== value)
+      return `${field} expected ${value}, got ${row[field]}.`
+  }
+  // Older custom query sets may omit orientation. Compare angles across the 0/2pi boundary.
+  if (edit.kind === 'creature' && edit.orientation !== undefined && 'orientation' in row) {
+    const expectedYaw = normalizeAngle(edit.orientation)
+    const delta = Number(row.orientation) - expectedYaw
+    if (row.orientation == null || !Number.isFinite(delta) || Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) > 1e-5)
+      return `orientation expected ${expectedYaw}, got ${row.orientation}.`
+  }
+  for (const [i, value] of (edit.position ?? []).entries()) {
+    const field = ['position_x', 'position_y', 'position_z'][i]!
+    const stored = Number(row[field])
+    if (row[field] == null || !Number.isFinite(stored) || Math.abs(stored - value) > Math.max(0.001, Math.abs(value) * 1e-7))
+      return `${field} expected ${value}, got ${row[field]}.`
+  }
+  return null
+}
+
 /** A spawn's columns and values for the fields it has. */
 function spawnValues(s: SpawnEdit): [string, unknown][] {
   const out: [string, unknown][] = []
@@ -646,6 +688,8 @@ async function insertSpawn(conn: PoolConnection, s: SpawnEdit): Promise<number> 
     if (s.state === undefined) values.push(['state', 1])
   }
   const [res] = await conn.query<ResultSetHeader>(sql('map.insert_spawn', { table }), [Object.fromEntries(values)])
+  if (res.affectedRows !== 1 || !Number.isSafeInteger(res.insertId) || res.insertId <= 0)
+    throw new Error(`No valid GUID returned for new ${table} ${s.entry}.`)
   return res.insertId
 }
 

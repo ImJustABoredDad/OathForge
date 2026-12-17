@@ -179,6 +179,8 @@ export class MapEditor implements ViewTool {
     moved: boolean
     /** creature_template.scale when a scale drag started. */
     scaleStart?: number
+    /** Direct turn by dragging the selected model, independent of terrain or collision hits. */
+    turnStart?: { x: number; yaw: number }
   } | null = null
   /** What the gizmo does: move along the axes, turn about the up axis, or scale a creature. */
   gizmoMode: 'translate' | 'rotate' | 'scale' = 'translate'
@@ -197,6 +199,11 @@ export class MapEditor implements ViewTool {
   /** >0 inside a recorded step: what it does is part of that step. */
   private recording = 0
   private busy = false
+  private revision = 0
+
+  get editRevision(): number {
+    return this.revision
+  }
 
   constructor(private readonly options: MapEditorOptions) {
     options.view.onGizmoChange = (at, yaw, scale) => this.gizmoMoved(at, yaw, scale)
@@ -682,7 +689,14 @@ export class MapEditor implements ViewTool {
     }
     const hit = view.pickObject(e.clientX, e.clientY)
     if (hit && hit === selected) {
-      this.drag = { kind: e.ctrlKey ? 'turn' : 'move', o: hit, point: -1, moved: false }
+      const rotate = this.gizmoMode === 'rotate' && !e.ctrlKey
+      this.drag = {
+        kind: e.ctrlKey || rotate ? 'turn' : 'move',
+        o: hit,
+        point: -1,
+        moved: false,
+        turnStart: rotate ? { x: e.clientX, yaw: facingOf(hit.matrix) } : undefined
+      }
       // A walking creature goes back to its spawn point, which is what is moved or turned.
       view.freezeCreature(hit)
       return true
@@ -696,6 +710,14 @@ export class MapEditor implements ViewTool {
   move(e: PointerEvent): void {
     const drag = this.drag
     if (!drag?.o || drag.kind === 'gizmo') return
+    if (drag.turnStart) {
+      const dx = e.clientX - drag.turnStart.x
+      if (!drag.moved && Math.abs(dx) < 3) return
+      if (!drag.moved) this.startDragStep('Turned ' + nameOf(drag.o), drag.o)
+      drag.moved = true
+      this.edit(drag.o, { orientation: drag.turnStart.yaw + dx / DEG })
+      return
+    }
     // With the server's collision data the point can be on a building: that's asked of the main process.
     if (!this.view.collision) {
       const at = this.view.groundPoint(e.clientX, e.clientY)
@@ -745,9 +767,12 @@ export class MapEditor implements ViewTool {
   }
 
   click(e: PointerEvent): boolean {
+    if (this.busy) return true
     if (this.placing) {
+      const revision = this.revision
       const template = this.placing
       void this.view.surfacePoint(e.clientX, e.clientY).then((at) => {
+        if (this.busy || revision !== this.revision) return
         if (!at) {
           this.options.setStatus('Click on the ground: spawns are put on the terrain.', 'error')
           return
@@ -761,7 +786,7 @@ export class MapEditor implements ViewTool {
       // A click on a creature still selects it.
       if (this.view.pickObject(e.clientX, e.clientY)) return false
       void this.view.surfacePoint(e.clientX, e.clientY).then((at) => {
-        if (at) this.addPoint(selected, at, this.sharedPath)
+        if (at && !this.busy && this.view.selection === selected) this.addPoint(selected, at, this.sharedPath)
       })
       return true
     }
@@ -788,7 +813,9 @@ export class MapEditor implements ViewTool {
   /** Writes every change (one transaction), then reads the map again. Resolves true when saved. */
   async save(): Promise<boolean> {
     if (this.busy || !this.isDirty()) return !this.busy
+    if (this.drag) return false
     this.busy = true
+    this.revision++
     const view = this.view
     const selected = view.selection
     this.options.setStatus('Saving…')
@@ -801,8 +828,31 @@ export class MapEditor implements ViewTool {
       }
       const result = await window.api.world.saveEdits(edits)
       this.clear()
-      this.options.setStatus('Saved. The world server reads spawns at start-up: restart it to see them in game.', 'ok')
-      await view.reloadObjects()
+      this.options.setStatus('Checking saved spawns...')
+      try {
+        await view.reloadObjects(true)
+        const pending = new Map<string, number>()
+        for (const s of edits.spawns) {
+          const ids = s.kind === 'creature' ? result.creatures : result.gameObjects
+          const guid = s.isNew ? ids[s.guid] : s.guid
+          if (!guid) throw new Error(`Missing GUID for ${s.kind} ${s.entry}.`)
+          pending.set(keyOf(s.kind, guid), s.entry)
+        }
+        for (const o of view.objects) {
+          if (!pending.size) break
+          const key = keyOf(o.kind, o.guid)
+          if (pending.get(key) === o.entry) pending.delete(key)
+        }
+        for (const [key, entry] of pending)
+          throw new Error(`Missing spawn ${key} (entry ${entry}) on map ${edits.map}.`)
+      } catch (err) {
+        this.options.setStatus(
+          `Database committed, but map verification failed: ${errorMessage(err)} Reload before retrying.`,
+          'error'
+        )
+        return false
+      }
+      this.options.setStatus('Saved. Restart the world server to load spawn changes in game.', 'ok')
       if (selected) {
         const ids = selected.kind === 'creature' ? result.creatures : result.gameObjects
         const guid = selected.guid < 0 ? ids[selected.guid] : selected.guid
@@ -833,6 +883,7 @@ export class MapEditor implements ViewTool {
 
   /** Forgets every change (the map was closed or read again). */
   clear(): void {
+    this.revision++
     this.spawns.clear()
     this.deleted.clear()
     this.paths.clear()
@@ -1174,7 +1225,7 @@ export class MapEditor implements ViewTool {
       h(
         'div',
         { class: 'muted map-info-note' },
-        'Gizmo: arrows move it along one axis (T), the ring turns it (R) · or drag it over the ground, Ctrl+drag to face the cursor · a walker goes back to its spawn point while you do'
+        'Gizmo: arrows move it along one axis (T), drag the ring or drag the model sideways to turn it (R) · or drag it over the ground, Ctrl+drag to face the cursor · a walker goes back to its spawn point while you do'
       ),
       h('dl', { class: 'map-edit-fields' }, ...rows.flatMap(([label, el]) => [h('dt', {}, label), h('dd', {}, el)])),
       h('div', { class: 'map-info-actions' }, del)

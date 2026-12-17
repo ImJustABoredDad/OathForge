@@ -114,7 +114,7 @@ const PLUGINS: Omit<CorePlugin, 'name'>[] = [
   },
   {
     id: 'display-ids',
-    description: 'Finds the display of a creature, item, game object or spell visual, with its 3D model.',
+    description: 'Preview creatures, items, armor sets, game objects and spell visuals, and copy their display IDs.',
     pages: [{ id: 'displays', title: 'Display IDs', icon: faEye, render: renderDisplays, group: 'Tools' }],
   }
 ]

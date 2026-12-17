@@ -1,5 +1,7 @@
 import type {
   DisplayDetails,
+  SetCatalog,
+  SetPiece,
   DisplayKind,
   DisplayListItem,
   DisplayUser,
@@ -9,6 +11,7 @@ import type {
 import type { ModelService } from './models'
 import { SpellVisuals } from './spell-visuals'
 import { modelName } from '@shared/text'
+import { buildSetCatalog } from './item-sets'
 
 /**
  * The Display ID Finder's lists: every CreatureDisplayInfo and ItemDisplayInfo record,
@@ -104,6 +107,10 @@ export class DisplayCatalog {
     private readonly dbcPath: () => string
   ) {
     this.spells = new SpellVisuals(models, dbcPath)
+  }
+
+  sets(readItems: (ids: number[]) => Promise<(SetPiece & { setId: number })[]>): Promise<SetCatalog> {
+    return buildSetCatalog(this.models, readItems)
   }
 
   /** Spells (Spell.dbc) using a spell visual. */

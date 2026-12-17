@@ -69,6 +69,8 @@ export const BUILT_IN_QUERIES = {
   WHERE modelid1 = ? OR modelid2 = ? OR modelid3 = ? OR modelid4 = ? ORDER BY entry LIMIT {limit}`,
   'display.gameobject_users':
     'SELECT entry, name FROM gameobject_template WHERE displayId = ? ORDER BY entry LIMIT {limit}',
+  'display.set_items': `SELECT entry, name, displayid, InventoryType, Quality, ItemLevel, itemset
+    FROM item_template WHERE itemset > 0 OR entry IN (?) ORDER BY entry`,
   'display.item_users':
     'SELECT entry, name, Quality FROM item_template WHERE displayid = ? ORDER BY entry LIMIT {limit}',
   'gameobject.count_spawns': 'SELECT COUNT(*) AS n FROM gameobject WHERE id = ?',
@@ -207,6 +209,11 @@ export const BUILT_IN_QUERIES = {
   'map.gameobject_template': 'SELECT entry, name, displayId, size FROM gameobject_template WHERE entry = ?',
   'map.gameobject_template_list':
     'SELECT entry, name, displayId FROM gameobject_template {where} ORDER BY entry {order} LIMIT ? OFFSET ?',
+  // Promote FLOAT coordinates to DOUBLE before MySQL's text protocol rounds them to six significant digits.
+  'map.verify_spawns': `SELECT s.guid, s.id, s.map, s.position_x + 0e0 AS position_x,
+  s.position_y + 0e0 AS position_y, s.position_z + 0e0 AS position_z,
+  s.orientation + 0e0 AS orientation, s.phaseMask, s.spawnMask
+  FROM \`{table}\` s JOIN \`{table}_template\` t ON t.entry = s.id WHERE s.guid IN (?) FOR UPDATE`,
   'map.insert_spawn': 'INSERT INTO `{table}` SET ?',
   'map.insert_waypoints':
     'INSERT INTO waypoint_data (id, point, position_x, position_y, position_z, orientation, delay, move_type) VALUES ?',
@@ -331,8 +338,11 @@ export const BUILT_IN_QUERIES = {
     FROM spell ORDER BY id`,
   'spell.radii': 'SELECT id, radius, radius_per_level, max_radius FROM spellradius ORDER BY id',
   'spell.ranges': 'SELECT id, min_range_hostile, max_range_hostile, name_enus AS name FROM spellrange ORDER BY id',
-  'schema.columns':
-    'SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()',
+  'schema.lock_id': 'SELECT ?? FROM ?? WHERE ?? = ? FOR UPDATE',
+  'schema.change_id': 'UPDATE ?? SET ?? = ? WHERE ?? = ?',
+  'schema.change_script_owner': 'UPDATE smart_scripts SET entryorguid = ? WHERE source_type = ? AND entryorguid = ?',
+  'schema.change_loot_item': 'UPDATE ?? SET Item = ? WHERE Item = ? AND Reference = 0',
+  'schema.columns': 'SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()',
   'table.delete_row': 'DELETE FROM ?? WHERE ?? = ?',
   'table.insert_row': 'INSERT INTO ?? SET ?',
   'table.list': 'SELECT ?? FROM ?? ORDER BY ??',

@@ -272,6 +272,7 @@ export function renderNpcText(root: HTMLElement, tab: OtherTabContext): PageInst
     api: {
       load: (id) => api.load(id),
       save: (record) => api.save(record),
+      changeId: (from, to) => api.changeId(from, to),
       create: (id, name, copyFrom) => api.create(id, name, copyFrom),
       nextEntry: () => api.nextEntry()
     },

@@ -18,7 +18,7 @@ import type { ProfessionRepository } from './dbc/professions'
 import type { SpellRepository } from './dbc/spells'
 import type { DbcDatabase } from './dbc/database'
 import type { DbcExportOptions, DbcImportOptions, ItemSyncOptions } from '@shared/dbc-database'
-import type { DisplayKind, ItemSceneOptions, ItemTooltipRequest } from '@shared/model'
+import type { DisplayKind, OutfitPiece, ItemSceneOptions, ItemTooltipRequest } from '@shared/model'
 import type { DisplayCatalog } from './client/displays'
 import type { DisplayRepository } from './database/displays'
 import { ClientData } from './dbc/client-data'
@@ -186,6 +186,15 @@ export function registerIpc({
     }
   })
 
+  const loadSets = () => displays.sets((ids) => displayUsers.setItems(ids))
+  ipcMain.handle(IpcChannel.displaySets, loadSets)
+  ipcMain.handle(IpcChannel.displayGetSet, async (_e, id: number) => {
+    if (!Number.isSafeInteger(id) || id < 1) return null
+    return (await loadSets()).sets.find((set) => set.entry === id) ?? null
+  })
+  ipcMain.handle(IpcChannel.displayOutfit, (_e, pieces: OutfitPiece[], options: ItemSceneOptions) =>
+    models.outfitScene(pieces, options)
+  )
   ipcMain.handle(IpcChannel.displayList, (_e, kind: DisplayKind) => displays.list(kind))
   ipcMain.handle(IpcChannel.displayDetails, (_e, kind: DisplayKind, id: number) => displays.details(kind, id))
   ipcMain.handle(IpcChannel.displayScene, (_e, kind: DisplayKind, id: number, options: ItemSceneOptions) =>

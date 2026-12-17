@@ -9,6 +9,7 @@ import type {
   ItemSyncOptions,
   ItemSyncStatus
 } from './dbc-database'
+import type { GearSetDraft } from './item/set-maker'
 import type { ItemListItem, ItemRecord, ItemUsage } from './item/tables'
 import type { LookupKind, LookupResult, ResolveResponse } from './lookups'
 import type {
@@ -16,6 +17,9 @@ import type {
   DisplayDetails,
   DisplayKind,
   DisplayListItem,
+  SetCatalog,
+  DisplaySet,
+  OutfitPiece,
   DisplayUser,
   ItemSceneOptions,
   ItemTooltipInfo,
@@ -71,9 +75,18 @@ import type {
  * method of the same name with the same arguments (see main/ipc.ts and the preload).
  */
 export const RECORD_APIS = {
-  creatures: { prefix: 'creature', methods: ['list', 'load', 'save', 'create', 'delete', 'nextEntry', 'usage'] },
-  gameobjects: { prefix: 'gameobject', methods: ['list', 'load', 'save', 'create', 'delete', 'nextEntry', 'usage'] },
-  items: { prefix: 'item', methods: ['list', 'load', 'save', 'create', 'delete', 'nextEntry', 'usage'] },
+  creatures: {
+    prefix: 'creature',
+    methods: ['list', 'load', 'save', 'changeId', 'create', 'delete', 'nextEntry', 'usage']
+  },
+  gameobjects: {
+    prefix: 'gameobject',
+    methods: ['list', 'load', 'save', 'changeId', 'create', 'delete', 'nextEntry', 'usage']
+  },
+  items: {
+    prefix: 'item',
+    methods: ['list', 'load', 'save', 'changeId', 'create', 'createSet', 'delete', 'nextEntry', 'usage']
+  },
   loot: { prefix: 'loot', methods: ['list', 'load', 'save', 'create', 'delete', 'nextEntry', 'usage'] },
   titles: { prefix: 'title', methods: ['list', 'load', 'save', 'create', 'delete', 'nextEntry'] },
   spells: {
@@ -96,10 +109,10 @@ export const RECORD_APIS = {
       'skillSpells'
     ]
   },
-  quests: { prefix: 'quest', methods: ['list', 'load', 'save', 'create', 'delete', 'nextEntry', 'usage'] },
+  quests: { prefix: 'quest', methods: ['list', 'load', 'save', 'changeId', 'create', 'delete', 'nextEntry', 'usage'] },
   npcText: {
     prefix: 'npc-text',
-    methods: ['list', 'load', 'save', 'create', 'delete', 'nextEntry', 'usage', 'broadcastTexts']
+    methods: ['list', 'load', 'save', 'changeId', 'create', 'delete', 'nextEntry', 'usage', 'broadcastTexts']
   },
   npcVendor: { prefix: 'npc-vendor', methods: ['list', 'load', 'save', 'create', 'delete', 'usage'] }
 } as const satisfies { [K in keyof Api]?: { prefix: string; methods: readonly (keyof Api[K])[] } }
@@ -131,6 +144,9 @@ export const IpcChannel = {
   modelTexture: 'model:texture',
   tooltipItem: 'tooltip:item',
   tooltipCreature: 'tooltip:creature',
+  displaySets: 'display:sets',
+  displayGetSet: 'display:get-set',
+  displayOutfit: 'display:outfit',
   displayList: 'display:list',
   displayDetails: 'display:details',
   displayScene: 'display:scene',
@@ -240,6 +256,11 @@ export interface Api {
   }
   /** The Display ID Finder: CreatureDisplayInfo / ItemDisplayInfo records. Only reads. */
   displays: {
+    /** All armor appearances, each with its own Set Viewer ID. */
+    sets(): Promise<SetCatalog>
+    /** Look up a Set Viewer ID. Each piece includes entry, displayId, slot and inventoryType. Unknown IDs return null. */
+    getSet(id: number): Promise<DisplaySet | null>
+    outfit(pieces: OutfitPiece[], options: ItemSceneOptions): Promise<SceneResult>
     list(kind: DisplayKind): Promise<DisplayListItem[]>
     details(kind: DisplayKind, id: number): Promise<DisplayDetails | null>
     /** The display's model; items are shown alone or worn, as their file names suggest. */
@@ -317,6 +338,7 @@ export interface Api {
     load(entry: number): Promise<CreatureRecord | null>
     /** Writes all three tables in one transaction and returns the saved record. */
     save(record: CreatureRecord): Promise<CreatureRecord>
+    changeId(from: number, to: number): Promise<CreatureRecord>
     /** Inserts a new creature, either blank or copied from `copyFrom` (all three tables). */
     create(entry: number, name: string, copyFrom?: number): Promise<CreatureRecord>
     delete(entry: number, deleteSpawns: boolean): Promise<void>
@@ -329,6 +351,7 @@ export interface Api {
     load(entry: number): Promise<GameObjectRecord | null>
     /** Writes both tables in one transaction and returns the saved record. */
     save(record: GameObjectRecord): Promise<GameObjectRecord>
+    changeId(from: number, to: number): Promise<GameObjectRecord>
     /** Inserts a new game object, either blank or copied from `copyFrom` (both tables). */
     create(entry: number, name: string, copyFrom?: number): Promise<GameObjectRecord>
     delete(entry: number, deleteSpawns: boolean): Promise<void>
@@ -340,6 +363,9 @@ export interface Api {
     list(): Promise<ItemListItem[]>
     load(entry: number): Promise<ItemRecord | null>
     save(record: ItemRecord): Promise<ItemRecord>
+    changeId(from: number, to: number): Promise<ItemRecord>
+    /** Creates eight new weighted armor items in one transaction. */
+    createSet(draft: GearSetDraft): Promise<ItemRecord[]>
     /** Inserts a new item, either with default values or copied from `copyFrom`. */
     create(entry: number, name: string, copyFrom?: number): Promise<ItemRecord>
     delete(entry: number): Promise<void>
@@ -415,6 +441,7 @@ export interface Api {
     load(id: number): Promise<QuestRecord | null>
     /** Writes every table of the quest in one transaction. */
     save(record: QuestRecord): Promise<QuestRecord>
+    changeId(from: number, to: number): Promise<QuestRecord>
     /** A new quest titled `name`, or a copy of every table of `copyFrom`. */
     create(id: number, name: string, copyFrom?: number): Promise<QuestRecord>
     /** Deletes the quest from every quest table (with its map markers and translations). */
@@ -429,6 +456,7 @@ export interface Api {
     list(): Promise<NpcTextListItem[]>
     load(id: number): Promise<NpcTextRecord | null>
     save(record: NpcTextRecord): Promise<NpcTextRecord>
+    changeId(from: number, to: number): Promise<NpcTextRecord>
     /** Inserts a row of defaults, or a copy of `copyFrom`. `name` is unused. */
     create(id: number, name: string, copyFrom?: number): Promise<NpcTextRecord>
     /** Deletes the row and its npc_text_locale rows. */

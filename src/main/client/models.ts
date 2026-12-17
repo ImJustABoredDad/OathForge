@@ -1,5 +1,6 @@
 import type {
   ItemSceneOptions,
+  OutfitPiece,
   M2Animation,
   M2Model,
   ModelScene,
@@ -64,6 +65,8 @@ interface CharacterLook {
   facialHair: number
   /** Textures\BakedNpcTextures file with skin, face and armor already drawn in. */
   bake: string
+  /** Player gear has slot-specific textures. NPC displays can contain a complete outfit in one row. */
+  equipped?: 'armor' | 'robe'
   /** ItemDisplayInfo ids. */
   items: Partial<Record<CharacterSlot, number>>
 }
@@ -97,6 +100,19 @@ const ITEM_TEXTURES: { field: number; folder: string; region: Region }[] = [
 
 /** The order armor is drawn onto the skin: later slots cover earlier ones. */
 const LAYER_ORDER: CharacterSlot[] = ['shirt', 'legs', 'boots', 'chest', 'tabard', 'belt', 'wrist', 'gloves']
+
+// Some display rows contain texture names left over from an entirely different outfit.
+// Only the regions belonging to this equipment slot may contribute to the player skin.
+const EQUIPMENT_REGIONS: Partial<Record<CharacterSlot, readonly Region[]>> = {
+  shirt: ['armUpper', 'armLower', 'torsoUpper', 'torsoLower'],
+  chest: ['armUpper', 'armLower', 'torsoUpper', 'torsoLower'],
+  legs: ['legUpper', 'legLower'],
+  boots: ['legLower', 'foot'],
+  belt: ['torsoLower', 'legUpper'],
+  wrist: ['armLower'],
+  gloves: ['armLower', 'hand'],
+  tabard: ['torsoUpper', 'torsoLower']
+}
 
 /** Inventory types shown as a model on their own (weapons, shields, held items, ammo). */
 const STANDALONE_TYPES = new Set([13, 14, 15, 17, 21, 22, 23, 24, 25, 26, 27, 28])
@@ -186,33 +202,47 @@ export class ModelService {
     })
   }
 
+  outfitScene(pieces: OutfitPiece[], options: ItemSceneOptions): SceneResult {
+    return this.guard(() => {
+      const notes: string[] = []
+      const idi = this.table('ItemDisplayInfo.dbc')
+      const items: CharacterLook['items'] = {}
+      for (const { displayId, inventoryType } of pieces) {
+        const slot = WORN_SLOT[inventoryType]
+        if (!slot || !displayId) continue
+        if (idi.row(displayId) === undefined) notes.push('Missing item display ' + displayId + '.')
+        else items[slot] = displayId
+      }
+      if (!Object.keys(items).length) return { unavailable: notes.join(' ') || 'No wearable armor in this set.' }
+      const race = this.table('ChrRaces.dbc')
+      const rr = race.row(options.race)
+      if (rr === undefined) return { unavailable: `Race ${options.race} is not in ChrRaces.dbc.` }
+      const name = race.dbc.string(rr, 11)
+      const sex = options.gender ? 'Female' : 'Male'
+      const path = `Character\\${name}\\${sex}\\${name}${sex}.m2`
+      const look: CharacterLook = {
+        race: options.race,
+        gender: options.gender,
+        skin: 0,
+        face: 0,
+        hairStyle: 1,
+        hairColor: 0,
+        facialHair: 0,
+        bake: '',
+        equipped: pieces.some((p) => p.inventoryType === 20 && p.displayId === items.chest) ? 'robe' : 'armor',
+        items
+      }
+      return this.finish(this.character(look, path, notes), notes)
+    })
+  }
+
   itemScene(displayId: number, inventoryType: number, options: ItemSceneOptions): SceneResult {
     return this.guard(() => {
       const notes: string[] = []
       const idi = this.table('ItemDisplayInfo.dbc')
       const r = idi.row(displayId)
       if (r === undefined) return { unavailable: `Display ${displayId} is not in ItemDisplayInfo.dbc.` }
-      const slot = WORN_SLOT[inventoryType]
-      if (slot) {
-        const race = this.table('ChrRaces.dbc')
-        const rr = race.row(options.race)
-        if (rr === undefined) return { unavailable: `Race ${options.race} is not in ChrRaces.dbc.` }
-        const name = race.dbc.string(rr, 11)
-        const sex = options.gender ? 'Female' : 'Male'
-        const path = `Character\\${name}\\${sex}\\${name}${sex}.m2`
-        const look: CharacterLook = {
-          race: options.race,
-          gender: options.gender,
-          skin: 0,
-          face: 0,
-          hairStyle: 1,
-          hairColor: 0,
-          facialHair: 0,
-          bake: '',
-          items: { [slot]: displayId }
-        }
-        return this.finish(this.character(look, path, notes), notes)
-      }
+      if (WORN_SLOT[inventoryType]) return this.outfitScene([{ displayId, inventoryType }], options)
       const model = idi.dbc.string(r, 1)
       if (!model) {
         return {
@@ -689,11 +719,25 @@ export class ModelService {
       const id = items[slot]
       if (!id) continue
       const r = idi.row(id)!
+      const hasSkirt = slot === 'chest' && (look.equipped === 'robe' || idi.dbc.uint(r, 9) > 0)
       for (const t of ITEM_TEXTURES) {
+        const skirt = hasSkirt && (t.region === 'legUpper' || t.region === 'legLower')
+        if (look.equipped && !skirt && !EQUIPMENT_REGIONS[slot]?.includes(t.region)) continue
         const name = idi.dbc.string(r, t.field)
         if (!name) continue
-        const folder = `Item\\TextureComponents\\${t.folder}\\${name}`
-        const file = [`${folder}_${sex}.blp`, `${folder}_U.blp`, `${folder}.blp`].find((f) => this.files.has(f))
+        const folder = `Item\\TextureComponents\\${t.folder}\\`
+        // Some Ahn'Qiraj robe rows only contain the prefix of the sleeve filename.
+        const robe = /^Robe_AhnQiraj_A_(Purple|Green|Blue)_$/i.exec(name)
+        const bases = [name]
+        if (robe && (t.region === 'armUpper' || t.region === 'armLower')) {
+          bases.push(`Robe_AhnQiraj_A_01${robe[1]}_${t.region === 'armUpper' ? 'Sleeve_AU' : 'AL'}`)
+        }
+        // Some pieces ship with just one body texture. Prefer the requested or shared one.
+        const file = bases
+          .flatMap((base) =>
+            [`_${sex}`, '_U', '', sex === 'F' ? '_M' : '_F'].map((suffix) => `${folder}${base}${suffix}.blp`)
+          )
+          .find((f) => this.files.has(f))
         if (file) draw(file, t.region)
         else notes.push(`Texture ${name} (${t.folder}) not found.`)
       }

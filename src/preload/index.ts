@@ -41,6 +41,9 @@ const api: Api = {
     creatureTooltip: (factionTemplate) => ipcRenderer.invoke(IpcChannel.tooltipCreature, factionTemplate)
   },
   displays: {
+    sets: () => ipcRenderer.invoke(IpcChannel.displaySets),
+    getSet: (id) => ipcRenderer.invoke(IpcChannel.displayGetSet, id),
+    outfit: (pieces, options) => ipcRenderer.invoke(IpcChannel.displayOutfit, pieces, options),
     list: (kind) => ipcRenderer.invoke(IpcChannel.displayList, kind),
     details: (kind, id) => ipcRenderer.invoke(IpcChannel.displayDetails, kind, id),
     scene: (kind, id, options) => ipcRenderer.invoke(IpcChannel.displayScene, kind, id, options),

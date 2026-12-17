@@ -10,6 +10,7 @@ import {
 } from '@shared/gameobject/tables'
 import type { WorldDatabase } from './pool'
 import { pickRow, sanitizeRow, withoutKey } from './rows'
+import { changeId } from './change-id'
 import { sql } from './queries'
 import { assertEntryFree, checkEntry, checkName, copySource, lockRow, readNumber, type Queryable } from './repository'
 import { GAMEOBJECT_QUEST_TABLES } from '@shared/quest/tables'
@@ -23,6 +24,10 @@ import {
 
 /** Reads and writes gameobject_template and gameobject_template_addon. */
 export class GameObjectRepository {
+  changeId(from: number, to: number) {
+    return changeId(this.db, 'gameobject', from, to, (id, conn) => this.load(id, conn))
+  }
+
   constructor(private readonly db: WorldDatabase) {}
 
   /** Every game object, with just what the list shows. The UI filters and sorts it. */

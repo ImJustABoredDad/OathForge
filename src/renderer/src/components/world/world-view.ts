@@ -426,6 +426,7 @@ export class WorldView {
   private pointIndex = -1
   /** Every creature and object of the map (placed or not), for search. */
   private allObjects: MapObject[] = []
+  private objectRequest = 0
   private objectsLoading = false
   /** Following the selected creature: the camera moves as it moves. */
   private following = false
@@ -595,7 +596,11 @@ export class WorldView {
     this.canvas.addEventListener('pointerdown', (e) => {
       const tool = e.button === 0 && !!this.tool?.down(e)
       down = { x: e.clientX, y: e.clientY, button: e.button, tool }
-      if (tool) this.canvas.setPointerCapture(e.pointerId)
+      if (tool) {
+        e.preventDefault()
+        this.canvas.setPointerCapture(e.pointerId)
+        this.canvas.style.cursor = 'grabbing'
+      }
     })
     this.canvas.addEventListener('pointerup', (e) => {
       const start = down
@@ -603,6 +608,8 @@ export class WorldView {
       if (start?.tool) {
         if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId)
         this.tool?.up(e)
+        this.pointer = { x: e.clientX, y: e.clientY }
+        this.pointerDirty = true
         return
       }
       if (!start || start.button !== 0 || e.button !== 0) return
@@ -1216,7 +1223,7 @@ export class WorldView {
   }
 
   /** Reads the map's creatures, objects and paths again (after a save or a discard). */
-  reloadObjects(): Promise<void> {
+  reloadObjects(propagate = false): Promise<void> {
     const map = this.map
     if (!map) return Promise.resolve()
     this.selectObject(null)
@@ -1231,7 +1238,8 @@ export class WorldView {
     this.allObjects = []
     this.named = []
     this.invalidate()
-    return this.loadObjects(map)
+    this.onObjects?.([])
+    return this.loadObjects(map, propagate)
   }
 
   /** Files an object with the tile it stands on, and draws it if that tile is on screen. */
@@ -1401,9 +1409,10 @@ export class WorldView {
   }
 
   private setHovered(o: MapObject | null, x: number, y: number): void {
+    const turn = this.gizmo.mode === 'rotate' && o && o === this.selected
+    this.canvas.style.cursor = this.gizmoHot || turn ? 'grab' : o ? 'pointer' : ''
     if (o === this.hovered && !o) return
     this.hovered = o
-    this.canvas.style.cursor = o ? 'pointer' : ''
     this.updateRings()
     this.invalidate()
     this.onHover?.(o, x, y)
@@ -1505,20 +1514,22 @@ export class WorldView {
    * Reads the map's creatures, game objects and waypoint paths in the background. Objects are
    * placed with their tile as it loads; the ones on no tile (maps without terrain) go in now.
    */
-  private loadObjects(info: WorldMapInfo): Promise<void> {
+  private loadObjects(info: WorldMapInfo, propagate = false): Promise<void> {
+    const request = ++this.objectRequest
     this.objectsLoading = true
     return window.api.world
       .objects(info.id)
       .then((data) => {
-        if (this.map !== info) return
+        if (this.map !== info || request !== this.objectRequest) return
         this.objectsLoading = false
         this.indexObjects(data)
         this.onObjects?.(this.allObjects)
         this.emitStatus(true)
       })
       .catch((err) => {
-        if (this.map !== info) return
+        if (this.map !== info || request !== this.objectRequest) return
         this.objectsLoading = false
+        if (propagate) throw err
         this.onNotice?.(`Couldn’t read creatures and objects: ${errorMessage(err)}`)
       })
   }

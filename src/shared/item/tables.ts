@@ -203,6 +203,19 @@ export interface ItemListItem {
   InventoryType: number
 }
 
+export function itemListItem({ template: t }: ItemRecord): ItemListItem {
+  return {
+    entry: Number(t.entry),
+    name: String(t.name ?? ''),
+    Quality: Number(t.Quality),
+    ItemLevel: Number(t.ItemLevel),
+    RequiredLevel: Number(t.RequiredLevel),
+    class: Number(t.class),
+    subclass: Number(t.subclass),
+    InventoryType: Number(t.InventoryType)
+  }
+}
+
 export interface ItemUsage {
   /** Rows in each *_loot_template that drop this item (only tables with rows are listed). */
   loot: { table: string; rows: number }[]

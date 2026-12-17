@@ -28,7 +28,7 @@ const WORN = new Set([1, 3, 4, 5, 6, 7, 8, 9, 10, 16, 19, 20])
 
 const tooltipInfo = new Map<string, Promise<ItemTooltipInfo | null>>()
 
-function loadTooltipInfo(record: ItemRecord): Promise<ItemTooltipInfo | null> {
+export function loadTooltipInfo(record: ItemRecord): Promise<ItemTooltipInfo | null> {
   const t = record.template
   const spells = [1, 2, 3, 4, 5].map((i) => Number(t[`spellid_${i}`] ?? 0)).filter((id) => id > 0)
   const request = { displayId: Number(t.displayid ?? 0), spells, itemSet: Number(t.itemset ?? 0) }

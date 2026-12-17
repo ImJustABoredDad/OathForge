@@ -13,6 +13,7 @@ import {
 } from '@shared/quest/tables'
 import type { WorldDatabase } from './pool'
 import { pickRow, sanitizeRow, withoutKey } from './rows'
+import { changeId } from './change-id'
 import { sql } from './queries'
 import type { QueryName } from './queries/trinitycore-335'
 import { assertEntryFree, checkEntry, checkName, copySource, lockRow, readNumber, type Queryable } from './repository'
@@ -26,6 +27,10 @@ const GIVER_KEYS = Object.keys(QUEST_GIVER_TABLES) as QuestGiverKey[]
  * (creature_/gameobject_queststarter and _questender). Every write is one transaction.
  */
 export class QuestRepository {
+  changeId(from: number, to: number) {
+    return changeId(this.db, 'quest', from, to, (id, conn) => this.load(id, conn))
+  }
+
   constructor(private readonly db: WorldDatabase) {}
 
   /** Every quest, with just what the list shows. */

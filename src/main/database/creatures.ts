@@ -11,6 +11,7 @@ import {
 } from '@shared/creature/tables'
 import type { WorldDatabase } from './pool'
 import { pickRow, sanitizeRow, withoutKey } from './rows'
+import { changeId } from './change-id'
 import { sql } from './queries'
 import { assertEntryFree, checkEntry, checkName, copySource, lockRow, readNumber, type Queryable } from './repository'
 import { CREATURE_QUEST_TABLES } from '@shared/quest/tables'
@@ -35,6 +36,10 @@ import {
  * creature starts and ends.
  */
 export class CreatureRepository {
+  changeId(from: number, to: number) {
+    return changeId(this.db, 'creature', from, to, (id, conn) => this.load(id, conn))
+  }
+
   constructor(private readonly db: WorldDatabase) {}
 
   /** Every creature, with just what the list shows. The UI filters and sorts it. */

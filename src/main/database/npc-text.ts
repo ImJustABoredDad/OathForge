@@ -10,11 +10,16 @@ import { defaultRow, type Row } from '@shared/schema'
 import type { WorldDatabase } from './pool'
 import { pickRow, sanitizeRow } from './rows'
 import { SingleTableRepository } from './single-table'
+import { changeId } from './change-id'
 import { sql } from './queries'
 import { checkEntry, copySource } from './repository'
 
 /** npc_text. Rows have no name of their own; the list shows their first text. */
 export class NpcTextRepository extends SingleTableRepository<NpcTextListItem> {
+  changeId(from: number, to: number) {
+    return changeId(this.db, 'npcText', from, to, (id, conn) => this.load(id, conn))
+  }
+
   constructor(db: WorldDatabase) {
     super(db, npcText, { listColumns: ['ID'], newRow: {}, nameColumn: 'text0_0', noun: 'NPC text', owner: 'noteworthy' })
   }

@@ -51,6 +51,7 @@ export interface RecordListConfig<L extends ListItem> {
     | 'professionList'
     | 'spellList'
     | 'displayList'
+    | 'setList'
     | 'gameobjectList'
   /** Plural noun for the footer, e.g. "creatures". */
   plural: string

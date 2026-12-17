@@ -8,13 +8,15 @@ import {
   faLandmark,
   faShieldHalved,
   faShuffle,
+  faLayerGroup,
   faWandMagicSparkles
 } from '@fortawesome/free-solid-svg-icons'
-import type { DisplayKind, DisplayListItem, DisplayUser } from '@shared/model'
+import { matchesSet, showSet, WORN } from './set-viewer'
+import type { DisplaySet, SetPiece, DisplayKind, DisplayListItem, DisplayUser } from '@shared/model'
 import { iconCanvas } from '../../components/preview/item-tooltip'
 import { modelViewSettings, PreviewPanel, saveModelViewSettings } from '../../components/preview/preview-panel'
 import { createRecordIndex, type RecordIndex } from '../../components/record/record-index'
-import { createRecordList, entrySort, nameSort, type RecordList } from '../../components/record/record-list'
+import { amountSort, createRecordList, entrySort, nameSort, type RecordList } from '../../components/record/record-list'
 import { createTabs } from '../../components/tabs'
 import { debounce, errorMessage, h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
@@ -26,8 +28,9 @@ import { pageHeader } from '../../components/page-header'
  * searchable, with its model, where it's used, and a Random button. Only reads.
  */
 
+type FinderKind = DisplayKind | 'set'
 const KINDS: {
-  id: DisplayKind
+  id: FinderKind
   label: string
   icon: typeof faDragon
   plural: string
@@ -49,6 +52,14 @@ const KINDS: {
     plural: 'item displays',
     placeholder: 'Search id, model, texture or icon…',
     users: 'Items using it'
+  },
+  {
+    id: 'set',
+    label: 'Set Viewer',
+    icon: faLayerGroup,
+    plural: 'item sets',
+    placeholder: 'Search sets, items, slots or IDs...',
+    users: ''
   },
   {
     id: 'gameobject',
@@ -90,13 +101,11 @@ const RACES: [number, string][] = [
   [11, 'Draenei']
 ]
 
-/** Inventory types shown on a character. */
-const WORN = new Set([1, 3, 4, 5, 6, 7, 8, 9, 10, 16, 19, 20])
 const USERS_LIMIT = 50
 
 // Kept while the app runs, so coming back to the page doesn't read the DBC files again.
 const indexes = new Map<DisplayKind, RecordIndex<DisplayListItem>>()
-function indexFor(kind: DisplayKind): RecordIndex<DisplayListItem> {
+function displayIndex(kind: DisplayKind): RecordIndex<DisplayListItem> {
   let index = indexes.get(kind)
   if (!index) {
     index = createRecordIndex(() => window.api.displays.list(kind))
@@ -106,10 +115,26 @@ function indexFor(kind: DisplayKind): RecordIndex<DisplayListItem> {
 }
 
 export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
-  let kind: DisplayKind = (await window.api.settings.get()).displayFinder.kind
+  let kind: FinderKind = (await window.api.settings.get()).displayFinder.kind
   let list = null as RecordList<DisplayListItem> | null
   let current: DisplayListItem | null = null
   let ticket = 0
+  let sets = new Map<number, DisplaySet>()
+  let outfit: SetPiece[] = []
+  let warning = ''
+  const setIndex = createRecordIndex<DisplayListItem>(async () => {
+    const data = await window.api.displays.sets()
+    sets = new Map(data.sets.map((s) => [s.entry, s]))
+    warning = data.warning ?? ''
+    return data.sets.map((s) => ({
+      entry: s.entry,
+      name: s.name,
+      sub: [s.variant, 'Game set ' + s.sourceSetId].filter(Boolean).join(' / '),
+      label: s.pieces.length + (s.pieces.length === 1 ? ' item' : ' items'),
+      showAs: 1
+    }))
+  })
+  const indexFor = (k: FinderKind) => (k === 'set' ? setIndex : displayIndex(k))
 
   // ── Header ───────────────────────────────────────────────────────
   const randomBtn = h(
@@ -129,7 +154,7 @@ export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
   const status = h('span', { class: 'inline-status' })
   const tabs = createTabs(
     KINDS.map((k) => ({ id: k.id, label: k.label, icon: k.icon })),
-    (id) => void switchKind(id as DisplayKind)
+    (id) => void switchKind(id as FinderKind)
   )
 
   // ── Body ─────────────────────────────────────────────────────────
@@ -190,12 +215,16 @@ export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
     list = createRecordList<DisplayListItem>(
       {
         index: indexFor(kind),
-        settingsKey: 'displayList',
+        settingsKey: kind === 'set' ? 'setList' : 'displayList',
         plural,
         placeholder,
-        sorts: [entrySort('ID'), nameSort(kind === 'spell' ? 'Name' : 'Model')],
+        sorts:
+          kind === 'set'
+            ? [nameSort(), entrySort('ID'), amountSort('count', 'Count', (item) => sets.get(item.entry)!.pieces.length)]
+            : [entrySort('ID'), nameSort(kind === 'spell' ? 'Name' : 'Model')],
         matches: (item, q) =>
           item.name.toLowerCase().includes(q) ||
+          (kind === 'set' && matchesSet(sets.get(item.entry)!, q)) ||
           item.sub.toLowerCase().includes(q) ||
           item.label.toLowerCase().includes(q),
         row: (item) => ({
@@ -210,11 +239,13 @@ export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
       },
       (entry) => select(entry)
     )
+    listSlot.classList.toggle('set-list', kind === 'set')
     listSlot.replaceChildren(list.el)
   }
 
-  async function switchKind(next: DisplayKind): Promise<void> {
+  async function switchKind(next: FinderKind): Promise<void> {
     if (next === kind && list) return
+    ticket++
     kind = next
     tabs.select(kind)
     void window.api.settings.update('displayFinder', { kind }).catch(() => {})
@@ -226,7 +257,7 @@ export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
   // ── Showing one display ──────────────────────────────────────────
   // ── History: every display shown, for Back and Forward ──────────
   const HISTORY_LIMIT = 200
-  const history: { kind: DisplayKind; entry: number }[] = []
+  const history: { kind: FinderKind; entry: number }[] = []
   let position = -1
 
   function updateHistoryButtons(): void {
@@ -250,8 +281,9 @@ export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
     position += step
     updateHistoryButtons()
     if (target.kind !== kind) await switchKind(target.kind)
-    await indexFor(kind).load()
-    select(target.entry, false)
+    const mine = ++ticket
+    await indexFor(target.kind).load()
+    if (mine === ticket && kind === target.kind) select(target.entry, false)
   }
 
   function select(entry: number, record = true): void {
@@ -260,12 +292,35 @@ export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
       .find((i) => i.entry === entry)
     if (!item) return
     if (record) remember(entry)
+    ticket++
+    status.textContent = kind === 'set' ? warning : ''
     current = item
     list?.setActive(entry)
     copyBtn.disabled = false
+    if (kind === 'set') {
+      const set = sets.get(entry)!
+      outfit = set.pieces
+      copyBtn.disabled = !outfit.some((p) => p.displayId)
+      showSet(info, set, copy, openItem)
+      showScene()
+      return
+    }
     if (kind === 'spell') void fillParts(item).then(() => showScene())
     else showScene()
     void showInfo(item)
+  }
+
+  async function openItem(id: number): Promise<void> {
+    const mine = ++ticket
+    const items = indexFor('item')
+    await items.load()
+    if (mine !== ticket) return
+    if (!items.items().some((item) => item.entry === id)) {
+      status.textContent = items.error() || 'Display ' + id + ' is missing from ItemDisplayInfo.dbc.'
+      return
+    }
+    await switchKind('item')
+    select(id)
   }
 
   /** The parts of a spell visual that have models; keeps the chosen part when the new visual has it. */
@@ -281,24 +336,49 @@ export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
   }
 
   function showNothing(): void {
+    const isSet = kind === 'set'
+    info.classList.toggle('set-viewer', isSet)
+    status.textContent = isSet ? warning : ''
+    copyBtn.replaceChildren(fa(faCopy), isSet ? 'Copy display IDs' : 'Copy ID')
+    copyBtn.title = isSet ? 'Copy all available display IDs in list order' : 'Copy the display ID'
     copyBtn.disabled = true
     wearer.hidden = true
     spellControls.hidden = kind !== 'spell'
-    info.replaceChildren(h('div', { class: 'empty-state' }, h('p', {}, 'Pick a display on the left, or press Random.')))
-    void panel.setScene(null, async () => ({ unavailable: '' }), 'Pick a display, or press Random.')
+    info.replaceChildren(
+      h(
+        'div',
+        { class: 'empty-state' },
+        h(
+          'p',
+          {},
+          isSet ? 'Pick a set to see its pieces and display IDs.' : 'Pick a display on the left, or press Random.'
+        )
+      )
+    )
+    void panel.setScene(
+      null,
+      async () => ({ unavailable: '' }),
+      isSet ? 'Pick a set to preview its armor.' : 'Pick a display, or press Random.'
+    )
   }
 
   const showScene = debounce(() => {
     const item = current
     if (!item) return
     const shownKind = kind
-    const worn = shownKind === 'item' && WORN.has(item.showAs)
+    const worn = shownKind === 'set' ? outfit.length > 0 : shownKind === 'item' && WORN.has(item.showAs)
     wearer.hidden = !worn
     spellControls.hidden = shownKind !== 'spell'
     const options = {
       race: Number(race.value),
       gender: Number(gender.value),
       part: partSelect.value || undefined
+    }
+    if (shownKind === 'set') {
+      const pieces = outfit.map(({ displayId, inventoryType }) => ({ displayId, inventoryType }))
+      const key = JSON.stringify([item.entry, options.race, options.gender, pieces])
+      void panel.setScene('set:' + key, () => window.api.displays.outfit(pieces, options))
+      return
     }
     const variant = shownKind === 'spell' ? `${options.part}` : worn ? `${options.race}:${options.gender}` : ''
     void panel.setScene(`${shownKind}:${item.entry}:${variant}`, () =>
@@ -307,6 +387,7 @@ export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
   }, 60)
 
   async function showInfo(item: DisplayListItem): Promise<void> {
+    if (kind === 'set') return
     const mine = ++ticket
     const itemKind = kind
     const usersBox = h('div', { class: 'display-users' }, h('div', { class: 'muted' }, 'Looking up…'))
@@ -398,8 +479,31 @@ export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
   }
   document.addEventListener('keydown', onKey)
 
+  function copy(text: string, description: string): void {
+    void navigator.clipboard.writeText(text).then(
+      () => (status.textContent = 'Copied ' + description + '.'),
+      () => (status.textContent = 'Could not copy.')
+    )
+  }
+
+  const unsubscribe = setIndex.subscribe(() => {
+    if (kind !== 'set' || setIndex.isLoading()) return
+    status.textContent = setIndex.error() ?? warning
+    if (!current || setIndex.error()) return
+    if (sets.has(current.entry)) select(current.entry, false)
+    else {
+      current = null
+      showNothing()
+    }
+  })
+
   copyBtn.addEventListener('click', () => {
     if (!current) return
+    if (kind === 'set') {
+      const ids = outfit.map((p) => p.displayId).filter(Boolean)
+      copy(ids.join(', '), ids.length + ' display IDs')
+      return
+    }
     void navigator.clipboard.writeText(String(current.entry)).then(
       () => (status.textContent = `Copied ${current?.entry}.`),
       () => (status.textContent = 'Couldn’t copy.')
@@ -417,6 +521,7 @@ export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
       document.removeEventListener('keydown', onKey)
       ticket++
       list?.dispose()
+      unsubscribe()
       panel.dispose()
     }
   }

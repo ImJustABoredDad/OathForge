@@ -53,7 +53,9 @@ export function restyleGizmo(controls: TransformControls): void {
   // Rotate: a full thin ring about Y instead of the half arc (it turns to face the camera).
   const rotate = parts.gizmo.rotate
   clear(rotate, (o) => o.name === 'Y')
-  rotate.add(named('Y', new TorusGeometry(0.5, 0.009, 6, 96), lib.yAxis, (g) => g.rotateX(Math.PI / 2)))
+  const ring = new TorusGeometry(0.5, 0.012, 8, 96).rotateX(Math.PI / 2)
+  const tip = new CylinderGeometry(0, 0.045, 0.12, 12).rotateX(Math.PI / 2).translate(0.5, 0, 0)
+  rotate.add(named('Y', mergeGeometries([ring, tip, tip.clone().rotateY(Math.PI)])!, lib.yAxis, (g) => g))
 
   // Scale: one cube in the middle that scales evenly (the creature's size), on a short stem.
   const scale = parts.gizmo.scale
@@ -73,10 +75,11 @@ export function restyleGizmo(controls: TransformControls): void {
   clear(parts.picker.scale, () => true)
   parts.picker.scale.add(named('XYZ', new BoxGeometry(0.24, 0.24, 0.24), lib.active, (g) => g.translate(0, 0.62, 0)))
   clear(parts.helper.scale, (o) => o.name !== 'AXIS')
-  // Drag markers (start/end dots, delta line): gone. The faint axis line while dragging stays.
-  for (const helper of [parts.helper.translate, parts.helper.rotate]) clear(helper, (o) => o.name !== 'AXIS')
-  for (const helper of [parts.helper.translate, parts.helper.rotate])
-    for (const line of helper.children) ((line as Mesh).material as Material & { opacity: number }).opacity = 0.25
+  // The axis line through the turn ring looks like a prohibited symbol on hover.
+  clear(parts.helper.rotate, () => true)
+  clear(parts.helper.translate, (o) => o.name !== 'AXIS')
+  for (const line of parts.helper.translate.children)
+    ((line as Mesh).material as Material & { opacity: number }).opacity = 0.25
 }
 
 /** A shaft from just off the centre to a slim cone tip, along +Y. */
