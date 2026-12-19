@@ -1,7 +1,7 @@
 import { faLink, faPlus, faTrash } from '@fortawesome/free-solid-svg-icons'
 import { lootTemplate } from '@shared/loot/tables'
 import { asNumber, defaultRow, fieldOf, type Row } from '@shared/schema'
-import { openPicker } from '../picker'
+import { openMultiPicker, openPicker } from '../picker'
 import type { EditorContext } from '../record/record-editor'
 import { h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
@@ -34,8 +34,11 @@ export function lootGrid<R extends { rows: Row[] }>(ctx: EditorContext<R>, title
   // Both buttons pick what to add first; cancelling the search adds nothing.
   const addItem = h('button', { class: 'btn' }, fa(faPlus), 'Add Item')
   addItem.addEventListener('click', async () => {
-    const item = await openPicker('lootItem')
-    if (item) addRow({ Item: Number(item.id) })
+    const have = new Set(ctx.draft().rows.map((r) => Number(r.Item)))
+    const items = await openMultiPicker('lootItem', { have: (id) => have.has(Number(id)), noun: 'items' })
+    for (const item of items ?? [])
+      ctx.draft().rows.push({ ...defaultRow(lootTemplate), Entry: ctx.entry(), Item: Number(item.id) })
+    if (items?.length) ctx.rebuild()
   })
   const addReference = h(
     'button',

@@ -3,6 +3,8 @@ import { defaultRow, type Row, type TableDef } from '@shared/schema'
 import { h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
 import { navigate } from '../../lib/navigation'
+import type { LookupKind } from '@shared/lookups'
+import { openMultiPicker } from '../picker'
 import type { EditorContext } from './record-editor'
 
 /**
@@ -25,11 +27,21 @@ export function rowList<R>(
     newRow: () => Row
     /** The page Open goes to, at the id in `column`. */
     opens?: string
+    /** What Add searches for: it opens the pick-many dialog and adds a row for each one ticked (no kind: one blank row). */
+    pick?: LookupKind
   }
 ): HTMLElement {
   const add = h('button', { class: 'btn small' }, fa(faPlus), o.addLabel)
-  add.addEventListener('click', () => {
-    o.rows().push({ ...defaultRow(o.table), ...o.newRow() })
+  add.addEventListener('click', async () => {
+    if (!o.pick) {
+      o.rows().push({ ...defaultRow(o.table), ...o.newRow() })
+      ctx.rebuild()
+      return
+    }
+    const have = new Set(o.rows().map((r) => Number(r[o.column])))
+    const picked = await openMultiPicker(o.pick, { have: (id) => have.has(Number(id)), noun: 'selected' })
+    if (!picked?.length) return
+    for (const p of picked) o.rows().push({ ...defaultRow(o.table), ...o.newRow(), [o.column]: Number(p.id) })
     ctx.rebuild()
   })
   const items = o.rows().map((_, index) => {

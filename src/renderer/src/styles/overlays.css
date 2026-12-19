@@ -78,6 +78,80 @@
   gap: 8px;
 }
 
+.picker-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.picker-tools .sort-group {
+  align-self: flex-start;
+  flex: 0 0 auto;
+}
+
+.picker-narrow {
+  display: flex;
+  gap: 6px;
+}
+
+.picker-narrow > input[type='search'] {
+  flex: 1;
+  min-width: 0;
+}
+
+.picker-facets {
+  display: flex;
+  gap: 6px;
+}
+
+.picker-facets select {
+  flex: 1;
+  min-width: 0;
+}
+
+.picker-range {
+  display: flex;
+  gap: 6px;
+}
+
+.picker-range input {
+  width: 84px;
+}
+
+.picker-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.picker-bar .picker-status {
+  flex: 1;
+  min-width: 0;
+}
+
+.picker-check {
+  flex-shrink: 0;
+  pointer-events: none;
+  margin: 0;
+}
+
+.picker-row.ticked {
+  background: var(--accent-soft);
+}
+
+.picker-row.ticked.active {
+  background: var(--bg-active);
+}
+
+.picker-have {
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-chip);
+  color: var(--text-muted);
+}
+
 .picker-list {
   height: 360px;
   overflow-y: auto;
@@ -92,6 +166,54 @@
   gap: 10px;
   padding: 6px 10px;
   cursor: pointer;
+}
+
+/* Model lookups: a picture of the model at the left of the row. */
+.picker-row.with-thumb {
+  padding: 4px 10px;
+}
+
+/* Rows with an icon (spells). */
+.picker-row.with-icon {
+  padding: 4px 10px;
+}
+
+.picker-icon {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  background: var(--bg-chip);
+  overflow: hidden;
+}
+
+.picker-icon canvas,
+.picker-icon img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.picker-thumb {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  background: var(--bg-chip);
+  overflow: hidden;
+}
+
+.picker-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.picker-thumb-none {
+  color: var(--text-faint);
 }
 
 .picker-row.active {

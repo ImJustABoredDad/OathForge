@@ -11,7 +11,8 @@ import {
 import type { TemplateListItem } from '@shared/world-edit'
 import { debounce, errorMessage, h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
-import { Thumbnails } from './thumbnails'
+import { scrollTopButton } from '../scroll-top'
+import { Thumbnails } from '../model-view/thumbnails'
 
 export type SpawnKind = 'creature' | 'gameobject'
 
@@ -121,7 +122,13 @@ export class SpawnPanel {
           this.sortBtn
         ),
         scroller,
-        h('div', { class: 'map-tray-foot muted' }, this.status, h('span', {}, 'Drag into the world to spawn'))
+        h(
+          'div',
+          { class: 'map-tray-foot muted' },
+          this.status,
+          h('span', {}, 'Drag into the world to spawn'),
+          scrollTopButton(scroller)
+        )
       )
     )
 

@@ -9,7 +9,7 @@ import {
 } from '@shared/npc-vendor/tables'
 import { asNumber, asText, defaultRow, type Row, type Value } from '@shared/schema'
 import { plural } from '@shared/text'
-import { openPicker } from '../../components/picker'
+import { openMultiPicker, openPicker } from '../../components/picker'
 import { dataGrid } from '../../components/record/data-grid'
 import type { EditorContext, EditorIssue } from '../../components/record/record-editor'
 import { amountSort, entrySort, nameSort } from '../../components/record/record-list'
@@ -109,9 +109,10 @@ function itemsTab(ctx: EditorContext<VendorRecord>): Node[] {
       widths: { maxcount: 80, incrtime: 100, ExtendedCost: 280 },
       reorder: true,
       addLabel: 'Add Item',
-      newRow: async () => {
-        const item = await openPicker('item')
-        return item ? { entry, item: Number(item.id) } : null
+      newRows: async () => {
+        const have = new Set(ctx.draft().items.map((r) => Number(r.item)))
+        const items = await openMultiPicker('item', { have: (id) => have.has(Number(id)), noun: 'items' })
+        return items?.map((item) => ({ entry, item: Number(item.id) })) ?? null
       },
       actions: [addList],
       empty: 'Sells nothing yet. Add items, then Save.',

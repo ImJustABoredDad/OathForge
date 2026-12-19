@@ -9,13 +9,16 @@ import {
   faRotate,
   type IconDefinition
 } from '@fortawesome/free-solid-svg-icons'
+import type { Facets } from '@shared/item/facets'
 import type { ListSortSettings } from '@shared/settings'
 import { debounce, h } from '../../lib/dom'
+import { scrollTopButton } from '../scroll-top'
+import { sharedThumbnails, type ThumbKind } from '../model-view/thumbnails'
 import { fa } from '../../lib/icons'
 import type { ListItem, RecordIndex } from './record-index'
 
-/** Height of one row in px; must match .list-row in list.css. */
-const ROW_HEIGHT = 40
+/** Height of one row in px; must match .list-row in list.css. Lists with pictures use `rowHeight`. */
+const DEFAULT_ROW_HEIGHT = 40
 /** Extra rows drawn above and below the visible ones, so fast scrolling doesn't flash. */
 const OVERSCAN = 8
 
@@ -61,6 +64,10 @@ export interface RecordListConfig<L extends ListItem> {
   matches: (item: L, q: string) => boolean
   /** Another filter the page keeps (dropdowns above the list); call `refilter()` when it changes. */
   extraFilter?: (item: L) => boolean
+  /** What each row is, by name: the list then offers type, subtype and slot drop-downs (items). */
+  facets?: (item: L) => Facets
+  /** A picture of the item's 3D model at the left of its row, drawn as the row scrolls into view (the list then uses a taller row); null: nothing to draw. */
+  thumbnail?: (item: L) => { kind: ThumbKind; id: number } | null
   row: (item: L) => RowView
 }
 
@@ -119,6 +126,7 @@ export function createRecordList<L extends ListItem>(
   onSelect: (entry: number) => void
 ): RecordList<L> {
   const { index, sorts } = config
+  const ROW_HEIGHT = config.thumbnail ? 52 : DEFAULT_ROW_HEIGHT
   let query = ''
   let sort: ListSortSettings = { sortBy: sorts[0]!.key, descending: false }
   let view: L[] = []
@@ -133,11 +141,26 @@ export function createRecordList<L extends ListItem>(
     )
     return { def, btn }
   })
+  // Type, subtype and slot: the values the rows have, picked from drop-downs.
+  type Facet = keyof Facets
+  const facetOf = config.facets
+  const facetNames: Record<Facet, string> = { type: 'Any type', subtype: 'Any subtype', slot: 'Any slot' }
+  const facetBoxes = (['type', 'subtype', 'slot'] as Facet[]).map((facet) => {
+    const select = h('select', { title: facetNames[facet].replace('Any ', 'Filter by ') })
+    select.addEventListener('change', () => {
+      if (facet === 'type') fillFacet('subtype')
+      rebuild()
+    })
+    return { facet, select }
+  })
+  const facetRow = h('div', { class: 'list-facets' }, ...facetBoxes.map((b) => b.select))
+  facetRow.hidden = true
   const reloadBtn = h('button', { class: 'icon-btn small', title: 'Reload the list from the database' }, fa(faRotate))
   const spacer = h('div', { class: 'list-spacer' })
   const layer = h('div', { class: 'list-layer' })
   const viewport = h('div', { class: 'list-rows' }, spacer, layer)
-  const footer = h('div', { class: 'list-footer muted' })
+  const footerText = h('span', {})
+  const footer = h('div', { class: 'list-footer muted' }, footerText, scrollTopButton(viewport))
 
   const el = h(
     'aside',
@@ -150,15 +173,53 @@ export function createRecordList<L extends ListItem>(
       h('span', { class: 'spacer' }),
       reloadBtn
     ),
+    facetRow,
     viewport,
     footer
   )
+
+  const chosen = (facet: Facet): string => facetBoxes.find((b) => b.facet === facet)!.select.value
+
+  /** The choices of one drop-down: the values the rows have (subtypes: of the chosen type). */
+  function fillFacet(facet: Facet): void {
+    if (!facetOf) return
+    const select = facetBoxes.find((b) => b.facet === facet)!.select
+    const before = select.value
+    const type = chosen('type')
+    const values = new Set<string>()
+    for (const item of index.items()) {
+      const facets = facetOf(item)
+      if (facet === 'subtype' && type && facets.type !== type) continue
+      const v = facets[facet]
+      if (v) values.add(v)
+    }
+    select.replaceChildren(
+      h('option', { value: '' }, facetNames[facet]),
+      ...[...values].sort(collator.compare).map((v) => h('option', { value: v }, v))
+    )
+    select.value = values.has(before) ? before : ''
+    select.hidden = values.size < 2
+  }
+
+  /** Called when the rows change: the drop-downs offer what the rows have now. */
+  function fillFacets(): void {
+    if (!facetOf) return
+    for (const f of ['type', 'subtype', 'slot'] as Facet[]) fillFacet(f)
+    facetRow.hidden = facetBoxes.every((b) => b.select.hidden)
+  }
 
   // ── Filtering and sorting ────────────────────────────────────────
   function rebuild(): void {
     const q = query.trim().toLowerCase()
     const extra = config.extraFilter
-    const all = extra ? index.items().filter(extra) : index.items()
+    let all = extra ? index.items().filter(extra) : index.items()
+    if (facetOf && facetBoxes.some((b) => b.select.value)) {
+      const wanted = facetBoxes.filter((b) => b.select.value)
+      all = all.filter((item) => {
+        const facets = facetOf(item)
+        return wanted.every((b) => facets[b.facet] === b.select.value)
+      })
+    }
     const isNumber = /^\d+$/.test(q)
     const rows = q
       ? all.filter((item) => (isNumber && String(item.entry).startsWith(q)) || config.matches(item, q))
@@ -200,11 +261,11 @@ export function createRecordList<L extends ListItem>(
     const loading = index.isLoading()
     const error = index.error()
     reloadBtn.classList.toggle('spinning', loading)
-    if (error) footer.textContent = error
-    else if (loading && total === 0) footer.textContent = `Loading ${config.plural}…`
+    if (error) footerText.textContent = error
+    else if (loading && total === 0) footerText.textContent = `Loading ${config.plural}…`
     else if (query.trim())
-      footer.textContent = `${view.length.toLocaleString()} of ${total.toLocaleString()} ${config.plural}`
-    else footer.textContent = `${total.toLocaleString()} ${config.plural}`
+      footerText.textContent = `${view.length.toLocaleString()} of ${total.toLocaleString()} ${config.plural}`
+    else footerText.textContent = `${total.toLocaleString()} ${config.plural}`
   }
 
   let frame = 0
@@ -222,15 +283,62 @@ export function createRecordList<L extends ListItem>(
     const last = Math.min(view.length, Math.ceil((viewport.scrollTop + viewport.clientHeight) / ROW_HEIGHT) + OVERSCAN)
     layer.style.transform = `translateY(${first * ROW_HEIGHT}px)`
     const rows: HTMLElement[] = []
+    shownThumbs.clear()
     for (let i = first; i < last; i++) rows.push(renderRow(view[i]!))
     layer.replaceChildren(...rows)
+  }
+
+  /** The picture slots of the rows drawn now, by picture: the ones a finished drawing is put into. */
+  const shownThumbs = new Map<string, HTMLElement>()
+
+  function fillThumb(slot: HTMLElement, url: string | null): void {
+    slot.replaceChildren(
+      url
+        ? h('img', { src: url, alt: '', draggable: 'false' })
+        : h('span', { class: 'list-thumb-none', title: 'No model the client can show' }, '–')
+    )
+  }
+
+  /** The row's picture: the one already drawn, or asked for (the newest rows first, off-screen ones skipped). */
+  function thumbSlot(item: L): HTMLElement | null {
+    if (!config.thumbnail) return null
+    const wanted = config.thumbnail(item)
+    const slot = h('span', { class: 'list-thumb' })
+    if (!wanted) {
+      fillThumb(slot, null)
+      return slot
+    }
+    const key = `${wanted.kind}:${wanted.id}`
+    const thumbs = sharedThumbnails()
+    const cached = thumbs.cached(wanted.kind, wanted.id)
+    if (cached !== undefined) {
+      fillThumb(slot, cached)
+      return slot
+    }
+    shownThumbs.set(key, slot)
+    const ask = (): void => {
+      void thumbs
+        .get(wanted.kind, wanted.id, () => shownThumbs.has(key))
+        .then((url) => {
+          if (url === undefined) {
+            // Scrolled away while it waited: asked again if the row is on screen again.
+            if (shownThumbs.has(key)) ask()
+            return
+          }
+          const current = shownThumbs.get(key)
+          if (current) fillThumb(current, url)
+        })
+    }
+    ask()
+    return slot
   }
 
   function renderRow(item: L): HTMLElement {
     const v = config.row(item)
     const el = h(
       'button',
-      { class: `list-row${item.entry === active ? ' active' : ''}`, tabindex: '-1' },
+      { class: `list-row${item.entry === active ? ' active' : ''}`, tabindex: '-1', style: `height:${ROW_HEIGHT}px` },
+      thumbSlot(item),
       h('span', { class: 'list-entry' }, String(item.entry)),
       h(
         'span',
@@ -280,7 +388,10 @@ export function createRecordList<L extends ListItem>(
   const resize = new ResizeObserver(scheduleRows)
   resize.observe(viewport)
   reloadBtn.addEventListener('click', () => void index.load(true))
-  const unsubscribe = index.subscribe(rebuild)
+  const unsubscribe = index.subscribe(() => {
+    fillFacets()
+    rebuild()
+  })
 
   const settingsKey = config.settingsKey
   if (settingsKey)
@@ -291,6 +402,7 @@ export function createRecordList<L extends ListItem>(
         rebuild()
       }
     })
+  fillFacets()
   rebuild()
   void index.load()
 

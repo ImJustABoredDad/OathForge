@@ -1,7 +1,7 @@
 /* Searchable record list on the left of an editor page (pages/creatures/list.ts). */
 
 .list {
-  width: 320px;
+  width: 380px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -36,8 +36,25 @@
   border-bottom: 1px solid var(--border);
 }
 
+/* Type, subtype and slot drop-downs (items). */
+.list-facets {
+  display: flex;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.list-facets select {
+  flex: 1;
+  min-width: 0;
+  padding-left: 6px;
+  padding-right: 2px;
+}
+
 .sort-group {
   display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
@@ -47,8 +64,14 @@
   height: 26px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 10px;
+  flex: 1 1 auto;
+  justify-content: center;
+  min-width: 0;
+  gap: 4px;
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border: none;
   border-right: 1px solid var(--border);
   background: transparent;
@@ -129,6 +152,28 @@
   box-shadow: inset 2px 0 0 var(--accent-hover);
 }
 
+.list-thumb {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  background: var(--bg-chip);
+  overflow: hidden;
+}
+
+.list-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.list-thumb-none {
+  color: var(--text-faint);
+}
+
 .list-entry {
   width: 48px;
   flex-shrink: 0;
@@ -170,7 +215,11 @@
 }
 
 .list-footer {
-  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 33px;
+  padding: 4px 10px;
   border-top: 1px solid var(--border);
   font-size: 11.5px;
 }
@@ -203,4 +252,15 @@
 .quality-6,
 .quality-7 {
   color: #e6cc80;
+}
+
+/* "Back to the top" button in a list's footer (components/scroll-top.ts). */
+.scroll-top {
+  margin-left: auto;
+  flex-shrink: 0;
+  visibility: hidden;
+}
+
+.scroll-top.shown {
+  visibility: visible;
 }

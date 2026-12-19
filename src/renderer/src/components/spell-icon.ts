@@ -73,7 +73,7 @@ export function spellIconPicker(
     const q = filter.value.trim().toLowerCase()
     const rows = items.filter((i) => !q || i.name.toLowerCase().includes(q) || String(i.id).startsWith(q))
     grid.replaceChildren(
-      ...rows.slice(0, 600).map((icon) => {
+      ...rows.map((icon) => {
         const canvas = h('canvas', { width: '40', height: '40' })
         canvas.dataset.id = String(icon.id)
         observer.observe(canvas)
@@ -91,9 +91,7 @@ export function spellIconPicker(
       })
     )
     info.textContent = items.length
-      ? rows.length > 600
-        ? `Showing 600 of ${rows.length.toLocaleString()} icons: filter to narrow them.`
-        : `${rows.length.toLocaleString()} icons`
+      ? `${rows.length.toLocaleString()} icons`
       : 'There is no SpellIcon table in the DBC database: import SpellIcon.dbc on the DBC page.'
   }
   filter.addEventListener('input', draw)

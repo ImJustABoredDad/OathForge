@@ -68,9 +68,11 @@ function guessItemType(
   icon: string,
   robe: boolean
 ): number {
+  // Shoulders are two models (left and right). Other displays with a second model (thrown weapons: the same
+  // model twice) are weapons.
+  if (/shoulder/i.test(model) || /shoulder/i.test(model2)) return 3
   if (model) {
     if (/^helm/i.test(model)) return 1
-    if (/shoulder/i.test(model) || model2) return 3
     if (/^(shield|buckler)/i.test(model)) return 14
     if (/^(misc|offhand|book|lantern|orb)/i.test(model)) return 23
     return 21

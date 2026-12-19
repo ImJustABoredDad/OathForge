@@ -16,9 +16,6 @@ import {
   type DbcView
 } from './shared'
 
-/** Rows drawn at once in the list; filter to find the rest. */
-const SHOWN_ROWS = 500
-
 /**
  * DBC page, Items tab: puts every item_template item into Item.dbc (the item table of the DBC
  * database) and exports just Item.dbc. Items missing from the client's Item.dbc show a red "?".
@@ -200,18 +197,11 @@ export async function renderItemSync(view: DbcView): Promise<PageInstance> {
     const diffs = s && !s.problem ? s.diffs : []
     const q = filter.trim().toLowerCase()
     const matching = q ? diffs.filter((d) => String(d.id) === q || d.name.toLowerCase().includes(q)) : diffs
-    const shown = matching.slice(0, SHOWN_ROWS)
     const total = s ? s.missing + s.different : 0
-    listNote.textContent = !s
-      ? ''
-      : q
-        ? `${matching.length.toLocaleString()} match`
-        : shown.length < total
-          ? `${shown.length.toLocaleString()} of ${total.toLocaleString()} shown; filter to find others`
-          : plural(total, 'item')
+    listNote.textContent = !s ? '' : q ? `${matching.length.toLocaleString()} match` : plural(total, 'item')
     listPanel.hidden = !s || !!s.problem || total === 0
     tbody.replaceChildren(
-      ...shown.map((d) =>
+      ...matching.map((d) =>
         h(
           'tr',
           {},

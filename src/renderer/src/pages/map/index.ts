@@ -52,8 +52,6 @@ import { plural } from '@shared/text'
 const DEFAULT_MAP = 1
 const VIEW_DISTANCES = [500, 1000, 1500, 2000, 3000, 4000]
 const INSTANCE_TYPES = ['', 'Dungeon', 'Raid', 'Battleground', 'Arena']
-/** Search results shown at once. */
-const FIND_LIMIT = 60
 
 const CONTROLS: [string, string][] = [
   ['W / S', 'Fly forward / back (where you look)'],
@@ -934,7 +932,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
       if (rank >= 0) matches.push({ o, rank, d: distance(o) })
     }
     matches.sort((a, b) => a.rank - b.rank || a.d - b.d)
-    found = matches.slice(0, FIND_LIMIT).map((m) => m.o)
+    found = matches.map((m) => m.o)
     active = found.length ? 0 : -1
     const rows = found.map((o, i) => {
       const row = h(
@@ -950,10 +948,8 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
       row.addEventListener('click', () => pick(i))
       return row
     })
-    const more = matches.length - found.length
     findResults.replaceChildren(
-      ...(rows.length ? rows : [h('div', { class: 'map-find-empty muted' }, 'Nothing on this map matches.')]),
-      ...(more > 0 ? [h('div', { class: 'map-find-empty muted' }, `${more} more: type more of the name.`)] : [])
+      ...(rows.length ? rows : [h('div', { class: 'map-find-empty muted' }, 'Nothing on this map matches.')])
     )
     findResults.hidden = false
     markActive()

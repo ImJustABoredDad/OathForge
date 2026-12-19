@@ -22,11 +22,15 @@ import { debounce, errorMessage, h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
 import type { PageInstance } from '../index'
 import { pageHeader } from '../../components/page-header'
+import type { ThumbKind } from '../../components/model-view/thumbnails'
 
 /**
  * Display ID Finder: every CreatureDisplayInfo / ItemDisplayInfo record from the DBC files,
  * searchable, with its model, where it's used, and a Random button. Only reads.
  */
+
+/** The tabs whose rows get a picture of the model. */
+const modelKinds = new Set<FinderKind>(['creature', 'item', 'gameobject', 'wmo'])
 
 type FinderKind = DisplayKind | 'set'
 const KINDS: {
@@ -100,8 +104,6 @@ const RACES: [number, string][] = [
   [10, 'Blood Elf'],
   [11, 'Draenei']
 ]
-
-const USERS_LIMIT = 50
 
 // Kept while the app runs, so coming back to the page doesn't read the DBC files again.
 const indexes = new Map<DisplayKind, RecordIndex<DisplayListItem>>()
@@ -222,6 +224,10 @@ export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
           kind === 'set'
             ? [nameSort(), entrySort('ID'), amountSort('count', 'Count', (item) => sets.get(item.entry)!.pieces.length)]
             : [entrySort('ID'), nameSort(kind === 'spell' ? 'Name' : 'Model')],
+        facets: (item) => item.facets ?? {},
+        thumbnail: modelKinds.has(kind)
+          ? (item) => (item.showAs ? { kind: kind as ThumbKind, id: item.entry } : null)
+          : undefined,
         matches: (item, q) =>
           item.name.toLowerCase().includes(q) ||
           (kind === 'set' && matchesSet(sets.get(item.entry)!, q)) ||
@@ -431,18 +437,14 @@ export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
 
   function renderUsers(users: DisplayUser[]): HTMLElement[] {
     if (!users.length) return [h('div', { class: 'muted' }, 'None in the world database.')]
-    const rows = users
-      .slice(0, USERS_LIMIT)
-      .map((u) =>
-        h(
-          'div',
-          { class: 'display-user' },
-          h('span', { class: 'list-entry' }, String(u.entry)),
-          h('span', { class: u.quality !== undefined ? `quality-${u.quality}` : '' }, u.name || '(no name)')
-        )
+    const rows = users.map((u) =>
+      h(
+        'div',
+        { class: 'display-user' },
+        h('span', { class: 'list-entry' }, String(u.entry)),
+        h('span', { class: u.quality !== undefined ? `quality-${u.quality}` : '' }, u.name || '(no name)')
       )
-    if (users.length > USERS_LIMIT)
-      rows.push(h('div', { class: 'muted' }, `More than ${USERS_LIMIT}; showing the first.`))
+    )
     return rows
   }
 

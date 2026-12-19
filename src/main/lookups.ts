@@ -1,20 +1,24 @@
 import type { RowDataPacket } from 'mysql2/promise'
 import { LOOKUP_TITLES, type LookupKind, type LookupResult, type Resolved, type ResolveResponse } from '@shared/lookups'
-import { escapeLike } from './database/sql'
+import { escapeLike, withoutLimit } from './database/sql'
 import type { WorldDatabase } from './database/pool'
 import { ClientDataUnavailable, type ClientData, type NamedMap } from './dbc/client-data'
 import { sql } from './database/queries'
 import { plural } from '@shared/text'
+import { itemFacets } from '@shared/item/facets'
 import { GAMEOBJECT_TYPE_QUESTGIVER, NPC_FLAG_QUESTGIVER } from '@shared/quest/tables'
 
-const SEARCH_LIMIT = 100
+/** The columns the item pickers filter by (type, subtype, slot). */
+const ITEM_TYPE_COLUMNS = '`class` AS itemClass, `subclass` AS itemSubclass, `InventoryType` AS itemSlot'
 
 /** Kinds named by a column of a world table. */
-const NAMED_TABLES: Partial<Record<LookupKind, { table: string; id: string; name: string; detail?: string }>> = {
+const NAMED_TABLES: Partial<
+  Record<LookupKind, { table: string; id: string; name: string; detail?: string; extra?: string }>
+> = {
   creature: { table: 'creature_template', id: 'entry', name: 'name', detail: 'subname' },
   gameobject: { table: 'gameobject_template', id: 'entry', name: 'name' },
-  item: { table: 'item_template', id: 'entry', name: 'name' },
-  lootItem: { table: 'item_template', id: 'entry', name: 'name' },
+  item: { table: 'item_template', id: 'entry', name: 'name', extra: ITEM_TYPE_COLUMNS },
+  lootItem: { table: 'item_template', id: 'entry', name: 'name', extra: ITEM_TYPE_COLUMNS },
   quest: { table: 'quest_template', id: 'ID', name: 'LogTitle' },
   questGiverCreature: { table: 'creature_template', id: 'entry', name: 'name', detail: 'subname' },
   questGiverObject: { table: 'gameobject_template', id: 'entry', name: 'name' },
@@ -140,15 +144,16 @@ export class Lookups {
 
     const named = NAMED_TABLES[kind]
     if (named) {
-      const detail = named.detail ? `, ${named.detail} AS detail` : ''
+      const detail = (named.detail ? `, ${named.detail} AS detail` : '') + (named.extra ? `, ${named.extra}` : '')
       const rows = await this.query(
-        sql(isNumber ? 'lookup.search_names_or_id' : 'lookup.search_names', { ...named, detail }),
-        isNumber ? [Number(q), like, Number(q), q, SEARCH_LIMIT] : [like, q, SEARCH_LIMIT]
+        withoutLimit(sql(isNumber ? 'lookup.search_names_or_id' : 'lookup.search_names', { ...named, detail })),
+        isNumber ? [Number(q), like, Number(q), q] : [like, q]
       )
       const results: LookupResult[] = rows.map((r) => ({
         id: r.id,
         label: shorten(String(r.name ?? '')),
-        detail: r.detail ?? undefined
+        detail: r.detail ?? undefined,
+        facets: named.extra ? itemFacets(Number(r.itemClass), Number(r.itemSubclass), Number(r.itemSlot)) : undefined
       }))
       if (kind === 'item' && isNumber && !results.some((r) => r.id === Number(q))) {
         // An id typed in that only exists in the client (Item.dbc).
@@ -160,26 +165,30 @@ export class Lookups {
 
     const script = SCRIPT_TABLES[kind]
     if (script) {
-      const rows = await this.query(sql('lookup.search_scripts', { script }), [like, SEARCH_LIMIT])
+      const rows = await this.query(withoutLimit(sql('lookup.search_scripts', { script })), [like])
       return rows.map((r) => ({ id: r.ScriptName, label: r.ScriptName, detail: `Used ${plural(r.n, 'time')}` }))
     }
 
     if (kind === 'gossipMenu') {
-      const rows = await this.query(sql('lookup.search_gossip_menus'), [`${escapeLike(q)}%`, like, SEARCH_LIMIT])
+      const rows = await this.query(withoutLimit(sql('lookup.search_gossip_menus')), [`${escapeLike(q)}%`, like])
       return rows.map((r) => ({ id: r.MenuID, label: r.text || `Menu ${r.MenuID}`, detail: plural(r.n, 'option') }))
     }
 
     const counted = COUNTED_TABLES[kind]
     if (counted && (kind === 'waypointPath' || kind === 'referenceLoot')) {
       // Searchable by id: ids starting with what was typed.
-      const rows = await this.query(sql('lookup.search_counted', { id: counted.id, table: counted.table }), [
-        `${escapeLike(q)}%`,
-        SEARCH_LIMIT
-      ])
+      const rows = await this.query(
+        withoutLimit(sql('lookup.search_counted', { id: counted.id, table: counted.table })),
+        [`${escapeLike(q)}%`]
+      )
       return rows.map((r) => ({ id: r.id, label: `${LOOKUP_TITLES[kind]} ${r.id}`, detail: plural(r.n, counted.word) }))
     }
 
-    if (kind in this.dbc) return searchMap(this.dbc[kind as DbcKind](), q)
+    if (kind in this.dbc) {
+      const found = searchMap(this.dbc[kind as DbcKind](), q)
+      if (kind === 'itemDisplay') await this.addItemTypes(found)
+      return found
+    }
     return []
   }
 
@@ -269,6 +278,26 @@ export class Lookups {
     return rows
   }
 
+  /** Gives item displays the type of the items that use them (the one most items share, when it differs). */
+  private async addItemTypes(results: LookupResult[]): Promise<void> {
+    const best = new Map<number, { n: number; row: RowDataPacket }>()
+    let rows: RowDataPacket[]
+    try {
+      rows = await this.query(sql('lookup.item_display_types'), [])
+    } catch {
+      return // The displays are still listed, just not by type.
+    }
+    for (const row of rows) {
+      const id = Number(row.id)
+      const n = Number(row.n)
+      if (n > (best.get(id)?.n ?? 0)) best.set(id, { n, row })
+    }
+    for (const result of results) {
+      const row = best.get(Number(result.id))?.row
+      if (row) result.facets = itemFacets(Number(row.class), Number(row.subclass), Number(row.slot))
+    }
+  }
+
   private async counts(table: string, column: string, ids: number[]): Promise<Map<number, number>> {
     const rows = await this.query(sql('lookup.count_uses', { column, table }), [ids])
     return new Map(rows.map((r) => [Number(r.id), Number(r.n)]))
@@ -281,12 +310,11 @@ function searchMap(map: NamedMap, q: string): LookupResult[] {
   const isNumber = /^\d+$/.test(q)
   const results: LookupResult[] = []
   const exact = isNumber ? map.get(Number(q)) : undefined
-  if (exact) results.push({ id: Number(q), label: exact.label, detail: exact.detail })
+  if (exact) results.push({ id: Number(q), label: exact.label, detail: exact.detail, icon: exact.icon })
   for (const [id, entry] of map) {
-    if (results.length >= SEARCH_LIMIT) break
     if (exact && id === Number(q)) continue
     if (!needle || entry.label.toLowerCase().includes(needle) || (isNumber && String(id).startsWith(q)))
-      results.push({ id, label: entry.label, detail: entry.detail })
+      results.push({ id, label: entry.label, detail: entry.detail, icon: entry.icon })
   }
   return results
 }

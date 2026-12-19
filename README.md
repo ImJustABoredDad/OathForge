@@ -1,24 +1,26 @@
 # Oath Forge
 
-An editor for a TrinityCore 3.3.5 server: database editing now, a 3D world view later.
+An editor for a TrinityCore 3.3.5 server: the world database's tables, the client's DBC files, and a 3D map editor for placing creatures, game objects and waypoints.
 
 Electron + TypeScript, built with electron-vite. Dark and light themes, with an orange accent colour you can change.
 
 ## Commands
 
-| Command             | What it does                                                                                                                                                          |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Build.bat`         | Type checks, builds and packages the exe into `build\Oath Forge-<version>_<date>_<time>\` (a new folder per build); `Build.bat "D:\Some\Folder"` builds there instead |
-| `npm run dev`       | Runs the app from source with hot reload (no exe)                                                                                                                     |
-| `npm run build`     | Compiles the app into `out/` (`Build.bat` does this for you)                                                                                                          |
-| `npm run typecheck` | Checks every TypeScript file for type errors                                                                                                                          |
-| `npm run format`    | Formats all files with Prettier                                                                                                                                       |
+| Command                          | What it does                                                                                                                                                          |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Build.bat`                      | Type checks, builds and packages the exe into `build\Oath Forge-<version>_<date>_<time>\` (a new folder per build); `Build.bat "D:\Some\Folder"` builds there instead |
+| `npm run dev`                    | Runs the app from source with hot reload (no exe)                                                                                                                     |
+| `npm run build`                  | Compiles the app into `out/` (`Build.bat` does this for you)                                                                                                          |
+| `npm run typecheck`              | Checks every TypeScript file for type errors                                                                                                                          |
+| `npm run format`                 | Formats all files with Prettier                                                                                                                                       |
+| `npm run format:check`           | Reports files Prettier would change, without changing them                                                                                                            |
+| `node scripts/check-storage.mjs` | Regression checks of Change ID, map spawn saving and Set Maker against an in-memory database (Node 24, from the project folder; touches no MySQL server)              |
 
-`npm run dev` runs the app from source with hot reload; `Build.bat` makes the packaged exe. The API explorer website lives outside this project, in `D:\TrinityCore\Tools\Docs`; `node build-docs.mjs` there regenerates it from this source.
+`npm run dev` runs the app from source with hot reload; `Build.bat` makes the packaged exe. The API explorer website is its own repository next to this one (`D:\OathForge\Docs`); `node build-docs.mjs` there regenerates it from this source (it looks for the project in `..\Source`, or takes its folder as an argument).
 
 ## Pages
 
-The sidebar has the **Editor** on its own at the top (the app opens on it), then **Client** (DBC: the client's files, and the editors built on them: Spells, Skills, Titles), **Database** (Items, Creatures, Game Objects, Quests, Loot, Noteworthy: the world database's editors) and **Tools** (Display IDs: a page that finds things across tables and files rather than editing one table). Loot Boxes and Chests are plugins that come with Oath Forge (see Plugins) and show up under **Plugins** while they are on. Settings is pinned at the bottom.
+The sidebar has the **Editor** on its own at the top (the app opens on it), then **Client** (DBC: the client's files, and the editors built on them: Spells, Skills, Titles), **Database** (Items, Creatures, Game Objects, Quests, Loot, Noteworthy: the world database's editors) and **Tools** (Display IDs: a page that finds things across tables and files rather than editing one table). Plugins in the Plugins folder (Loot Boxes, Chests and AI Integration, kept in their own repository: see Plugins) show up under **Plugins** while they are on. **Launch WoW**, Plugins and Settings are pinned at the bottom; Launch WoW starts Wow.exe from the client folder set in Settings (and says why when it can't).
 
 Creatures, Items and Game Objects work the same way (`src/renderer/src/components/record/`):
 
@@ -27,7 +29,8 @@ Creatures, Items and Game Objects work the same way (`src/renderer/src/component
 - Sort buttons; click the active sort again to reverse it. The choice is saved in settings.json.
 - Tabs show a dot when they have changes (amber) or problems (red). Every field shows its column name. Ids that point elsewhere show what they point to and have a search button.
 - Problems are listed above the tabs; click one to jump to the field. Errors block saving, warnings don't.
-- New, Duplicate, Delete, Revert, Save (Ctrl+S). The database is only written when one of these is pressed.
+- New, Duplicate, Delete, Revert, Save (Ctrl+S), Change ID. The database is only written when one of these is pressed.
+- **Change ID** (Creatures, Items, Game Objects, Quests, NPC text) renumbers the saved record at once, in one transaction, together with the world database rows that point at it through a known column: spawns, addons, translations, equipment, loot, quest givers and rewards, vendors, gossip, SmartAI and the like. Spawn GUIDs and loot ids of their own stay as they are. It refuses an ID that is taken and asks for unsaved edits to be saved or reverted first. Scripts, custom tables, character data and client files aren't changed; reload other open editors before saving them.
 
 ### Editor (the map)
 
@@ -62,11 +65,16 @@ The page the app opens on (internal id `map`). A whole map from the client's arc
   - **Hover and select**: the cursor shows what's under it (a ring and a tooltip). A click selects it, a double click also flies to it. **Ctrl+F** finds a creature or object on the map by name, entry or GUID, nearest first; Enter flies to it.
   - **The panel** (right of the view) shows the spawn (GUID, position, facing in radians, respawn, phase and spawn masks, state), the template (entry, level, rank, faction, NPC flags, display, model, scale or type and size) and movement (type, wander distance, walk and run speed), each read from the database when selected. Click a value to copy it. **Fly To** (F), **Follow** (the camera moves along with it), **Template** (opens it in the Creatures or Game Objects editor), **.go** (copies a `.go xyz` to the spawn). Sections fold, and stay folded.
   - **Waypoints**: the selected creature's path is drawn with its point numbers. The panel says what it's doing (walking to point 5, waiting 3.2 s…) and marks that point in the table; hovering a row marks the point in the view, clicking it flies there. Escape or × clears the selection.
-  - **Layers** (header) toggles creatures, game objects, names, models, WMOs, water, lighting, shadows and fog, and sets the view distance. Nothing is written to the database.
+  - **Layers** (header) toggles creatures, game objects, waypoint paths, names, game events, models, WMOs, water, lighting, shadows and fog, and sets the view distance. Nothing is written to the database.
+  - **Phase** (header): only creatures and objects whose `phaseMask` has the chosen bit are drawn, and new spawns go in that phase. The list holds phase 1, every phase a spawn of the map is in, and All; the page opens on phase 1.
+  - **Game events** (calendar layer button): only the spawns of the game events running now are drawn, as in game, worked out as GameEventMgr does (holiday dates from Holidays.dbc, or `holiday_dates`). Events a GM started or stopped by hand aren't known. The button's tooltip lists the running events; off shows the world as with no event running.
   - Cost: each creature display (model plus its skins) is its own instanced draw. In Stormwind, about 1450 draw calls and 55 fps with everything on (was 2600 and 38 before batches were merged and the reach set).
 - **Editing**: the toolbar on the left of the view picks the mode. **Select** (1) is looking only, everything moves. **Creatures** (2) and **Game objects** (3) pick and edit only that kind; creatures keep walking and wandering, except the one being dragged or turned, which stands at its spawn point until it is let go.
   - **Spawn** (+ in the toolbar, or N): pick a template, then each click on the ground puts one down facing the camera; Esc stops. New spawns get the column defaults (respawn 120 s for creatures, 300 s for objects, phase and spawn mask 1); objects start as `.gobject add` makes them (ready, animprogress 255).
   - **Gizmo**: the selected spawn (or the marked waypoint) gets three.js axis arrows: drag an arrow to move along that axis only (green is height), a square to move on its plane. **R** switches to a turning ring for the spawn or marked waypoint. You can also drag the selected model sideways to turn the spawn in place. **T** returns to the arrows; the toolbar has both. Moving keeps the model where it is in the scene (no reload, no blink).
+  - **Scale** (the third gizmo tool): drag the cube to resize a creature. It sets `creature_template.scale`, so every spawn of that entry grows or shrinks with it; game objects can't be scaled per spawn.
+  - **Entity tray** (left of the view; it folds away and can be made wider): every creature and game object template as a model preview, with search and sort by entry. Drag one into the view to spawn it where it is dropped.
+  - **Undo and redo** (Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z) step through every unsaved change. **Action History** (header) lists the steps; click one to go back or forward to it. Saving or discarding starts a new history.
   - **Move**: or drag the selected spawn over the ground. **Turn**: Ctrl+drag, it faces the cursor. A turned game object gets a rotation about Z only (as `.gobject turn` does), so a tilt is dropped. The panel edits position, facing, respawn, phase and spawn masks, movement type and wander distance (creatures) or state (objects). **Del** or Delete in the panel deletes it, with its creature_addon / gameobject_addon, game event and pool rows (and formation membership).
   - **Waypoints** (creatures): Add path gives a creature a new path (the next free `waypoint_data` id, set in its `creature_addon`) and Waypoint movement; then clicks on the ground add points after the marked one. Drag a point to move it, click it to mark it, Del deletes the marked point; the table edits each point's position, wait, move type and facing. Any change to a path (adding, moving, deleting or editing a point) also sets the creature's Movement to Waypoint (2), as the server needs to walk it, and the creature walks the new path in the view at once. Remove path takes it off the creature and deletes its points. A path that comes from `creature_template_addon` is shared by the entry's spawns: it can be edited (the panel says so) but not removed here.
   - Points and spawns go on the terrain, or on a building's roof or floor when the server's vmaps are found (the click or drag lands where the view ray first meets a building before the terrain). Without vmaps, type the height in the panel for those.
@@ -159,9 +167,13 @@ A plugin (kept outside this repository); turn it off on the Plugins page and the
 - The header shows how many spawns the chest has. To put one in the world: Editor → Game Objects mode → Spawn (+), pick the chest, click the ground, Save.
 - Apply with a worldserver restart (`.reload gameobject_loot_template` is enough for contents only); players may need to clear their WDB cache.
 
+### AI Integration (plugin)
+
+A plugin (kept outside this repository, `Plugins\ai-integration`; its README has the details) that lets a local AI assistant work with Oath Forge through MCP (the Model Context Protocol): search and read records, displays, sets, loot, vendors and spawns, render model previews and pictures of the world, and propose changes. It starts in **Read only** every time; in **Assisted** each proposed change waits for **Approve and save** on the plugin's page, and only **Auto** saves without asking. Scene building drafts creatures and objects off the database, shows them in a picture with `view_world` (drawn off-screen with `core.ui.createWorldView`, so the Editor's camera doesn't move), checks them (floating, buried, overlapping, hidden, unreachable) and saves the whole scene in one transaction, with undo. It uses `core.services` and the plugin's node script only: no SQL of its own, no network port.
+
 ### Noteworthy
 
-Tables that don't need a page of their own, one tab each under the header (like Loot). Each tab has its own list, loaded the first time it is opened; the last tab open is remembered. To add one, add it to `TABS` in `src/renderer/src/pages/other/index.ts`.
+Tables that don't need a page of their own, one tab each under the header (like Loot): NPC Text and Vendors. Each tab has its own list, loaded the first time it is opened; the last tab open is remembered. To add one, add it to `TABS` in `src/renderer/src/pages/other/index.ts`.
 
 #### NPC text
 
@@ -172,6 +184,17 @@ Edits `npc_text`: the text at the top of a gossip window (`gossip_menu.TextID`).
 - With a broadcast text set, the client is shown the broadcast text, and the server logs an error at startup when the option's texts differ from it (ObjectMgr::LoadGossipText). That is a warning here, with the broadcast text shown under the option; **Use broadcast text** copies its texts and language into the option.
 - New and Duplicate only ask for the ID. Delete also removes the row's translations (`npc_text_locale`) and lists the gossip menus that show it; Save leaves translations alone.
 - Apply with a worldserver restart; players may need to clear their WDB cache.
+
+#### Vendors
+
+Edits `npc_vendor`: the items each creature sells.
+
+- The list has every creature with `npc_vendor` rows, filtered by name, subname or entry, sorted by entry, name or number of items.
+- **Items** tab: one line per item, in the order the vendor window shows them (the `slot`), with its stock (`maxcount`), restock time (`incrtime`) and extended cost (honor, arena points or items, from ItemExtendedCost.dbc). A negative item includes another vendor's whole list.
+- **Vendor** tab: the creature, its NPC flags (with a button that adds the Vendor flag the server needs), and the vendors that include this list.
+- Checks follow ObjectMgr::LoadVendors: the Vendor flag, limited stock needing both a stock and a restock time, one row per item and extended cost, a list that includes itself, entries that aren't creatures, and the 150 items the vendor window shows.
+- **New** picks a creature with no items yet; **Duplicate** copies the items to another creature; **Delete** removes the rows only, never the creature, and says which vendors include the list first.
+- Apply with `.reload npc_vendor` or a worldserver restart.
 
 ### Display IDs
 
@@ -264,9 +287,9 @@ Every statement the app runs has a name. The sets are files in the `queries` fol
 
 Tools anyone can write, kept in the `Plugins` folder next to the exe: a folder each, with a `plugin.json` and a script (`plugin.js`; TypeScript works too, with no build step). The script uses the global `core` to add sidebar pages, sidebar items that open a dialog, whole editor pages like the app's own (`core.pages.registerRecordEditor`), tabs, buttons, checks and save hooks on any record editor, list columns, windows, and changes to any page; it can use the app's whole API (`core.services`), the app's own controls (`core.ui`: fields, tabs, tooltips, the 3D model viewer, folder pickers and more), raw SQL on the world and DBC databases (`core.database`), and with a node script (plugin.json `"node"`) Node.js itself. Everything a plugin adds is removed when it's turned off.
 
-On the Plugins page each plugin shows whether it will load (**Check**): plugin.json, the syntax of every script (file, line and column), and a dry run of the script that records what it adds and finds mistakes (an unknown page, slot or icon, with a suggestion) without adding anything or touching the database. A plugin that won't load can't be turned on; turning one on asks first ("Don't ask again" turns that off). Saving a file of a plugin reloads it. **New Plugin** makes one from one of three templates: an editor page of its own under Plugins (it starts as a page_text editor), the same page opening in a window of its own (`window: true` on `core.pages.register` or `core.pages.registerRecordEditor`), or additions to one of the app's editors (a Notes tab, a header button, a check, a before-save hook and a list column, with an example written for the editor chosen). Each comes with `core.d.ts` and a `types` folder so VS Code completes the API, in plain JavaScript too; **DevTools** opens the developer tools (plugin files are under `plugin://`). `src/shared/plugin-api.ts` documents the API, and the Docs website (`D:\TrinityCore\Tools\Docs`, outside this project) explores it (the plugin API, `core.services`, every type, the tables and value lists, slots, lookup kinds and icons, with search); it's generated from the source, so run `node build-docs.mjs` there after changing the API. The API is versioned (`apiVersion` in plugin.json, currently 3); a plugin written for an older version is reported on the Plugins page instead of loading.
+On the Plugins page each plugin shows whether it will load (**Check**): plugin.json, the syntax of every script (file, line and column), and a dry run of the script that records what it adds and finds mistakes (an unknown page, slot or icon, with a suggestion) without adding anything or touching the database. A plugin that won't load can't be turned on; turning one on asks first ("Don't ask again" turns that off). Saving a file of a plugin reloads it. **New Plugin** makes one from one of three templates: an editor page of its own under Plugins (it starts as a page_text editor), the same page opening in a window of its own (`window: true` on `core.pages.register` or `core.pages.registerRecordEditor`), or additions to one of the app's editors (a Notes tab, a header button, a check, a before-save hook and a list column, with an example written for the editor chosen). Each comes with `core.d.ts` and a `types` folder so VS Code completes the API, in plain JavaScript too; **DevTools** opens the developer tools (plugin files are under `plugin://`). `src/shared/plugin-api.ts` documents the API, and the Docs website (`D:\OathForge\Docs`, its own repository next to this one) explores it (the plugin API, `core.services`, every type, the tables and value lists, slots, lookup kinds and icons, with search); it's generated from the source, so run `node build-docs.mjs` there after changing the API. The API is versioned (`apiVersion` in plugin.json, currently 3); a plugin written for an older version is reported on the Plugins page instead of loading.
 
-Loot Boxes and Chests are plugins kept outside this repository, written with the same API as any plugin (`core.pages.registerRecordEditor`, `core.database`, `editor.lootGrid`, `core.loot.validate`). Oath Forge no longer ships or copies any plugins; install them by placing their folders in the Plugins folder.
+Loot Boxes, Chests and AI Integration are plugins kept in their own repository (`D:\OathForge\Plugins`), written with the same API as any plugin (Loot Boxes and Chests: `core.pages.registerRecordEditor`, `core.database`, `editor.lootGrid`, `core.loot.validate`; AI Integration: `core.services`, `core.ui.createWorldView`, a node script). Oath Forge doesn't ship or copy any plugins; install one by placing its folder in the Plugins folder next to the exe.
 
 **Query sets for plugins.** A plugin keeps its SQL in `<plugin>/queries/*.sql` (same format as the app's own query sets: `-- name: <name>` blocks, `{token}` placeholders, and a `-- set: Title` line) and runs it by name with `core.database.queries.run(name, params?, { database, tokens })` and `.transaction([[name, params?, tokens?]])` (node scripts: `ctx.queries.run/transaction`). plugin.json `"defaultQuerySet": "<file name>"` names the default set; the other sets only hold the statements that differ (a statement a set leaves out comes from the default set, and a set with a name the default lacks can't be used). Each plugin's panel on the Settings page shows a **Query set** dropdown (kept with Save, in `pluginQueries` in settings.json), **Make a Copy to Edit** (writes `custom.sql`) and **Query Folder**; a plugin with no `queries` folder shows none. Loot Boxes and Chests ship one set, for TrinityCore 3.3.5. Code: `src/main/plugins/query-sets.ts`.
 
@@ -330,6 +353,9 @@ src/
     database/repository.ts  Checks every repository shares: entry, name, Duplicate source, row lock, entry free
     database/gameobjects.ts  Game object list, load, save, create, delete (two tables)
     database/displays.ts   Which creatures and items use a display id (Display ID Finder)
+    database/change-id.ts  Change ID: renumbers a record and the rows that point at it, in one transaction
+    database/npc-vendor.ts  Vendors (npc_vendor), Noteworthy's Vendors tab
+    database/queries/      The shipped SQL (trinitycore-335.ts); query-files.ts writes and reads the query set files
     database/rows.ts       Validates rows against the table definitions before writing
     dbc/                   DBC reader and the names taken from it (client-data.ts)
     dbc/database.ts        The DBC page: import into MySQL, export back, compare, delete
@@ -338,13 +364,19 @@ src/
     client/                The client's archives: mpq.ts (+ bzip2.ts), client-files.ts (load order),
                            blp.ts (textures), m2.ts (models, .skin, .anim), wmo.ts (WMOs), models.ts (creature and
                            item scenes: textures, geosets, attachments), tooltips.ts (spell texts…),
-                           displays.ts (the Display ID Finder's lists)
+                           displays.ts (the Display ID Finder's lists), item-sets.ts (the Set Viewer's armor
+                           appearances), launch.ts (Launch WoW)
     world/                 Map page: wdt.ts, adt.ts (terrain, alpha maps, placements, MH2O), placement.ts
                            (MDDF/MODF matrices), objects.ts (creatures, game objects, waypoints from the
-                           world database), loader.ts (runs in worker.ts threads,
+                           world database, and saving the Editor's changes), game-events.ts (which events run now), loader.ts (runs in worker.ts threads,
                            pooled by workers.ts), service.ts (map list, lights, areas)
     server-data/           The server's maps, vmaps and mmaps: grid-map.ts (maps), vmap.ts (vmaps), mmap.ts (mmaps, Detour), index.ts (heights, paths, rays)
     lookups.ts             Resolves and searches ids for every lookup kind
+    core-backends.ts       Each core plugin's services, built on first use and let go when it is turned off
+    engine.ts              The replaceable file-format pieces (DBC, client files, world); engine-modules.ts loads game versions' modules
+    folders.ts             dataFolder(): where settings.json, queries, plugin-data and Data live
+    plugins/               The plugin host: host.ts (plugin:// files, checks, raw SQL, watching), node-scripts.ts,
+                           query-sets.ts (plugins' SQL), templates.ts and template/ (New Plugin)
   preload/
     index.ts               Exposes window.api to the page; the only bridge between the two
   renderer/                The UI (browser side, no Node access)
@@ -365,17 +397,25 @@ src/
                            movers.ts (walking and wandering creatures), server-ground.ts (the renderer's view of the server data), navmesh.ts (the Navmesh layer), labels.ts (names over the view)
       components/preview/  Preview panel, item and creature tooltips; pages add theirs in <page>/preview.ts
       data/indexes.ts      The lists loaded at startup
+      core-plugins/index.ts  The core plugins (every tool, the Editor included) and the pages each adds
+      plugins/             Plugins in the renderer: loader.ts, api.ts (the core object), registry.ts, providers.ts
+                           (shared pieces), editor.ts and record-page-plugin.ts (record editor extensions)
+      components/map-editor/  The Editor's pieces, also offered to plugins: editor.ts (modes, spawn / move / turn /
+                           scale / waypoint editing, undo, Save), info.ts (the selection panel), spawn-panel.ts and
+                           thumbnails.ts (the entity tray)
       layout/              App frame: sidebar
-      pages/               index.ts lists the pages; one file or folder per page
+      pages/               index.ts: the shell's own pages (Plugins, Settings) and PageDef; one folder per tool's page
+      pages/items/         Items page: the Item tab and Set Maker (set-maker.ts, set-picker.ts, gear-preview.ts,
+                           gear-weights.ts)
       pages/dbc/           DBC page: index.ts (tabs), import-export.ts, items.ts, shared.ts (job tracking, status text)
       pages/titles/        Titles page (CharTitles.dbc in the DBC database)
       pages/professions/   Skills page (SkillLine, SkillLineAbility, SkillRaceClassInfo and recipe spells in the DBC database)
       pages/spells/        Spells page (Spell.dbc in the DBC database: tabs, tooltip preview, icon picker, checks)
       pages/quests/        Quests page: index.ts (page), layout.ts (tabs, Quest giver and Start & end tabs), issues.ts
-      pages/map/           Map page: index.ts (header, find, zones, layers, status), info.ts (the selection
-                           panel), editor.ts (modes, spawn / move / waypoint editing, Save)
-      pages/other/         Noteworthy page: index.ts (tabs), one file per table (npc-text.ts)
-      pages/displays/      Display ID Finder
+      pages/map/           The Editor page: index.ts (header, find, zones, layers, phase, history, status), built on
+                           components/world and components/map-editor
+      pages/other/         Noteworthy page: index.ts (tabs), one file per table (npc-text.ts, npc-vendor.ts)
+      pages/displays/      Display ID Finder; set-viewer.ts is the Set Viewer
       lib/                 Helpers: dom.ts, icons.ts, lookup-cache.ts, navigation.ts (open another page at a record), theme.ts (theme and accent colour)
       styles/              index.css imports one file per part of the UI
 ```
@@ -383,13 +423,13 @@ src/
 ### Adding a page
 
 1. Create `src/renderer/src/pages/<name>.ts` (or a folder) exporting `render<Name>(root, args)`. Return `{ isDirty, canLeave, dispose }` if the page has unsaved changes or global listeners. `args.entry` is a record another page asked to open (`navigate(pageId, { entry })` in `lib/navigation.ts`); record pages pass it on as `openEntry`.
-2. Add it to the list in `src/renderer/src/pages/index.ts` with a title, a Font Awesome icon and its sidebar group (`'Client'`, `'Database'` or `'Tools'`; none puts it at the top with the Editor).
+2. Add it to a core plugin's `pages` in `src/renderer/src/core-plugins/index.ts` (or a new core plugin there, with its name and SQL prefixes in `src/shared/core-plugins.ts`), with a title, a Font Awesome icon and its sidebar group (`'Client'`, `'Database'` or `'Tools'`; none puts it at the top with the Editor). `src/renderer/src/pages/index.ts` only holds the shell's own pages.
 
 ### Adding a table editor
 
 1. Describe the table in `src/shared/<thing>/tables.ts`: one entry per column with its type, default and control (number, text, select, dependentSelect, flags, ref, …), plus value lists in `enums.ts`.
 2. Main process: a repository (extend `SingleTableRepository` for one-table records; use the checks in `database/repository.ts`). Add it to `RECORD_APIS` in `src/shared/ipc.ts` and to `records` in `src/main/ipc.ts`: its list/load/save/create/delete/nextEntry channels and preload methods are made from that, so there is nothing to write per channel. Describe the methods in `Api`.
-3. Renderer: add the list to `data/indexes.ts`, then a page folder with `layout.ts` (tabs and sections), `issues.ts` (checks) and `index.ts` (a `renderRecordPage` config; sorts from `entrySort()`/`nameSort()`/`amountSort()`, Delete dialogs from `delete-plans.ts`). Register it in `pages/index.ts`.
+3. Renderer: add the list to `data/indexes.ts`, then a page folder with `layout.ts` (tabs and sections), `issues.ts` (checks) and `index.ts` (a `renderRecordPage` config; sorts from `entrySort()`/`nameSort()`/`amountSort()`, Delete dialogs from `delete-plans.ts`). Add the page to a core plugin in `core-plugins/index.ts`.
 
 ### Adding something the UI asks the main process for
 

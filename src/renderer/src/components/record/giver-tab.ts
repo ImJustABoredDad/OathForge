@@ -45,7 +45,8 @@ export function giverQuestsTab<R extends WithQuests>(o: {
           table: o.tables[key],
           column: 'quest',
           prefix: GIVER_QUEST_PREFIX[key],
-          addLabel: 'Add Quest',
+          addLabel: 'Add Quests',
+          pick: 'quest',
           newRow: () => ({ id: ctx.entry() }),
           opens: 'quests'
         })

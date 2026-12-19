@@ -276,6 +276,8 @@ export interface GridOptions<R = any> {
   widths?: Record<string, number>
   /** A new row for the Add button (merged over the table's defaults); null or undefined adds nothing. */
   newRow?(): Row | null | undefined | Promise<Row | null | undefined>
+  /** Several new rows for the Add button, e.g. from the app's pick-many dialog (core.lookups.pickMany); used instead of newRow. */
+  newRows?(): Row[] | null | undefined | Promise<Row[] | null | undefined>
   addLabel?: string
   /** Up/down buttons on each line. */
   reorder?: boolean
@@ -689,6 +691,11 @@ export interface UiApi {
     slot: S,
     render: (box: HTMLElement, context: SlotContexts[S]) => void | Dispose
   ): Dispose
+  /**
+   * A "back to the top" button for a long scrolling list, put at the end of `into` (the list's footer or toolbar; use a
+   * flex row). It is invisible while the list is near the top and shows once it is scrolled down.
+   */
+  addScrollTop(scroller: HTMLElement, into: HTMLElement): void
   /** A stylesheet from the plugin's folder, for as long as the plugin runs. */
   addStylesheet(path: string): Dispose
   /**
@@ -733,7 +740,11 @@ export interface UiApi {
     onCopied: (text: string) => void
   }): MapInfoPanel
   /** The Editor's entity tray. Dropping a tile on the view: read it with readSpawnDrag. */
-  createSpawnTray(options?: { open?: boolean; onToggle?: (open: boolean) => void; onResize?: (width: number, final: boolean) => void }): SpawnTray
+  createSpawnTray(options?: {
+    open?: boolean
+    onToggle?: (open: boolean) => void
+    onResize?: (width: number, final: boolean) => void
+  }): SpawnTray
   /** What a tile of the entity tray carries when dropped (null: not a tray tile). */
   readSpawnDrag(data: DataTransfer | null): { kind: 'creature' | 'gameobject'; entry: number } | null
   /** An item's in-game tooltip from its item_template row (spells, set and icon read from the client). */
@@ -831,6 +842,16 @@ export interface LookupsApi {
   search(kind: LookupKind, query: string): Promise<LookupResult[]>
   /** The app's search dialog; null when cancelled. */
   pick(kind: LookupKind): Promise<LookupResult | null>
+  /**
+   * The same dialog for adding many at once: rows are ticked (click, Shift+click for a range), a pasted list of ids
+   * ("2488 2489 2490-2495") ticks them all, and the ticks stay while you search and filter. Resolves what is ticked,
+   * in the order it was ticked; null when cancelled. `have` marks ids the list already has; `noun` is for the
+   * button ("Add 3 items").
+   */
+  pickMany(
+    kind: LookupKind,
+    options?: { have?: (id: number | string) => boolean; noun?: string }
+  ): Promise<LookupResult[] | null>
   /** Forgets cached names (of one kind, or all), after writing records yourself. */
   invalidate(kind?: LookupKind): void
 }
@@ -1029,7 +1050,10 @@ export interface EngineModuleContext {
   replace<N extends keyof EnginePieces>(name: N, make: (below: EnginePieces[N]) => EnginePieces[N]): () => void
   use<N extends keyof EnginePieces>(name: N): EnginePieces[N]
   /** The same table and value list patches as core.schema.override, for the main process (validation, the SQL that is written). */
-  schema: { override(table: string, patch: TablePatch): () => void; overrideEnum(list: string, patch: EnumPatch): () => void }
+  schema: {
+    override(table: string, patch: TablePatch): () => void
+    overrideEnum(list: string, patch: EnumPatch): () => void
+  }
   /** The app's own readers, to build on: the MPQ archive reader, DBCTool meta expansion, the WDBC codec. */
   base: {
     MpqArchive: new (path: string) => { read(file: string): Uint8Array | null | undefined; close(): void }

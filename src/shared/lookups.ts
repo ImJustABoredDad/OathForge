@@ -113,10 +113,16 @@ export interface Resolved {
   warning?: string
 }
 
+import type { Facets } from './item/facets'
+
 export interface LookupResult {
   id: number | string
   label: string
   detail?: string
+  /** Client texture of a small picture for the row (a spell's icon), without the .blp: "Interface\\Icons\\Spell_Holy_Heal". */
+  icon?: string
+  /** What kind of thing it is, for the picker's filters (items: type, subtype and equipment slot, by name). */
+  facets?: Facets
 }
 
 export type ResolveResponse = {

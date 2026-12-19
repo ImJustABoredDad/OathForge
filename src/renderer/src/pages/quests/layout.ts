@@ -218,12 +218,13 @@ function dialogTab(ctx: EditorContext<QuestRecord>): Node[] {
 function giversTab(ctx: EditorContext<QuestRecord>): Node[] {
   const list = (key: QuestGiverKey, title: string, noun: string, page: string): HTMLElement =>
     rowList(ctx, {
+      pick: key.startsWith('creature') ? 'questGiverCreature' : 'questGiverObject',
       title,
       rows: () => ctx.draft()[key],
       table: QUEST_GIVER_TABLES[key],
       column: 'id',
       prefix: GIVER_PREFIX[key],
-      addLabel: `Add ${noun}`,
+      addLabel: `Add ${noun}s`,
       newRow: () => ({ quest: ctx.entry() }),
       opens: page
     })

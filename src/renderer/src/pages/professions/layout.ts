@@ -23,7 +23,7 @@ import {
   type RecipeInfo
 } from '@shared/profession/tables'
 import { plural } from '@shared/text'
-import { openPicker } from '../../components/picker'
+import { openMultiPicker } from '../../components/picker'
 import { spellIconImage } from '../../components/spell-icon'
 import { toast } from '../../components/toast'
 import type { EditorContext, EditorTab } from '../../components/record/record-editor'
@@ -132,7 +132,7 @@ function recipesTab(state: ProfessionState, ctx: EditorContext<ProfessionRecord>
   const filter = h('input', { type: 'text', class: 'recipe-filter', placeholder: 'Filter by name or spell id…' })
   const addSpell = h(
     'button',
-    { class: 'btn', title: 'Add a spell that already exists to this skill' },
+    { class: 'btn', title: 'Add spells that already exist to this skill (tick as many as you like)' },
     fa(faPlus),
     'Add Spell'
   )
@@ -164,8 +164,9 @@ function recipesTab(state: ProfessionState, ctx: EditorContext<ProfessionRecord>
   }
 
   addSpell.addEventListener('click', async () => {
-    const spell = await openPicker('spell')
-    if (spell) addAbility(Number(spell.id))
+    const have = new Set(abilities().map((a) => num(a.spell_id)))
+    const spells = await openMultiPicker('spell', { have: (id) => have.has(Number(id)), noun: 'spells' })
+    for (const spell of spells ?? []) addAbility(Number(spell.id))
   })
   sort.addEventListener('click', () => {
     abilities().sort(

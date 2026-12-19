@@ -1,8 +1,9 @@
 import type { SceneResult } from '@shared/model'
-import { ModelViewer } from '../model-view/viewer'
+import { ModelViewer } from './viewer'
 import { h } from '../../lib/dom'
 
-type Kind = 'creature' | 'gameobject'
+export type ThumbKind = 'creature' | 'gameobject' | 'item' | 'wmo'
+type Kind = ThumbKind
 
 interface Job {
   key: string
@@ -14,8 +15,16 @@ interface Job {
   resolve: (url: string | null | undefined) => void
 }
 
+let shared: Thumbnails | null = null
+
+/** The one hidden viewer lists and pickers share, so a picture is only drawn once. */
+export function sharedThumbnails(): Thumbnails {
+  shared ??= new Thumbnails()
+  return shared
+}
+
 /**
- * Model thumbnails for the entity tray: one hidden viewer draws each display in turn (the
+ * Model thumbnails (the map's entity tray, the display pickers): one hidden viewer draws each display in turn (the
  * newest request first, so what's on screen comes first) and the images are kept by display.
  * Uses the same scenes as the creature and game object previews.
  */
@@ -84,7 +93,7 @@ export class Thumbnails {
       const result: SceneResult =
         kind === 'creature'
           ? await window.api.client.creatureScene(displayId, [])
-          : await window.api.displays.scene('gameobject', displayId, { race: 1, gender: 0 })
+          : await window.api.displays.scene(kind, displayId, { race: 1, gender: 0 })
       if ('unavailable' in result || this.disposed) return null
       if (!this.host.isConnected) document.body.append(this.host)
       if (!this.viewer) {

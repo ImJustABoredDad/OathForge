@@ -1,4 +1,5 @@
 import { createTabs } from '../../components/tabs'
+import { itemFacets } from '@shared/item/facets'
 import type { PageArgs } from '../../lib/navigation'
 import { renderSetMaker } from './set-maker'
 import {
@@ -89,6 +90,7 @@ function renderItem(root: HTMLElement, subheader: HTMLElement, openEntry?: numbe
         }
       ],
       matches: (item, q) => item.name.toLowerCase().includes(q),
+      facets: (item) => itemFacets(item.class, item.subclass, item.InventoryType),
       row: (item) => ({
         name: item.name,
         nameClass: `quality-${item.Quality}`,

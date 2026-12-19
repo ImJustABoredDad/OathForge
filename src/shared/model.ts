@@ -1,3 +1,4 @@
+import type { Facets } from './item/facets'
 /**
  * Models and textures read from the client's MPQ archives, as the main process sends them
  * to the 3D view. Typed arrays survive IPC as they are.
@@ -298,6 +299,8 @@ export interface DisplayListItem {
   showAs: number
   /** Creatures: CreatureModelScale. */
   scale?: number
+  /** Items: the type, subtype and slot of the items that use this display (from the world database). */
+  facets?: Facets
 }
 
 /** Everything about one display that the finder shows next to the model. */

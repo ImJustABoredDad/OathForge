@@ -14,7 +14,7 @@ import type {
   ItemSyncOptions,
   ItemSyncStatus
 } from '@shared/dbc-database'
-import { ITEM_DBC_COLUMNS, ITEM_SYNC_LIST_LIMIT } from '@shared/dbc-database'
+import { ITEM_DBC_COLUMNS } from '@shared/dbc-database'
 import { IpcChannel } from '@shared/ipc'
 import { DatabasePool } from '../database/pool'
 import { exportFolders } from '../exports'
@@ -408,7 +408,7 @@ export class DbcDatabase {
       status.extra = [...dbc.keys()].filter((id) => !templateIds.has(id)).length
       status.missing = diffs.filter((d) => !d.dbc).length
       status.different = diffs.length - status.missing
-      status.diffs = diffs.slice(0, ITEM_SYNC_LIST_LIMIT)
+      status.diffs = diffs
     } catch (err) {
       status.problem = errorText(err)
     }

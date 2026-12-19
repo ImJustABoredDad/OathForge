@@ -195,7 +195,13 @@ export function registerIpc({
   ipcMain.handle(IpcChannel.displayOutfit, (_e, pieces: OutfitPiece[], options: ItemSceneOptions) =>
     models.outfitScene(pieces, options)
   )
-  ipcMain.handle(IpcChannel.displayList, (_e, kind: DisplayKind) => displays.list(kind))
+  ipcMain.handle(IpcChannel.displayList, async (_e, kind: DisplayKind) => {
+    const list = displays.list(kind)
+    if (kind !== 'item') return list
+    // Item displays also say what kind of items use them (when the world database can tell).
+    const types = await displayUsers.itemTypes().catch(() => null)
+    return types ? list.map((item) => ({ ...item, facets: types.get(item.entry) })) : list
+  })
   ipcMain.handle(IpcChannel.displayDetails, (_e, kind: DisplayKind, id: number) => displays.details(kind, id))
   ipcMain.handle(IpcChannel.displayScene, (_e, kind: DisplayKind, id: number, options: ItemSceneOptions) =>
     displays.scene(kind, id, options)
@@ -276,7 +282,9 @@ export function registerIpc({
   ipcMain.handle(IpcChannel.pluginCheck, (_e, id: string) => plugins.check(id))
   ipcMain.handle(IpcChannel.pluginQuery, (_e, request: PluginQueryRequest) => plugins.query(request))
   ipcMain.handle(IpcChannel.pluginQuerySets, () => [...queries.coreGroups(), ...plugins.listQuerySets()])
-  ipcMain.handle(IpcChannel.pluginCopyQuerySet, (_e, id: string) => (id in CORE_QUERY_PREFIXES || id === 'app' ? queries.copyForCore(id) : plugins.copyQuerySet(id)))
+  ipcMain.handle(IpcChannel.pluginCopyQuerySet, (_e, id: string) =>
+    id in CORE_QUERY_PREFIXES || id === 'app' ? queries.copyForCore(id) : plugins.copyQuerySet(id)
+  )
   ipcMain.handle(IpcChannel.pluginQueryFolder, (_e, id: string) =>
     id in CORE_QUERY_PREFIXES || id === 'app' ? openQueriesFolder(queries.folder) : plugins.openQueryFolder(id)
   )

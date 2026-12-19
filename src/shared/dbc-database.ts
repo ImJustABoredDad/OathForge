@@ -113,14 +113,12 @@ export interface ItemSyncStatus {
   different: number
   /** In Item.dbc but not in item_template (left alone). */
   extra: number
-  /** The missing and different items, missing first; at most ITEM_SYNC_LIST_LIMIT. */
+  /** The missing and different items, missing first; every one. */
   diffs: ItemSyncDiff[]
   /** Item.dbc is in the export folder. */
   exported: boolean
   job: DbcJob | null
 }
-
-export const ITEM_SYNC_LIST_LIMIT = 5000
 
 export interface ItemSyncOptions {
   /** Also overwrite items that are in Item.dbc with item_template's values. Otherwise only missing ones are added. */

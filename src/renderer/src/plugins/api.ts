@@ -54,7 +54,8 @@ import { overridableEnums, overridableTables, overrideEnum, overrideTable } from
 import { provider, PROVIDER_NAMES, replaceProvider, type ProviderName } from './providers'
 import { indexOf, INDEX_NAMES, type IndexName } from '../data/indexes'
 import { pageHeader } from '../components/page-header'
-import { openPicker } from '../components/picker'
+import { openMultiPicker, openPicker } from '../components/picker'
+import { addScrollTop } from '../components/scroll-top'
 import { buildCreatureTooltip } from '../components/preview/creature-tooltip'
 import { buildItemTooltip } from '../components/preview/item-tooltip'
 import { pickSpellIcon, spellIconImage } from '../components/spell-icon'
@@ -476,6 +477,7 @@ export function createPluginApi(ctx: ApiContext): PluginApi {
       if (!isFunction(render, where)) return noop
       return register(`Fills the ${slot} slot`, () => addSlotRender(slot, render))
     },
+    addScrollTop: (scroller, into) => addScrollTop(scroller, into),
     addStylesheet(path) {
       if (!isText(path, 'core.ui.addStylesheet: the path')) return noop
       return register(`Stylesheet ${path}`, () => {
@@ -689,6 +691,7 @@ export function createPluginApi(ctx: ApiContext): PluginApi {
       getName: data('core.lookups.getName', async (kind, lookupId) => (await resolveLookup(kind, lookupId)).label),
       search: data('core.lookups.search', (kind, query) => window.api.lookups.search(kind, query)),
       pick: data('core.lookups.pick', (kind) => openPicker(kind)),
+      pickMany: data('core.lookups.pickMany', (kind, options) => openMultiPicker(kind, options)),
       invalidate: (kind) => invalidateLookups(kind)
     },
     schema: {

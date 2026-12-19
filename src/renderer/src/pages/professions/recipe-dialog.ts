@@ -1,4 +1,5 @@
 import { faFlask, faImage, faPlus, faTrash } from '@fortawesome/free-solid-svg-icons'
+import { openMultiPicker } from '../../components/picker'
 import type { FieldDef } from '@shared/schema'
 import { col } from '@shared/schema'
 import { MAX_REAGENTS, type RecipeReagent, type RecipeSpell } from '@shared/profession/tables'
@@ -97,9 +98,12 @@ export async function editRecipe(options: RecipeDialogOptions): Promise<RecipeSp
       )
       add.disabled = draft.reagents.length >= MAX_REAGENTS
     }
-    const add = h('button', { class: 'btn', type: 'button' }, fa(faPlus), 'Add Reagent')
-    add.addEventListener('click', () => {
-      draft.reagents.push({ item: 0, count: 1 })
+    const add = h('button', { class: 'btn', type: 'button' }, fa(faPlus), 'Add Reagents')
+    add.addEventListener('click', async () => {
+      const have = new Set(draft.reagents.map((r) => r.item))
+      const picked = await openMultiPicker('item', { have: (id) => have.has(Number(id)), noun: 'reagents' })
+      for (const item of (picked ?? []).slice(0, MAX_REAGENTS - draft.reagents.length))
+        draft.reagents.push({ item: Number(item.id), count: 1 })
       drawReagents()
     })
 

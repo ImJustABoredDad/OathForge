@@ -10,7 +10,7 @@ import type { FieldDef, Option, Row, Value } from '@shared/schema'
 import { debounce, h } from '../lib/dom'
 import { fa } from '../lib/icons'
 import { resolveLookup } from '../lib/lookup-cache'
-import { openPicker } from './picker'
+import { openMultiPicker, openPicker } from './picker'
 
 /** Where a field reads and writes its value. */
 export interface Binding {
@@ -493,10 +493,11 @@ function idListControl(field: FieldDef, kind: LookupKind, binding: Binding, set:
     set(input.value.trim() === '' && field.nullable ? null : input.value)
     renderChips()
   })
-  const addBtn = iconButton(faPlus, 'Add a spell', async () => {
-    const result = await openPicker(kind)
-    if (result) {
-      write([...ids(), Number(result.id)])
+  const addBtn = iconButton(faPlus, 'Add spells', async () => {
+    const have = new Set(ids())
+    const result = await openMultiPicker(kind, { have: (id) => have.has(Number(id)), noun: 'spells' })
+    if (result?.length) {
+      write([...ids(), ...result.map((r) => Number(r.id))])
       refresh()
     }
   })

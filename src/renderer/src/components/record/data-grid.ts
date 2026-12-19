@@ -14,6 +14,8 @@ export interface DataGridOptions<R> {
   widths?: Record<string, number>
   /** A new row for Add (merged over the table's defaults); null or undefined adds nothing. No Add button without it. */
   newRow?(): Row | null | undefined | Promise<Row | null | undefined>
+  /** Several new rows for the Add button, e.g. from the app's pick-many dialog (core.lookups.pickMany); used instead of newRow. */
+  newRows?(): Row[] | null | undefined | Promise<Row[] | null | undefined>
   addLabel?: string
   /** Up and down buttons on each line. */
   reorder?: boolean
@@ -29,11 +31,12 @@ export interface DataGridOptions<R> {
  */
 export function dataGrid<R>(ctx: EditorContext<R>, o: DataGridOptions<R>): HTMLElement {
   const rows = o.rows(ctx.draft())
-  const add = o.newRow ? h('button', { class: 'btn' }, fa(faPlus), o.addLabel ?? 'Add') : null
+  const add = o.newRow || o.newRows ? h('button', { class: 'btn' }, fa(faPlus), o.addLabel ?? 'Add') : null
   add?.addEventListener('click', async () => {
-    const values = await o.newRow!()
-    if (!values) return
-    o.rows(ctx.draft()).push({ ...defaultRow(o.table), ...values })
+    const added = o.newRows ? await o.newRows() : [await o.newRow!()]
+    const values = (added ?? []).filter((r): r is Row => !!r)
+    if (!values.length) return
+    o.rows(ctx.draft()).push(...values.map((v) => ({ ...defaultRow(o.table), ...v })))
     ctx.rebuild()
   })
 

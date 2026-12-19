@@ -66,13 +66,13 @@ export const BUILT_IN_QUERIES = {
   'dbc.tables': 'SELECT TABLE_NAME AS t FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?',
   'dbc.upsert_items': 'INSERT INTO {table} ({columns}) VALUES ? ON DUPLICATE KEY UPDATE {update}',
   'display.creature_users': `SELECT entry, name FROM creature_template
-  WHERE modelid1 = ? OR modelid2 = ? OR modelid3 = ? OR modelid4 = ? ORDER BY entry LIMIT {limit}`,
-  'display.gameobject_users':
-    'SELECT entry, name FROM gameobject_template WHERE displayId = ? ORDER BY entry LIMIT {limit}',
+  WHERE modelid1 = ? OR modelid2 = ? OR modelid3 = ? OR modelid4 = ? ORDER BY entry`,
+  'display.gameobject_users': 'SELECT entry, name FROM gameobject_template WHERE displayId = ? ORDER BY entry',
+  'display.item_types': `SELECT displayid AS id, class, subclass, InventoryType AS slot, COUNT(*) AS n FROM item_template
+  WHERE displayid > 0 GROUP BY displayid, class, subclass, InventoryType`,
   'display.set_items': `SELECT entry, name, displayid, InventoryType, Quality, ItemLevel, itemset
     FROM item_template WHERE itemset > 0 OR entry IN (?) ORDER BY entry`,
-  'display.item_users':
-    'SELECT entry, name, Quality FROM item_template WHERE displayid = ? ORDER BY entry LIMIT {limit}',
+  'display.item_users': 'SELECT entry, name, Quality FROM item_template WHERE displayid = ? ORDER BY entry',
   'gameobject.count_spawns': 'SELECT COUNT(*) AS n FROM gameobject WHERE id = ?',
   'gameobject.delete_addon': 'DELETE FROM gameobject_template_addon WHERE entry = ?',
   'gameobject.delete_spawn_addons':
@@ -97,20 +97,22 @@ export const BUILT_IN_QUERIES = {
   'item.count_loot_rows': 'SELECT COUNT(*) AS n FROM {table} WHERE Item = ? AND Reference = 0',
   'item.count_vendors': 'SELECT COUNT(*) AS n FROM npc_vendor WHERE item = ?',
   'lookup.count_uses': 'SELECT {column} AS id, COUNT(*) AS n FROM {table} WHERE {column} IN (?) GROUP BY {column}',
+  'lookup.item_display_types': `SELECT displayid AS id, class, subclass, InventoryType AS slot, COUNT(*) AS n FROM item_template
+  WHERE displayid > 0 GROUP BY displayid, class, subclass, InventoryType`,
   'lookup.creature_displays': 'SELECT DisplayID AS id FROM creature_model_info WHERE DisplayID IN (?)',
   'lookup.quest_giver_creatures': 'SELECT entry AS id, name, npcflag FROM creature_template WHERE entry IN (?)',
   'lookup.quest_giver_objects': 'SELECT entry AS id, name, type FROM gameobject_template WHERE entry IN (?)',
   'lookup.resolve_names': 'SELECT {id} AS id, {name} AS name FROM {table} WHERE {id} IN (?)',
   'lookup.search_counted': `SELECT {id} AS id, COUNT(*) AS n FROM {table} WHERE CAST({id} AS CHAR) LIKE ?
-  GROUP BY {id} ORDER BY {id} LIMIT ?`,
+  GROUP BY {id} ORDER BY {id}`,
   'lookup.search_gossip_menus': `SELECT MenuID, MIN(OptionText) AS text, COUNT(*) AS n FROM gossip_menu_option
-  WHERE CAST(MenuID AS CHAR) LIKE ? OR OptionText LIKE ? GROUP BY MenuID ORDER BY MenuID LIMIT ?`,
+  WHERE CAST(MenuID AS CHAR) LIKE ? OR OptionText LIKE ? GROUP BY MenuID ORDER BY MenuID`,
   'lookup.search_names':
-    'SELECT {id} AS id, {name} AS name{detail} FROM {table} WHERE {name} LIKE ? ORDER BY {name} = ? DESC, {id} LIMIT ?',
+    'SELECT {id} AS id, {name} AS name{detail} FROM {table} WHERE {name} LIKE ? ORDER BY {name} = ? DESC, {id}',
   'lookup.search_names_or_id':
-    'SELECT {id} AS id, {name} AS name{detail} FROM {table} WHERE {id} = ? OR {name} LIKE ? ORDER BY {id} = ? DESC, {name} = ? DESC, {id} LIMIT ?',
+    'SELECT {id} AS id, {name} AS name{detail} FROM {table} WHERE {id} = ? OR {name} LIKE ? ORDER BY {id} = ? DESC, {name} = ? DESC, {id}',
   'lookup.search_scripts': `SELECT ScriptName, COUNT(*) AS n FROM {script} WHERE ScriptName <> '' AND ScriptName LIKE ?
-  GROUP BY ScriptName ORDER BY ScriptName LIMIT ?`,
+  GROUP BY ScriptName ORDER BY ScriptName`,
   'loot.count_references': 'SELECT COUNT(*) AS n FROM {table} WHERE Reference = ?',
   'loot.delete_entry': 'DELETE FROM {table} WHERE Entry = ?',
   'loot.entry_exists': 'SELECT 1 FROM {table} WHERE Entry = ? LIMIT 1',

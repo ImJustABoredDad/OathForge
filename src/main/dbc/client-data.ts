@@ -29,6 +29,8 @@ export function locateDbc(folder: string, file: string): string | null {
 export interface NamedEntry {
   label: string
   detail?: string
+  /** Texture of the row's icon, without .blp (spells). */
+  icon?: string
 }
 
 export type NamedMap = Map<number, NamedEntry>
@@ -145,9 +147,29 @@ export class ClientData {
   }
 
   spells(): NamedMap {
-    return this.cached('spells', () =>
-      this.read('Spell.dbc', (dbc, r) => ({ label: dbc.localized(r, 136), detail: dbc.localized(r, 153) || undefined }))
-    )
+    return this.cached('spells', () => {
+      const icons = this.spellIconPaths()
+      return this.read('Spell.dbc', (dbc, r) => ({
+        label: dbc.localized(r, 136),
+        detail: dbc.localized(r, 153) || undefined,
+        icon: icons.get(dbc.uint(r, 133))
+      }))
+    })
+  }
+
+  /** SpellIcon id → texture path; empty when SpellIcon.dbc isn't there. */
+  private spellIconPaths(): Map<number, string> {
+    const paths = new Map<number, string>()
+    try {
+      const dbc = this.open('SpellIcon.dbc')
+      for (let r = 0; r < dbc.records; r++) {
+        const path = dbc.string(r, 1)
+        if (path) paths.set(dbc.uint(r, 0), path)
+      }
+    } catch {
+      // No SpellIcon.dbc: the rows just have no picture.
+    }
+    return paths
   }
 
   emotes(): NamedMap {
