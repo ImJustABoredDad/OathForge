@@ -28,7 +28,7 @@ export const CORE_PLUGIN_META: Record<string, CorePluginMeta> = {
   loot: { name: 'Loot', prefixes: ['loot.'] },
   noteworthy: { name: 'Noteworthy', prefixes: ['npc_text.', 'npc_vendor.'], shared: ['table.'] },
   'smart-ai': { name: 'Smart AI', prefixes: ['smart-ai.'] },
-  'display-ids': { name: 'Display IDs', prefixes: ['display.'] }
+  'display-ids': { name: 'Viewer', prefixes: ['display.'] }
 }
 
 /** Kept for code that only needs the owned prefixes. */

@@ -35,11 +35,11 @@ export interface PageDef {
 }
 
 /**
- * Sidebar headings, in order: the client's files, the world database's editors, then Tools
- * (pages that build or find things across tables and files rather than editing one table), then
+ * Sidebar headings, in order: Tools (the Editor, and pages that build or find things across tables
+ * and files rather than editing one table), the client's files, the world database's editors, then
  * the pages of plugins. Client also holds the editors of the DBC tables (Spells, Skills, Titles).
  */
-export const PAGE_GROUPS = ['Client', 'Database', 'Tools', 'Plugins'] as const
+export const PAGE_GROUPS = ['Tools', 'Client', 'Database', 'Plugins'] as const
 export type PageGroup = (typeof PAGE_GROUPS)[number]
 
 /**

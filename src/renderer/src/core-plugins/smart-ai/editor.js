@@ -72,6 +72,8 @@ export function createSmartAiEditor(core) {
     listError: '',
     text: '',
     type: 'all',
+    sortBy: 'entry',
+    descending: false,
     /** The open script: { type, entry, rows, saved, selected, owner, ownerName } */
     script: null,
     check: { issues: [], wanted: [] },
@@ -902,6 +904,27 @@ export function createSmartAiEditor(core) {
     return sentence('target', row.target_type, paramValues(row, 'target'), nameOf)
   }
 
+  const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
+  /** The list's sort buttons, like every list in the app: click to sort, click again to reverse. */
+  const SORTS = [
+    ['entry', 'ID', 'arrow-down-1-9', 'arrow-down-9-1'],
+    ['name', 'Name', 'arrow-down-a-z', 'arrow-down-z-a'],
+    ['events', 'Events', 'arrow-down-short-wide', 'arrow-down-wide-short']
+  ]
+
+  function renderSortButtons() {
+    for (const [key, label, up, down] of SORTS) {
+      const btn = ui.sortButtons[key]
+      const on = state.sortBy === key
+      const reversed = on && state.descending
+      btn.classList.toggle('active', on)
+      btn.replaceChildren(icon(reversed ? down : up), label)
+      btn.title = on
+        ? `Sorted by ${label.toLowerCase()}, ${reversed ? 'descending' : 'ascending'}. Click to reverse.`
+        : `Sort by ${label.toLowerCase()}`
+    }
+  }
+
   function renderList() {
     if (!ui) return
     const text = state.text.trim().toLowerCase()
@@ -911,7 +934,19 @@ export function createSmartAiEditor(core) {
         (!text || String(s.entry).includes(text) || s.name.toLowerCase().includes(text))
     )
     const open = state.script
-    ui.count.textContent = `${found.length.toLocaleString()} script${found.length === 1 ? '' : 's'}`
+    const shownName = (s) => s.name || (s.entry < 0 ? `Spawn ${-s.entry}` : `${scriptTypeName(s.type)} ${s.entry}`)
+    const compare = {
+      entry: (a, b) => a.entry - b.entry || a.type - b.type,
+      name: (a, b) => collator.compare(shownName(a), shownName(b)) || a.entry - b.entry,
+      events: (a, b) => a.events - b.events || a.entry - b.entry
+    }[state.sortBy]
+    found.sort(state.descending ? (a, b) => compare(b, a) : compare)
+    renderSortButtons()
+    ui.count.textContent =
+      text || state.type !== 'all'
+        ? `${found.length.toLocaleString()} of ${state.list.length.toLocaleString()} scripts`
+        : `${found.length.toLocaleString()} script${found.length === 1 ? '' : 's'}`
+    ui.reload.classList.toggle('spinning', state.loading)
     ui.list.replaceChildren(
       ...kids([
         ...(state.listError ? [h('div', { class: 'sai-more', style: 'color:var(--error)' }, state.listError)] : []),
@@ -919,16 +954,21 @@ export function createSmartAiEditor(core) {
           const item = h(
             'button',
             {
-              class: 'sai-item' + (open && open.type === s.type && open.entry === s.entry ? ' active' : ''),
+              class: 'list-row' + (open && open.type === s.type && open.entry === s.entry ? ' active' : ''),
               type: 'button'
             },
-            h('b', {}, s.name || (s.entry < 0 ? `Spawn ${-s.entry}` : `${scriptTypeName(s.type)} ${s.entry}`)),
-            h('span', { class: 'sai-count' }, String(s.events)),
+            h('span', { class: 'list-entry' }, String(s.entry)),
             h(
-              'small',
-              {},
-              `${scriptTypeName(s.type)} · ${s.entry < 0 ? 'GUID ' + -s.entry : s.entry}${(s.type === 0 && s.ai !== 'SmartAI') || (s.type === 1 && s.ai !== 'SmartGameObjectAI') ? ' · not using SmartAI' : ''}`
-            )
+              'span',
+              { class: 'list-main' },
+              h('span', { class: 'list-name' }, shownName(s)),
+              h(
+                'span',
+                { class: 'list-sub' },
+                `${scriptTypeName(s.type)}${(s.type === 0 && s.ai !== 'SmartAI') || (s.type === 1 && s.ai !== 'SmartGameObjectAI') ? ' · not using SmartAI' : ''}`
+              )
+            ),
+            h('span', { class: 'list-meta' }, h('span', {}, plural(s.events, 'event')))
           )
           item.addEventListener('click', () => openScript(s.type, s.entry))
           return item
@@ -945,7 +985,16 @@ export function createSmartAiEditor(core) {
     const isDirty = dirty()
     ui.save.disabled = !isDirty
     ui.revert.disabled = !isDirty || state.script?.saved === null
-    if (ui.mark) ui.mark.textContent = isDirty ? '● unsaved' : ''
+    ui.copy.disabled = !state.script
+    ui.remove.disabled = !state.script
+    ui.mark.hidden = !isDirty
+    updateMainFoot()
+  }
+
+  function updateMainFoot() {
+    if (!ui) return
+    const rows = state.script?.rows.length ?? 0
+    ui.mainCount.textContent = state.script ? plural(rows, 'event') : ''
   }
 
   function renderHead() {
@@ -953,33 +1002,16 @@ export function createSmartAiEditor(core) {
     if (!s) {
       ui.head.replaceChildren()
       ui.head.hidden = true
+      updateHead()
       return
     }
     ui.head.hidden = false
     const owner = s.owner
     const smart = s.type === 1 ? 'SmartGameObjectAI' : 'SmartAI'
-    ui.mark = h('span', { style: 'color:var(--warn)' })
-    ui.save = button('Save', () => save(), {
-      primary: true,
-      icon: 'check',
-      title: 'Write the script to the database (Ctrl+S)'
-    })
-    ui.revert = button(
-      'Revert',
-      async () => {
-        if (!(await core.ui.showConfirm('Drop your changes and read the script again?', { confirmLabel: 'Revert' })))
-          return
-        state.script = null
-        await openScript(s.type, s.entry)
-      },
-      { icon: 'rotate', title: 'Drop the changes and read the script again' }
-    )
     const more = [
       button('Add event', addEvent, { icon: 'plus' }),
       button('Renumber', renumberRows, { title: 'Ids 0, 1, 2… in order; links follow' }),
       button('SQL', showSql, { icon: 'code', title: 'The script as SQL' }),
-      button('Copy to…', copyScript, { icon: 'copy', title: 'Copy the script to another entry' }),
-      button('Delete script', deleteScript, { icon: 'trash', danger: true }),
       owner?.found && owner.aiName !== smart
         ? button(`Set AIName to ${smart}`, setAi, {
             title: 'The server only loads the script for creatures whose AIName is SmartAI'
@@ -992,10 +1024,9 @@ export function createSmartAiEditor(core) {
         { class: 'sai-title' },
         h('h1', {}, s.ownerName || `${scriptTypeName(s.type)} ${s.entry}`),
         h('span', {}, `${scriptTypeName(s.type)} · ${s.entry < 0 ? 'spawn GUID ' + -s.entry : s.entry}`),
-        owner?.found ? h('span', {}, `AIName: ${owner.aiName || '(none)'}`) : null,
-        ui.mark
+        owner?.found ? h('span', {}, `AIName: ${owner.aiName || '(none)'}`) : null
       ),
-      h('div', { class: 'sai-actions' }, ui.save, ui.revert, ...kids(more))
+      h('div', { class: 'sai-actions' }, ...kids(more))
     )
     updateHead()
   }
@@ -1032,6 +1063,7 @@ export function createSmartAiEditor(core) {
   function renderRows() {
     if (!ui) return
     const s = state.script
+    updateMainFoot()
     if (!s) return void ui.rows.replaceChildren()
     const worst = new Map()
     for (const i of state.check.issues) {
@@ -1151,36 +1183,70 @@ export function createSmartAiEditor(core) {
     renderRows()
     renderEditor()
     ui.empty.hidden = !!state.script
-    ui.body.hidden = !state.script
+    ui.scroll.hidden = !state.script
+    ui.mainFoot.hidden = !state.script
+    updateHead()
   }
 
   function draw(root) {
-    const search = h('input', { type: 'search', placeholder: 'Find by name or entry', value: state.text })
+    const search = h('input', {
+      type: 'search',
+      placeholder: 'Find by name or entry',
+      spellcheck: 'false',
+      value: state.text
+    })
     search.addEventListener('input', () => {
       state.text = search.value
+      ui.list.scrollTop = 0
       renderList()
     })
-    const chips = [
-      ['all', 'All'],
-      [0, 'Creatures'],
-      [1, 'Objects'],
-      [2, 'Triggers'],
-      [9, 'Timed lists']
-    ].map(([value, text]) => {
-      const b = h('button', { type: 'button', class: state.type === value ? 'on' : '' }, text)
-      b.addEventListener('click', () => {
-        state.type = value
-        for (const c of chipEls) c.classList.toggle('on', c === b)
+    // The script kinds, as the other lists' type drop-down.
+    const typeSelect = h(
+      'select',
+      { title: 'Filter by script type' },
+      ...[
+        ['all', 'Any type'],
+        [0, 'Creatures'],
+        [1, 'Game objects'],
+        [2, 'Area triggers'],
+        [9, 'Timed action lists']
+      ].map(([value, text]) => h('option', { value: String(value) }, text))
+    )
+    typeSelect.value = String(state.type)
+    typeSelect.addEventListener('change', () => {
+      state.type = typeSelect.value === 'all' ? 'all' : Number(typeSelect.value)
+      ui.list.scrollTop = 0
+      renderList()
+    })
+    const sortButtons = {}
+    for (const [key] of SORTS) {
+      const btn = h('button', { class: 'sort-btn', type: 'button' })
+      btn.addEventListener('click', () => {
+        state.descending = state.sortBy === key ? !state.descending : false
+        state.sortBy = key
         renderList()
       })
-      return b
-    })
-    const chipEls = chips
+      sortButtons[key] = btn
+    }
+    const reload = h(
+      'button',
+      {
+        class: 'icon-btn small',
+        type: 'button',
+        title: 'Reload the list from the database',
+        onclick: () => loadList()
+      },
+      icon('rotate')
+    )
     ui = {
       root,
-      list: h('div', { class: 'sai-list' }),
+      list: h('div', { class: 'list-rows' }),
       count: h('span', {}),
       foot: null,
+      sortButtons,
+      reload,
+      copy: button('Copy to…', copyScript, { icon: 'copy', title: 'Copy the script to another entry' }),
+      remove: button('Delete', deleteScript, { icon: 'trash', danger: true, title: 'Delete this script' }),
       head: h('div', { class: 'sai-head' }),
       issues: h('div', { class: 'sai-issues' }),
       rows: h('div', { class: 'sai-rows' }),
@@ -1200,33 +1266,54 @@ export function createSmartAiEditor(core) {
           'The editor knows what the server accepts: it reads the events, actions and targets from the TrinityCore source, and checks a script the way the server does when it loads it. Saving writes the whole script in one transaction; apply it with .reload smart_scripts.'
         )
       ),
-      save: null,
-      revert: null,
-      mark: null
-    }
-    ui.foot = h('div', { class: 'sai-foot' }, ui.count)
-    ui.body = h('div', { class: 'sai-body' }, ui.rows, ui.edit)
-    const side = h(
-      'div',
-      { class: 'sai-side' },
-      h(
-        'div',
-        { class: 'sai-side-head' },
-        h('h1', {}, 'Smart AI'),
-        h(
-          'button',
-          { class: 'icon-btn', type: 'button', title: 'Read the list again', onclick: () => loadList() },
-          icon('rotate')
-        ),
-        button('New', newScript, { icon: 'plus', primary: true })
+      newBtn: button('New', newScript, {
+        icon: 'plus',
+        title: 'Start a script for a creature, object, trigger or list'
+      }),
+      save: button('Save', () => save(), {
+        primary: true,
+        icon: 'check',
+        title: 'Write the script to the database (Ctrl+S)'
+      }),
+      revert: button(
+        'Revert',
+        async () => {
+          const s = state.script
+          if (!s) return
+          if (!(await core.ui.showConfirm('Drop your changes and read the script again?', { confirmLabel: 'Revert' })))
+            return
+          state.script = null
+          await openScript(s.type, s.entry)
+        },
+        { icon: 'rotate', title: 'Drop the changes and read the script again' }
       ),
-      h('div', {}, search, h('div', { class: 'sai-chips', style: 'margin-top:6px' }, ...chips)),
+      mark: h('span', { class: 'dirty-note' }, 'Unsaved changes'),
+      mainCount: h('span', {})
+    }
+    for (const b of [ui.newBtn, ui.copy, ui.remove, ui.save, ui.revert]) b.classList.remove('small')
+    ui.remove.classList.add('ghost', 'danger-text')
+    ui.foot = h('div', { class: 'list-footer muted' }, ui.count)
+    ui.body = h('div', { class: 'sai-body' }, ui.rows, ui.edit)
+    ui.scroll = h('div', { class: 'sai-scroll' }, ui.body)
+    ui.mainFoot = h('div', { class: 'list-footer muted' }, ui.mainCount)
+    core.ui.addScrollTop?.(ui.list, ui.foot)
+    core.ui.addScrollTop?.(ui.scroll, ui.mainFoot)
+    const side = h(
+      'aside',
+      { class: 'list panel' },
+      h('div', { class: 'list-search' }, icon('magnifying-glass'), search),
+      h('div', { class: 'list-sort' }, h('div', { class: 'sort-group' }, ...Object.values(sortButtons)), reload),
+      h('div', { class: 'list-facets' }, typeSelect),
       ui.list,
       ui.foot
     )
-    core.ui.addScrollTop?.(ui.list, ui.foot)
+    const main = h('div', { class: 'sai-main panel' }, ui.head, ui.issues, ui.empty, ui.scroll, ui.mainFoot)
     root.replaceChildren(
-      h('div', { class: 'sai' }, side, h('div', { class: 'sai-main' }, ui.head, ui.issues, ui.empty, ui.body))
+      core.ui.pageHeader('Smart AI', {
+        icon: 'bolt',
+        actions: [ui.newBtn, ui.copy, ui.remove, h('span', { class: 'spacer' }), ui.mark, ui.revert, ui.save]
+      }),
+      h('div', { class: 'page-body split sai' }, side, main)
     )
     ui.issues.hidden = true
     renderAll()

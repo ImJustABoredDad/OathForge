@@ -1,10 +1,10 @@
 import {
   faArrowUpRightFromSquare,
-  faCopy,
   faCrosshairs,
   faCube,
   faDragon,
   faLocationArrow,
+  faLocationDot,
   faXmark
 } from '@fortawesome/free-solid-svg-icons'
 import { MOVEMENT_TYPE, NPC_FLAGS, RANK } from '@shared/creature/enums'
@@ -219,7 +219,7 @@ export class InfoPanel {
 
   private actions(o: MapObject, d: ObjectDetails): HTMLElement {
     const view = this.options.view
-    const button = (icon: typeof faCopy, text: string, title: string, click: () => void): HTMLButtonElement => {
+    const button = (icon: typeof faLocationDot, text: string, title: string, click: () => void): HTMLButtonElement => {
       const b = h('button', { class: 'btn small', title }, fa(icon), text)
       b.addEventListener('click', click)
       return b
@@ -241,7 +241,7 @@ export class InfoPanel {
         `Open ${o.kind === 'creature' ? 'creature' : 'game object'} ${d.entry} in its editor`,
         () => navigate(o.kind === 'creature' ? 'creatures' : 'gameobjects', { entry: d.entry })
       ),
-      button(faCopy, '.go', 'Copy a .go xyz command to its spawn point', () => {
+      button(faLocationDot, 'Coords', 'Copy a .go xyz command to its spawn point', () => {
         const [x, y, z] = d.position
         this.copy(`.go xyz ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)} ${this.options.mapId() ?? ''}`.trim())
       })

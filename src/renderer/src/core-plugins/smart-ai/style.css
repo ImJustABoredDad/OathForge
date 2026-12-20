@@ -1,86 +1,4 @@
-/* Smart AI: a script list on the left, the open script on the right. Colours are the app's variables. */
-.sai {
-  display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
-  height: 100%;
-  min-height: 0;
-}
-.sai-side {
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-  gap: 8px;
-  padding: 12px;
-  border-right: 1px solid var(--border);
-  background: var(--bg-sidebar);
-  min-height: 0;
-}
-.sai-side-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.sai-side-head h1 {
-  flex: 1;
-  margin: 0;
-  font-size: 15px;
-}
-.sai-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.sai-chips button {
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--bg-chip);
-  color: var(--text-muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-.sai-chips button.on {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-.sai-list {
-  overflow: auto;
-  min-height: 0;
-  display: grid;
-  align-content: start;
-}
-.sai-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0 8px;
-  padding: 5px 8px;
-  border: 0;
-  border-bottom: 1px solid var(--row-line);
-  background: none;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-.sai-item:hover {
-  background: var(--row-hover);
-}
-.sai-item.active {
-  background: var(--bg-active);
-}
-.sai-item b {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-.sai-item small {
-  grid-column: 1 / -1;
-  color: var(--text-muted);
-}
-.sai-count {
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
+/* Smart AI: the app's list on the left, the open script on the right. Colours are the app's variables. */
 .sai-more {
   padding: 8px;
   color: var(--text-muted);
@@ -90,8 +8,17 @@
 .sai [hidden] {
   display: none !important;
 }
+/* The open script: a panel like the editors', its header and issues fixed, the events scrolling. */
 .sai-main {
+  flex: 1;
   min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sai-scroll {
+  flex: 1;
   min-height: 0;
   overflow: auto;
 }
@@ -378,13 +305,4 @@
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.sai-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 26px;
-  font-size: 12px;
-  color: var(--text-muted);
 }

@@ -5,13 +5,15 @@ import {
   faArrowsUpDownLeftRight,
   faClockRotateLeft,
   faBuilding,
-  faCopy,
+  faChevronRight,
   faCube,
   faDragon,
   faFloppyDisk,
   faCircleHalfStroke,
   faKeyboard,
+  faLayerGroup,
   faLightbulb,
+  faLocationDot,
   faMagnifyingGlass,
   faMap,
   faPause,
@@ -50,6 +52,8 @@ import { plural } from '@shared/text'
  */
 
 const DEFAULT_MAP = 1
+/** Browser-profile key: the layer bar is folded to one button (kept per copy of the app). */
+const LAYERBAR_FOLDED_KEY = 'map.layerbar.folded'
 const VIEW_DISTANCES = [500, 1000, 1500, 2000, 3000, 4000]
 const INSTANCE_TYPES = ['', 'Dungeon', 'Raid', 'Battleground', 'Arena']
 
@@ -158,8 +162,8 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
   const copyBtn = h(
     'button',
     { class: 'btn small map-status-copy', title: 'Copy a .go xyz command for the camera’s spot (server coordinates)' },
-    fa(faCopy),
-    '.go'
+    fa(faLocationDot),
+    'Coords'
   )
   const helpBtn = h('button', { class: 'icon-btn', title: 'Controls' }, fa(faKeyboard))
   const undoBtn = h('button', { class: 'icon-btn', title: 'Undo (Ctrl+Z)' }, fa(faArrowRotateLeft))
@@ -413,7 +417,9 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
       distance.blur()
       save()
     })
-    return h(
+    // Folds to a single button, so the view isn't covered when the layers aren't needed.
+    const fold = h('button', { class: 'map-layer map-layerbar-fold', type: 'button' })
+    const bar = h(
       'div',
       { class: 'map-layerbar panel' },
       ...buttons.slice(0, 5),
@@ -422,8 +428,23 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
       h('div', { class: 'map-layerbar-sep' }),
       timeBtn,
       distance,
-      phaseSelect
+      phaseSelect,
+      fold
     )
+    const setFolded = (folded: boolean): void => {
+      bar.classList.toggle('folded', folded)
+      fold.replaceChildren(fa(folded ? faLayerGroup : faChevronRight))
+      fold.title = folded ? 'Show the layer bar' : 'Hide the layer bar'
+      fold.classList.toggle('active', false)
+      if (folded) timePanel.hidden = true
+    }
+    setFolded(localStorage.getItem(LAYERBAR_FOLDED_KEY) === '1')
+    fold.addEventListener('click', () => {
+      const folded = !bar.classList.contains('folded')
+      localStorage.setItem(LAYERBAR_FOLDED_KEY, folded ? '1' : '0')
+      setFolded(folded)
+    })
+    return bar
   }
 
   // ── Phase ────────────────────────────────────────────────────────

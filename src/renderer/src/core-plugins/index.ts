@@ -60,7 +60,7 @@ const PLUGINS: Omit<CorePlugin, 'name'>[] = [
     id: 'editor',
     description:
       'The 3D map editor: terrain, models, water and lights from the client files, with the creatures and game objects of the world database placed, moved and given waypoint paths. Turn it off to build your own editor with a plugin.',
-    pages: [{ id: 'map', title: 'Editor', icon: faMap, render: renderMap }],
+    pages: [{ id: 'map', title: 'Editor', icon: faMap, render: renderMap, group: 'Tools' }],
   },
   {
     id: 'dbc',
@@ -89,12 +89,6 @@ const PLUGINS: Omit<CorePlugin, 'name'>[] = [
     pages: [{ id: 'client-noteworthy', title: 'Noteworthy', icon: faBookmark, render: renderClientNoteworthy, group: 'Client' }],
   },
   {
-    id: 'items',
-    description: 'Edits item_template.',
-    pages: [{ id: 'items', title: 'Items', icon: faShieldHalved, render: renderItems, group: 'Database' }],
-    activate: () => void indexOf('items').load()
-  },
-  {
     id: 'creatures',
     description: 'Edits creature_template and the tables around it, with the quests the creature starts and ends.',
     pages: [{ id: 'creatures', title: 'Creatures', icon: faDragon, render: renderCreatures, group: 'Database' }],
@@ -106,9 +100,10 @@ const PLUGINS: Omit<CorePlugin, 'name'>[] = [
     pages: [{ id: 'gameobjects', title: 'Game Objects', icon: faDungeon, render: renderGameObjects, group: 'Database' }],
   },
   {
-    id: 'quests',
-    description: 'Edits a quest and every table around it in one transaction.',
-    pages: [{ id: 'quests', title: 'Quests', icon: faScroll, render: renderQuests, group: 'Database' }],
+    id: 'smart-ai',
+    description: 'Edits and checks SmartAI scripts (smart_scripts) of creatures, game objects, area triggers and timed action lists.',
+    pages: [{ id: 'smart-ai.scripts', title: 'Smart AI', icon: faBolt, render: renderSmartAi, group: 'Database' }],
+    activate: activateSmartAi,
   },
   {
     id: 'loot',
@@ -116,20 +111,25 @@ const PLUGINS: Omit<CorePlugin, 'name'>[] = [
     pages: [{ id: 'loot', title: 'Loot', icon: faSackDollar, render: renderLoot, group: 'Database' }],
   },
   {
+    id: 'quests',
+    description: 'Edits a quest and every table around it in one transaction.',
+    pages: [{ id: 'quests', title: 'Quests', icon: faScroll, render: renderQuests, group: 'Database' }],
+  },
+  {
+    id: 'items',
+    description: 'Edits item_template.',
+    pages: [{ id: 'items', title: 'Items', icon: faShieldHalved, render: renderItems, group: 'Database' }],
+    activate: () => void indexOf('items').load()
+  },
+  {
     id: 'noteworthy',
     description: 'Tables that need no page of their own: NPC text and vendors.',
     pages: [{ id: 'other', title: 'Noteworthy', icon: faBookmark, render: renderOther, group: 'Database' }],
   },
   {
-    id: 'smart-ai',
-    description: 'Edits and checks SmartAI scripts (smart_scripts) of creatures, game objects, area triggers and timed action lists.',
-    pages: [{ id: 'smart-ai.scripts', title: 'Smart AI', icon: faBolt, render: renderSmartAi, group: 'Database' }],
-    activate: activateSmartAi,
-  },
-  {
     id: 'display-ids',
     description: 'Preview creatures, items, armor sets, game objects and spell visuals, and copy their display IDs.',
-    pages: [{ id: 'displays', title: 'Display IDs', icon: faEye, render: renderDisplays, group: 'Tools' }],
+    pages: [{ id: 'displays', title: 'Viewer', icon: faEye, render: renderDisplays, group: 'Tools' }],
   }
 ]
 

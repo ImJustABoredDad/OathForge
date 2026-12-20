@@ -4,6 +4,8 @@
   color-scheme: dark;
   --bg: #17181c;
   --bg-sidebar: #1b1c21;
+  /* A recessed area inside the sidebar (the scrolling list of pages). */
+  --bg-inset: #131418;
   --bg-panel: #1f2126;
   --bg-header: #23262c;
   --bg-input: #131417;
@@ -50,6 +52,7 @@
   color-scheme: light;
   --bg: #f3f4f6;
   --bg-sidebar: #e9ebef;
+  --bg-inset: #dadde3;
   --bg-panel: #ffffff;
   --bg-header: #e4e7ec;
   --bg-input: #ffffff;

@@ -1,5 +1,11 @@
 import {
   faArrowDown,
+  faArrowDown19,
+  faArrowDown91,
+  faArrowDownAZ,
+  faArrowDownShortWide,
+  faArrowDownWideShort,
+  faArrowDownZA,
   faArrowLeft,
   faArrowRight,
   faArrowUp,
@@ -108,6 +114,12 @@ import {
  */
 export const PLUGIN_ICONS: Record<string, IconDefinition> = {
   'arrow-down': faArrowDown,
+  'arrow-down-1-9': faArrowDown19,
+  'arrow-down-9-1': faArrowDown91,
+  'arrow-down-a-z': faArrowDownAZ,
+  'arrow-down-short-wide': faArrowDownShortWide,
+  'arrow-down-wide-short': faArrowDownWideShort,
+  'arrow-down-z-a': faArrowDownZA,
   'arrow-left': faArrowLeft,
   'arrow-right': faArrowRight,
   'arrow-up': faArrowUp,

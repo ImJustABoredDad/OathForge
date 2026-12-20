@@ -233,6 +233,15 @@
   opacity: 1;
 }
 
+/* Folded: only the button that unfolds it. */
+.map-layerbar.folded > :not(.map-layerbar-fold) {
+  display: none;
+}
+
+.map-layerbar-fold {
+  opacity: 1;
+}
+
 .map-layerbar-sep {
   width: 1px;
   height: 18px;
@@ -555,8 +564,8 @@
   right: 0;
   bottom: 0;
   max-width: none;
-  height: 30px;
-  padding: 0 4px 0 12px;
+  height: 38px;
+  padding: 0 12px;
   flex-direction: row;
   align-items: center;
   gap: 10px;
@@ -584,13 +593,14 @@
 
 .map-status-copy {
   flex-shrink: 0;
-  height: 24px;
+  height: 26px;
+  padding: 0 12px;
 }
 
 /* The tray stops at the status bar when folded; open, it runs the whole height. */
 .map-body .map-info,
 .map-body .map-popover {
-  max-height: calc(100% - 56px - 40px);
+  max-height: calc(100% - 56px - 48px);
 }
 
 .map-layerbar .map-layer[disabled] {

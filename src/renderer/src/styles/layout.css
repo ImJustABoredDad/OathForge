@@ -7,7 +7,7 @@
 
 /* ── Sidebar ─────────────────────────────────────────────── */
 .sidebar {
-  width: 176px;
+  width: 185px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -15,6 +15,56 @@
   padding: 8px;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
+}
+
+/* The name beside an icon of the folded sidebar (sidebar.ts). */
+.sidebar-tip {
+  position: fixed;
+  z-index: 1000;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-header);
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
+}
+
+/* The sidebar folded to icons: names are tooltips, headings are plain rules. */
+.sidebar.narrow {
+  width: 60px;
+}
+
+.sidebar.narrow .sidebar-brand {
+  justify-content: center;
+  padding: 0;
+}
+
+.sidebar.narrow .sidebar-brand span,
+.sidebar.narrow .sidebar-btn > span,
+.sidebar.narrow .sidebar-group > span,
+.sidebar.narrow .sidebar-group .icon,
+.sidebar.narrow .sidebar-btn .icon.sidebar-plugin-badge {
+  display: none;
+}
+
+.sidebar.narrow .sidebar-btn {
+  justify-content: center;
+  padding: 0;
+}
+
+.sidebar.narrow .sidebar-group {
+  height: 1px;
+  margin: 8px 4px;
+  padding: 0;
+  cursor: default;
+  pointer-events: none;
+}
+
+.sidebar.narrow .sidebar-scroll > .sidebar-group:first-child {
+  display: none;
 }
 
 .sidebar-brand {
@@ -35,20 +85,78 @@
   object-fit: contain;
 }
 
-/* A heading over a group of pages (Client, Database), with a rule above it. */
+/* The pages: scrolls when there are more than fit; Launch WoW, Plugins and Settings stay under it. */
+.sidebar-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* The open page's marker sits at the inset's edge, inside its clip. */
+.sidebar-scroll .sidebar-btn.active::before {
+  left: -4px;
+}
+
+.sidebar-bottom {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+}
+
+/* A heading over a group of pages (Client, Database), with a rule above it; click to fold the group. */
 .sidebar-group {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   margin: 12px 0 4px;
   padding: 10px 10px 0;
+  border: 0;
   border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
   color: var(--text-muted);
+  font: inherit;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-group:hover {
+  color: var(--text);
+}
+
+.sidebar-group .icon {
+  font-size: 10px;
+  transition: transform 0.12s;
+}
+
+.sidebar-group.collapsed .icon {
+  transform: rotate(-90deg);
+}
+
+.sidebar-scroll > .sidebar-group:first-child {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 6px;
 }
 
 .sidebar-btn {
   position: relative;
+  flex-shrink: 0;
   height: 32px;
   display: flex;
   align-items: center;
@@ -89,13 +197,11 @@
   background: var(--accent-hover);
 }
 
-/* Top right of a plugin's sidebar item. */
+/* A plugin's sidebar item: the badge at the right end, centred on the row, in line with the group chevrons. */
 .sidebar-btn .icon.sidebar-plugin-badge {
-  position: absolute;
-  top: 3px;
-  right: 4px;
-  width: 9px;
-  font-size: 9px;
+  margin-left: auto;
+  width: 12px;
+  font-size: 11px;
   color: var(--accent-text);
   opacity: 0.85;
 }
