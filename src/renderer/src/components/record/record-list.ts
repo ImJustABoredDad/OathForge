@@ -46,10 +46,12 @@ export interface RecordListConfig<L extends ListItem> {
   settingsKey?:
     | 'creatureList'
     | 'itemList'
+    | 'itemSetList'
     | 'lootList'
     | 'questList'
     | 'npcTextList'
     | 'vendorList'
+    | 'extendedCostList'
     | 'titleList'
     | 'professionList'
     | 'spellList'

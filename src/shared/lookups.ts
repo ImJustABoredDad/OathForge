@@ -115,6 +115,20 @@ export interface Resolved {
 
 import type { Facets } from './item/facets'
 
+/** An item as a list row shows it: name in its quality colour, icon and slot. */
+export interface ItemCard {
+  id: number
+  name: string
+  /** item_template.Quality: 0 poor … 7 heirloom. */
+  quality: number
+  /** Client path of its icon with the extension ("Interface\\Icons\\INV_Sword_04.blp"); null without client data. */
+  icon: string | null
+  inventoryType: number
+  itemLevel: number
+  /** item_template.itemset: the set the server counts the item for (0: none). */
+  itemSet: number
+}
+
 export interface LookupResult {
   id: number | string
   label: string

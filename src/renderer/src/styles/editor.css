@@ -685,3 +685,208 @@
   width: 110px;
   color: var(--text-muted);
 }
+
+/* ── Item rows (components/item-card.ts) ─────────────────── */
+.item-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.item-card-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--recess);
+  overflow: hidden;
+}
+
+.item-card-icon canvas {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+
+.item-card-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.item-card-name,
+.item-card-about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-card-name.missing {
+  color: var(--error);
+}
+
+.item-card-about {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+/* ── Client → Noteworthy: item set pieces and bonuses ────── */
+.iset-empty {
+  margin: 0;
+  padding: 12px;
+}
+
+.panel-note {
+  margin: 0;
+  padding: 8px 12px 0;
+}
+
+.iset-piece-list,
+.iset-bonus-list,
+.cost-item-list,
+.cost-vendor-list {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+}
+
+.iset-piece,
+.cost-vendor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 4px 8px 4px 12px;
+}
+
+.iset-piece + .iset-piece,
+.iset-bonus + .iset-bonus,
+.cost-item + .cost-item,
+.cost-vendor + .cost-vendor {
+  border-top: 1px solid var(--row-line);
+}
+
+.iset-piece:hover,
+.cost-vendor:hover {
+  background: var(--row-hover);
+}
+
+.iset-piece-status {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.iset-piece-status.ok {
+  color: var(--ok);
+}
+
+.iset-piece-status.pending {
+  color: var(--accent-text);
+}
+
+.iset-piece-status.error {
+  color: var(--error);
+}
+
+.iset-bonus {
+  display: grid;
+  grid-template-columns: 76px 32px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  padding: 10px 8px 10px 12px;
+}
+
+.iset-bonus-pieces {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.iset-bonus-icon {
+  width: 32px;
+  height: 32px;
+  margin-top: 18px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--recess);
+}
+
+.iset-bonus-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 18px;
+}
+
+.iset-bonus-text {
+  line-height: 1.4;
+}
+
+.iset-bonus > .icon-btn {
+  margin-top: 18px;
+}
+
+.cost-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto 110px auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+}
+
+.cost-item-icon {
+  display: inline-flex;
+}
+
+.cost-vendor {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+}
+
+.cost-vendor-name,
+.cost-vendor-items {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* In-game previews right of the editor. */
+.preview-caption {
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.iset-preview,
+.preview-pane > .preview-tooltip {
+  max-height: none;
+}
+
+.cost-price {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 14px;
+}
+
+.cost-price-part {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cost-price-part canvas {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+}
+
+.cost-price-notes:not(:empty) {
+  margin-top: 6px;
+}

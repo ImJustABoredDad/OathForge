@@ -1,5 +1,14 @@
 import type { RowDataPacket } from 'mysql2/promise'
-import { LOOKUP_TITLES, type LookupKind, type LookupResult, type Resolved, type ResolveResponse } from '@shared/lookups'
+import {
+  LOOKUP_TITLES,
+  type ItemCard,
+  type LookupKind,
+  type LookupResult,
+  type Resolved,
+  type ResolveResponse
+} from '@shared/lookups'
+import type { ExtendedCostListItem } from '@shared/extended-cost/tables'
+import type { ItemSetListItem } from '@shared/item/set-tables'
 import { escapeLike, withoutLimit } from './database/sql'
 import type { WorldDatabase } from './database/pool'
 import { ClientDataUnavailable, type ClientData, type NamedMap } from './dbc/client-data'
@@ -74,7 +83,10 @@ export class Lookups {
 
   constructor(
     private readonly db: WorldDatabase,
-    private readonly client: ClientData
+    private readonly client: ClientData,
+    /** The DBC database's (editable) copies of ItemExtendedCost and ItemSet, used before the client files when imported. */
+    private readonly importedCosts?: () => Promise<ExtendedCostListItem[]>,
+    private readonly importedItemSets?: () => Promise<ItemSetListItem[]>
   ) {
     this.dbc = {
       faction: () => client.factionTemplates(),
@@ -99,6 +111,30 @@ export class Lookups {
     }
   }
 
+  private async extendedCostMap(): Promise<NamedMap> {
+    if (this.importedCosts) {
+      try {
+        const rows = await this.importedCosts()
+        return new Map(rows.map((row) => [row.entry, { label: row.name, detail: row.detail || undefined }]))
+      } catch {
+        // Vendors can still use the installed DBC when the editable copy is unavailable.
+      }
+    }
+    return this.dbc.extendedCost()
+  }
+
+  private async itemSetMap(): Promise<NamedMap> {
+    if (this.importedItemSets) {
+      try {
+        const rows = await this.importedItemSets()
+        return new Map(rows.map((row) => [row.entry, { label: row.name }]))
+      } catch {
+        // Use the installed DBC when the editable copy is unavailable.
+      }
+    }
+    return this.dbc.itemSet()
+  }
+
   async resolve(kind: LookupKind, rawIds: (number | string)[]): Promise<ResolveResponse> {
     const ids = [...new Set(rawIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))]
     const results: Record<string, Resolved> = {}
@@ -106,6 +142,14 @@ export class Lookups {
     for (const id of ids) results[id] = { label: null }
 
     try {
+      if (kind === 'extendedCost' || kind === 'itemSet') {
+        const map = await (kind === 'itemSet' ? this.itemSetMap() : this.extendedCostMap())
+        for (const id of ids) {
+          const cost = map.get(id)
+          if (cost) results[id] = { label: cost.label + (cost.detail ? ' (' + cost.detail + ')' : '') }
+        }
+        return { results }
+      }
       const named = NAMED_TABLES[kind]
       const counted = COUNTED_TABLES[kind]
       if (kind === 'display') return await this.resolveCreatureDisplays(ids)
@@ -139,6 +183,8 @@ export class Lookups {
 
   async search(kind: LookupKind, rawQuery: string): Promise<LookupResult[]> {
     const q = rawQuery.trim()
+    if (kind === 'itemSet') return searchMap(await this.itemSetMap(), q)
+    if (kind === 'extendedCost') return searchMap(await this.extendedCostMap(), q)
     const isNumber = /^\d+$/.test(q)
     const like = `%${escapeLike(q)}%`
 
@@ -271,6 +317,34 @@ export class Lookups {
       if (err instanceof ClientDataUnavailable) return null
       throw err
     }
+  }
+
+  /** Name, quality, icon and slot of items in item_template, in the order asked; ids it doesn't have are left out. */
+  async items(rawIds: number[]): Promise<ItemCard[]> {
+    const ids = [...new Set(rawIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))]
+    if (!ids.length) return []
+    const rows = await this.query(sql('lookup.item_cards'), [ids])
+    const icons = this.optional(() => this.client.itemDisplays())
+    const byId = new Map(
+      rows.map((row): [number, ItemCard] => {
+        // itemDisplays() names a display by its model when it has no icon.
+        const display = icons?.get(Number(row.displayid))
+        const icon = display && display.label !== 'No icon' && display.label !== display.detail ? display.label : null
+        return [
+          Number(row.id),
+          {
+            id: Number(row.id),
+            name: String(row.name ?? ''),
+            quality: Number(row.Quality ?? 1),
+            icon: icon ? `Interface\\Icons\\${icon}.blp` : null,
+            inventoryType: Number(row.InventoryType ?? 0),
+            itemLevel: Number(row.ItemLevel ?? 0),
+            itemSet: Number(row.itemset ?? 0)
+          }
+        ]
+      })
+    )
+    return ids.flatMap((id) => byId.get(id) ?? [])
   }
 
   private async query(text: string, params: unknown[]): Promise<RowDataPacket[]> {

@@ -11,7 +11,7 @@ import type {
 } from './dbc-database'
 import type { GearSetDraft } from './item/set-maker'
 import type { ItemListItem, ItemRecord, ItemUsage } from './item/tables'
-import type { LookupKind, LookupResult, ResolveResponse } from './lookups'
+import type { ItemCard, LookupKind, LookupResult, ResolveResponse } from './lookups'
 import type {
   CreatureTooltipInfo,
   DisplayDetails,
@@ -32,6 +32,8 @@ import type {
 import type { LootListItem, LootRecord, LootTableId, LootUsage } from './loot/tables'
 import type { BroadcastTextInfo, NpcTextListItem, NpcTextRecord, NpcTextUsage } from './npc-text/tables'
 import type { VendorListItem, VendorRecord } from './npc-vendor/tables'
+import type { ItemSetListItem, ItemSetRecord } from './item/set-tables'
+import type { CostVendorUse, ExtendedCostListItem, ExtendedCostRecord } from './extended-cost/tables'
 import type { CharTitleListItem, CharTitleRecord } from './title/tables'
 import type { SpellIconItem, SpellListItem, SpellLists, SpellRecord, SpellUsage } from './spell/tables'
 import type {
@@ -88,6 +90,11 @@ export const RECORD_APIS = {
     methods: ['list', 'load', 'save', 'changeId', 'create', 'createSet', 'delete', 'nextEntry', 'usage']
   },
   loot: { prefix: 'loot', methods: ['list', 'load', 'save', 'create', 'delete', 'nextEntry', 'usage'] },
+  itemSets: { prefix: 'item-set', methods: ['listSets', 'load', 'save', 'create', 'delete', 'nextEntry', 'assigned'] },
+  extendedCosts: {
+    prefix: 'extended-cost',
+    methods: ['listCosts', 'load', 'save', 'create', 'delete', 'nextEntry', 'vendors']
+  },
   titles: { prefix: 'title', methods: ['list', 'load', 'save', 'create', 'delete', 'nextEntry'] },
   spells: {
     prefix: 'spell',
@@ -129,6 +136,7 @@ export const IpcChannel = {
   pickFolder: 'dialog:pick-folder',
   lookupResolve: 'lookup:resolve',
   lookupSearch: 'lookup:search',
+  lookupItems: 'lookup:items',
   dbcDbStatus: 'dbc-db:status',
   dbcDbImport: 'dbc-db:import',
   dbcDbExport: 'dbc-db:export',
@@ -389,6 +397,28 @@ export interface Api {
     nextEntry(table: LootTableId): Promise<number>
     usage(table: LootTableId, entry: number): Promise<LootUsage>
   }
+  /** ItemSet.dbc in the DBC database (Client → Noteworthy → Item Sets). Saving pieces also sets item_template.itemset. */
+  itemSets: {
+    listSets(): Promise<ItemSetListItem[]>
+    load(id: number): Promise<ItemSetRecord | null>
+    save(record: ItemSetRecord): Promise<ItemSetRecord>
+    create(id: number, name: string, copyFrom?: number): Promise<ItemSetRecord>
+    delete(id: number): Promise<void>
+    nextEntry(): Promise<number>
+    /** Items whose item_template.itemset is this set. */
+    assigned(id: number): Promise<number[]>
+  }
+  /** ItemExtendedCost.dbc in the DBC database (Client → Noteworthy → Extended Costs): vendor prices. */
+  extendedCosts: {
+    listCosts(): Promise<ExtendedCostListItem[]>
+    load(id: number): Promise<ExtendedCostRecord | null>
+    save(record: ExtendedCostRecord): Promise<ExtendedCostRecord>
+    create(id: number, name: string, copyFrom?: number): Promise<ExtendedCostRecord>
+    delete(id: number): Promise<void>
+    nextEntry(): Promise<number>
+    /** The npc_vendor listings that use this cost. */
+    vendors(id: number): Promise<CostVendorUse[]>
+  }
   /** CharTitles.dbc in the DBC database (DBC page, Titles tab). */
   titles: {
     list(): Promise<CharTitleListItem[]>
@@ -484,6 +514,8 @@ export interface Api {
   lookups: {
     resolve(kind: LookupKind, ids: (number | string)[]): Promise<ResolveResponse>
     search(kind: LookupKind, query: string): Promise<LookupResult[]>
+    /** Name, quality, icon and slot of items (item_template), for list rows; missing ids are left out. */
+    items(ids: number[]): Promise<ItemCard[]>
   }
   /** The DBC database: DBC files imported into MySQL and exported back. */
   dbcDatabase: {

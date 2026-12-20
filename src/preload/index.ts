@@ -81,7 +81,8 @@ const api: Api = {
   ...records,
   lookups: {
     resolve: (kind, ids) => ipcRenderer.invoke(IpcChannel.lookupResolve, kind, ids),
-    search: (kind, query) => ipcRenderer.invoke(IpcChannel.lookupSearch, kind, query)
+    search: (kind, query) => ipcRenderer.invoke(IpcChannel.lookupSearch, kind, query),
+    items: (ids) => ipcRenderer.invoke(IpcChannel.lookupItems, ids)
   },
   dbcDatabase: {
     status: () => ipcRenderer.invoke(IpcChannel.dbcDbStatus),

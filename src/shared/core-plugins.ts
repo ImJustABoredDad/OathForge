@@ -19,6 +19,7 @@ export const CORE_PLUGIN_META: Record<string, CorePluginMeta> = {
   dbc: { name: 'DBC', prefixes: ['dbc.'] },
   spells: { name: 'Spells', prefixes: ['spell.'], shared: ['table.'] },
   skills: { name: 'Skills', prefixes: ['profession.'] },
+  'client-noteworthy': { name: 'Client Noteworthy', prefixes: ['item_set.', 'extended_cost.'], shared: ['table.'] },
   titles: { name: 'Titles', prefixes: ['title.'], shared: ['table.'] },
   items: { name: 'Items', prefixes: ['item.'], shared: ['table.'] },
   creatures: { name: 'Creatures', prefixes: ['creature.', 'giver.'], shared: ['quest.insert_row'] },
@@ -26,6 +27,7 @@ export const CORE_PLUGIN_META: Record<string, CorePluginMeta> = {
   quests: { name: 'Quests', prefixes: ['quest.'], shared: ['lookup.quest_giver_'] },
   loot: { name: 'Loot', prefixes: ['loot.'] },
   noteworthy: { name: 'Noteworthy', prefixes: ['npc_text.', 'npc_vendor.'], shared: ['table.'] },
+  'smart-ai': { name: 'Smart AI', prefixes: ['smart-ai.'] },
   'display-ids': { name: 'Display IDs', prefixes: ['display.'] }
 }
 

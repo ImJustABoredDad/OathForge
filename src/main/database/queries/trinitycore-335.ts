@@ -73,6 +73,12 @@ export const BUILT_IN_QUERIES = {
   'display.set_items': `SELECT entry, name, displayid, InventoryType, Quality, ItemLevel, itemset
     FROM item_template WHERE itemset > 0 OR entry IN (?) ORDER BY entry`,
   'display.item_users': 'SELECT entry, name, Quality FROM item_template WHERE displayid = ? ORDER BY entry',
+  'extended_cost.item_names': 'SELECT entry, name FROM item_template WHERE entry IN (?)',
+  'extended_cost.vendors': `SELECT v.entry, v.item, ct.name AS vendor_name, it.name AS item_name
+FROM npc_vendor v
+LEFT JOIN creature_template ct ON ct.entry = v.entry
+LEFT JOIN item_template it ON it.entry = v.item
+WHERE v.ExtendedCost = ? ORDER BY v.entry, v.slot, v.item`,
   'gameobject.count_spawns': 'SELECT COUNT(*) AS n FROM gameobject WHERE id = ?',
   'gameobject.delete_addon': 'DELETE FROM gameobject_template_addon WHERE entry = ?',
   'gameobject.delete_spawn_addons':
@@ -96,7 +102,17 @@ export const BUILT_IN_QUERIES = {
     'SELECT COUNT(*) AS n FROM creature_equip_template WHERE ItemID1 = ? OR ItemID2 = ? OR ItemID3 = ?',
   'item.count_loot_rows': 'SELECT COUNT(*) AS n FROM {table} WHERE Item = ? AND Reference = 0',
   'item.count_vendors': 'SELECT COUNT(*) AS n FROM npc_vendor WHERE item = ?',
+  'item_set.assign': 'UPDATE item_template SET itemset = ? WHERE entry IN (?)',
+  'item_set.assigned': 'SELECT entry FROM item_template WHERE itemset = ? ORDER BY entry',
+  'item_set.engines': `SELECT ENGINE FROM information_schema.TABLES WHERE ENGINE = 'InnoDB'
+  AND ((TABLE_SCHEMA = ? AND TABLE_NAME = 'itemset') OR (TABLE_SCHEMA = ? AND TABLE_NAME = 'item_template'))`,
+  'item_set.lock': 'SELECT * FROM ??.itemset WHERE id = ? FOR UPDATE',
+  'item_set.lock_members': 'SELECT entry, itemset FROM item_template WHERE entry IN (?) ORDER BY entry FOR UPDATE',
+  'item_set.unassign': 'UPDATE item_template SET itemset = 0 WHERE itemset = ? AND entry IN (?)',
+  'item_set.update': 'UPDATE ??.itemset SET ? WHERE id = ?',
   'lookup.count_uses': 'SELECT {column} AS id, COUNT(*) AS n FROM {table} WHERE {column} IN (?) GROUP BY {column}',
+  'lookup.item_cards':
+    'SELECT entry AS id, name, Quality, displayid, InventoryType, ItemLevel, itemset FROM item_template WHERE entry IN (?)',
   'lookup.item_display_types': `SELECT displayid AS id, class, subclass, InventoryType AS slot, COUNT(*) AS n FROM item_template
   WHERE displayid > 0 GROUP BY displayid, class, subclass, InventoryType`,
   'lookup.creature_displays': 'SELECT DisplayID AS id FROM creature_model_info WHERE DisplayID IN (?)',
@@ -330,6 +346,23 @@ export const BUILT_IN_QUERIES = {
   'quest.name_of_entry': 'SELECT LogTitle AS name FROM quest_template WHERE ID = ?',
   'quest.next_entry': 'SELECT COALESCE(MAX(ID), 0) + 1 AS next FROM quest_template',
   'quest.update_template': 'UPDATE quest_template SET ? WHERE ID = ?',
+  'smart-ai.scripts.list':
+    'SELECT s.source_type, s.entryorguid, COUNT(*) AS events,\n       COALESCE(ct.name, ct2.name, gt.name, gt2.name, ct3.name) AS owner_name,\n       COALESCE(ct.AIName, ct2.AIName, gt.AIName, gt2.AIName) AS ai_name\nFROM smart_scripts s\nLEFT JOIN creature_template ct ON s.source_type = 0 AND s.entryorguid > 0 AND ct.entry = s.entryorguid\nLEFT JOIN creature c ON s.source_type = 0 AND s.entryorguid < 0 AND c.guid = -s.entryorguid\nLEFT JOIN creature_template ct2 ON ct2.entry = c.id\nLEFT JOIN gameobject_template gt ON s.source_type = 1 AND s.entryorguid > 0 AND gt.entry = s.entryorguid\nLEFT JOIN gameobject g ON s.source_type = 1 AND s.entryorguid < 0 AND g.guid = -s.entryorguid\nLEFT JOIN gameobject_template gt2 ON gt2.entry = g.id\nLEFT JOIN creature_template ct3 ON s.source_type = 9 AND ct3.entry = FLOOR(s.entryorguid / 100)\nGROUP BY s.source_type, s.entryorguid, owner_name, ai_name\nORDER BY s.source_type, ABS(s.entryorguid), s.entryorguid',
+  'smart-ai.scripts.select': 'SELECT * FROM smart_scripts WHERE source_type = ? AND entryorguid = ? ORDER BY id',
+  'smart-ai.scripts.exists': 'SELECT COUNT(*) AS n FROM smart_scripts WHERE source_type = ? AND entryorguid = ?',
+  'smart-ai.scripts.exist-in':
+    'SELECT DISTINCT entryorguid FROM smart_scripts WHERE source_type = 9 AND entryorguid IN ({ids})',
+  'smart-ai.scripts.delete': 'DELETE FROM smart_scripts WHERE source_type = ? AND entryorguid = ?',
+  'smart-ai.scripts.insert': 'INSERT INTO smart_scripts ({columns}) VALUES ({placeholders})',
+  'smart-ai.owner.creature': 'SELECT entry, name, AIName, ScriptName FROM creature_template WHERE entry = ?',
+  'smart-ai.owner.creature-spawn':
+    'SELECT ct.entry, ct.name, ct.AIName, ct.ScriptName\nFROM creature c JOIN creature_template ct ON ct.entry = c.id WHERE c.guid = ?',
+  'smart-ai.owner.gameobject': 'SELECT entry, name, AIName, ScriptName FROM gameobject_template WHERE entry = ?',
+  'smart-ai.owner.gameobject-spawn':
+    'SELECT gt.entry, gt.name, gt.AIName, gt.ScriptName\nFROM gameobject g JOIN gameobject_template gt ON gt.entry = g.id WHERE g.guid = ?',
+  'smart-ai.owner.set-creature-ai': "UPDATE creature_template SET AIName = 'SmartAI' WHERE entry = ?",
+  'smart-ai.owner.set-gameobject-ai': "UPDATE gameobject_template SET AIName = 'SmartGameObjectAI' WHERE entry = ?",
+  'smart-ai.text.exists': 'SELECT COUNT(*) AS n FROM creature_text WHERE CreatureID = ? AND GroupID = ?',
   'spell.cast_times': 'SELECT id, time, time_per_level, min_time FROM spellcasttimes ORDER BY id',
   'spell.count_recipes': 'SELECT COUNT(*) AS n FROM skilllineability WHERE spell_id = ?',
   'spell.durations': 'SELECT id, base_duration, per_level, max_duration FROM spellduration ORDER BY id',

@@ -1,0 +1,390 @@
+/* Smart AI: a script list on the left, the open script on the right. Colours are the app's variables. */
+.sai {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+.sai-side {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 12px;
+  border-right: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  min-height: 0;
+}
+.sai-side-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sai-side-head h1 {
+  flex: 1;
+  margin: 0;
+  font-size: 15px;
+}
+.sai-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.sai-chips button {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-chip);
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.sai-chips button.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.sai-list {
+  overflow: auto;
+  min-height: 0;
+  display: grid;
+  align-content: start;
+}
+.sai-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--row-line);
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.sai-item:hover {
+  background: var(--row-hover);
+}
+.sai-item.active {
+  background: var(--bg-active);
+}
+.sai-item b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.sai-item small {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+}
+.sai-count {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.sai-more {
+  padding: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.sai [hidden] {
+  display: none !important;
+}
+.sai-main {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.sai-empty {
+  display: grid;
+  gap: 10px;
+  align-content: center;
+  justify-items: start;
+  max-width: 560px;
+  margin: 60px auto;
+  padding: 0 20px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.sai-empty h2 {
+  margin: 0;
+  color: var(--text);
+}
+.sai-head {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-header);
+}
+.sai-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sai-title h1 {
+  margin: 0;
+  font-size: 16px;
+}
+.sai-title span {
+  color: var(--text-muted);
+}
+.sai-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sai-issues {
+  display: grid;
+  gap: 2px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  max-height: 150px;
+  overflow: auto;
+}
+.sai-issue {
+  display: flex;
+  gap: 8px;
+  padding: 1px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font-size: 12px;
+}
+.sai-issue i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+.sai-issue.error i {
+  background: var(--error);
+}
+.sai-issue.warning i {
+  background: var(--warn);
+}
+.sai-issue.ok {
+  color: var(--ok);
+  cursor: default;
+}
+.sai-body {
+  display: grid;
+  grid-template-rows: auto auto;
+  align-content: start;
+  min-height: 0;
+}
+.sai-rows {
+  display: grid;
+  align-content: start;
+}
+.sai-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1.3fr) minmax(0, 1.5fr) minmax(0, 0.8fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 5px 16px;
+  border-bottom: 1px solid var(--row-line);
+  cursor: pointer;
+  font-size: 12.5px;
+}
+.sai-row:hover {
+  background: var(--row-hover);
+}
+.sai-row.active {
+  background: var(--bg-active);
+}
+.sai-row.head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-header);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: default;
+}
+.sai-row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sai-id {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.sai-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.sai-dot.error {
+  background: var(--error);
+}
+.sai-dot.warning {
+  background: var(--warn);
+}
+.sai-link {
+  color: var(--text-faint);
+}
+.sai-tags {
+  display: flex;
+  gap: 4px;
+  color: var(--text-muted);
+}
+.sai-tags em {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-chip);
+  font-style: normal;
+  font-size: 11px;
+}
+
+.sai-edit {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 24px;
+  border-top: 2px solid var(--accent);
+  background: var(--bg-panel);
+}
+.sai-edit-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sai-edit-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 14px;
+}
+.sai-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 1250px) {
+  .sai-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.sai-card {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.sai-card h3 {
+  margin: 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.sai-card select,
+.sai-card input:not([type='checkbox']) {
+  width: 100%;
+  box-sizing: border-box;
+}
+.sai-note {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.sai-param {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+}
+.sai-param > label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.sai-param .sai-value {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+}
+.sai-param .sai-name {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sai-param .sai-name.missing {
+  color: var(--error);
+}
+.sai-flags {
+  display: block;
+  max-width: 100%;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sai-bottom {
+  display: grid;
+  grid-template-columns: 90px 90px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.sai-bottom label {
+  display: grid;
+  gap: 3px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.sai-bottom input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.sai-position {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.sai-position label {
+  display: grid;
+  gap: 2px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+.sai-sql {
+  width: 100%;
+  min-height: 300px;
+  box-sizing: border-box;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+.sai-checks {
+  display: grid;
+  gap: 4px;
+  max-height: 60vh;
+  overflow: auto;
+}
+.sai-checks label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sai-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  font-size: 12px;
+  color: var(--text-muted);
+}

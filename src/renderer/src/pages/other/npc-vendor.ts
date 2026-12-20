@@ -1,4 +1,4 @@
-import { faDragon, faLink, faPlus, faStore, faUser } from '@fortawesome/free-solid-svg-icons'
+import { faCoins, faDragon, faLink, faPenToSquare, faPlus, faStore, faUser } from '@fortawesome/free-solid-svg-icons'
 import {
   MAX_VENDOR_ITEMS,
   NPC_FLAG_VENDOR,
@@ -100,6 +100,13 @@ function itemsTab(ctx: EditorContext<VendorRecord>): Node[] {
     ctx.draft().items.push({ ...defaultRow(npcVendor), entry, item: -Number(vendor.id) })
     ctx.rebuild()
   })
+  const manageCosts = h(
+    'button',
+    { class: 'btn ghost', title: 'Edit the prices in honor, arena points and items (Client → Noteworthy)' },
+    fa(faCoins),
+    'Extended Costs'
+  )
+  manageCosts.addEventListener('click', () => navigate('client-noteworthy', { tab: 'extended-costs' }))
   return [
     dataGrid(ctx, {
       title: 'Items for Sale',
@@ -114,10 +121,24 @@ function itemsTab(ctx: EditorContext<VendorRecord>): Node[] {
         const items = await openMultiPicker('item', { have: (id) => have.has(Number(id)), noun: 'items' })
         return items?.map((item) => ({ entry, item: Number(item.id) })) ?? null
       },
-      actions: [addList],
+      actions: [addList, manageCosts],
       empty: 'Sells nothing yet. Add items, then Save.',
-      field: (index, column, row) =>
-        ctx.field(npcVendor, `items.${index}`, column, () => row(ctx.draft()) ?? {}, { compact: true }).el
+      field: (index, column, row) => {
+        const cell = ctx.field(npcVendor, 'items.' + index, column, () => row(ctx.draft()) ?? {}, { compact: true }).el
+        if (column !== 'ExtendedCost') return cell
+        // Next to the search button: open the cost this row uses (only when it uses one).
+        const cost = (): number => asNumber(row(ctx.draft())?.ExtendedCost)
+        const open = h('button', { class: 'icon-btn', type: 'button', title: 'Edit this cost' }, fa(faPenToSquare))
+        open.addEventListener('click', () => navigate('client-noteworthy', { tab: 'extended-costs', entry: cost() }))
+        const showOpen = (): void => {
+          open.hidden = cost() <= 0
+        }
+        showOpen()
+        ctx.onUpdate(showOpen)
+        const inputRow = cell.querySelector('.input-row')
+        inputRow?.insertBefore(open, inputRow.querySelector('.ref-name'))
+        return cell
+      }
     }),
     h(
       'p',

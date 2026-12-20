@@ -13,6 +13,8 @@ import type { LootRepository } from './database/loot'
 import type { QuestRepository } from './database/quests'
 import type { NpcTextRepository } from './database/npc-text'
 import type { NpcVendorRepository } from './database/npc-vendor'
+import type { ItemSetRepository } from './dbc/item-sets'
+import type { ExtendedCostRepository } from './dbc/extended-costs'
 import type { CharTitleRepository } from './dbc/titles'
 import type { ProfessionRepository } from './dbc/professions'
 import type { SpellRepository } from './dbc/spells'
@@ -53,6 +55,8 @@ export interface Services {
   quests: QuestRepository
   npcText: NpcTextRepository
   npcVendor: NpcVendorRepository
+  itemSets: ItemSetRepository
+  extendedCosts: ExtendedCostRepository
   titles: CharTitleRepository
   professions: ProfessionRepository
   spells: SpellRepository
@@ -88,6 +92,8 @@ export function registerIpc({
   quests,
   npcText,
   npcVendor,
+  itemSets,
+  extendedCosts,
   titles,
   professions,
   spells,
@@ -131,6 +137,8 @@ export function registerIpc({
     items,
     loot,
     quests,
+    itemSets,
+    extendedCosts,
     titles,
     professions,
     spells,
@@ -146,6 +154,7 @@ export function registerIpc({
     lookups.resolve(kind, ids)
   )
   ipcMain.handle(IpcChannel.lookupSearch, (_e, kind: LookupKind, query: string) => lookups.search(kind, query))
+  ipcMain.handle(IpcChannel.lookupItems, (_e, ids: number[]) => lookups.items(ids))
 
   ipcMain.handle(IpcChannel.clientCheck, (_e, path: string) => {
     const data = ClientFiles.dataFolder(path)

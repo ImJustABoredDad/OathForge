@@ -13,6 +13,9 @@ import { stripTypeScriptTypes } from 'node:module'
 import { dirname, extname, join, normalize, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { PLUGIN_API_VERSION, type PluginManifest } from '@shared/plugin-api'
+import { CORE_PLUGIN_META } from '@shared/core-plugins'
+import { sql } from '../database/queries'
+import { BUILT_IN_QUERIES, type QueryName } from '../database/queries/trinitycore-335'
 import { IpcChannel } from '@shared/ipc'
 import type {
   PluginFileCheck,
@@ -138,7 +141,7 @@ export class PluginHost {
     const out: PluginInfo[] = []
     for (const name of readdirSync(this.folder)) {
       const dir = join(this.folder, name)
-      if (name.startsWith('.') || !statSync(dir).isDirectory()) continue
+      if (name.startsWith('.') || Object.hasOwn(CORE_PLUGIN_META, name) || !statSync(dir).isDirectory()) continue
       const info: PluginInfo = { id: name, folder: dir, enabled: enabled.has(name), manifest: null, error: null }
       try {
         info.manifest = readManifest(dir, name)
@@ -261,8 +264,21 @@ export class PluginHost {
     const pool = request.database === 'dbc' ? this.dbc : this.world
     let statements = request.statements
     if (request.named) {
-      const plugin = this.pluginRef(request.plugin ?? '')
-      statements = statements.map(([name, params, tokens]) => [this.querySets.sql(plugin, name, tokens), params])
+      const core = request.plugin ? CORE_PLUGIN_META[request.plugin] : undefined
+      if (core) {
+        // A core plugin written with the plugin API (Smart AI) runs its own statements from the query catalog,
+        // through the query set picked for it on the Settings page.
+        const id = request.plugin!
+        if (this.settings.section('plugins').coreDisabled.includes(id)) throw new Error(core.name + ' is turned off.')
+        statements = statements.map(([name, params, tokens]) => {
+          if (!core.prefixes.some((prefix) => name.startsWith(prefix)) || !Object.hasOwn(BUILT_IN_QUERIES, name))
+            throw new Error(`${core.name} has no statement named ${name}.`)
+          return [sql(name as QueryName, tokens, id), params]
+        })
+      } else {
+        const plugin = this.pluginRef(request.plugin ?? '')
+        statements = statements.map(([name, params, tokens]) => [this.querySets.sql(plugin, name, tokens), params])
+      }
     }
     if (!request.transaction) {
       const [query, params] = statements[0] ?? ['']

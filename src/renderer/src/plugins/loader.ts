@@ -385,6 +385,7 @@ const nonce = (): string => (Date.now().toString(36) + Math.random().toString(36
 // A file in a plugin's folder was saved: a running plugin reloads; the Plugins page (when open)
 // shows a fresh check.
 window.api.plugins.onChanged((id) => {
+  if (corePlugin(id)) return
   void (async () => {
     if (running.has(id) || states.get(id)?.status === 'error') await reloadPlugin(id)
     else await loadPlugins()

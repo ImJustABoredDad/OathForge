@@ -1,4 +1,5 @@
 import {
+  faBolt,
   faBookmark,
   faCrown,
   faDragon,
@@ -15,6 +16,7 @@ import {
 import { CORE_PLUGIN_META } from '@shared/core-plugins'
 import type { Dispose } from '@shared/plugin-api'
 import { indexOf } from '../data/indexes'
+import { renderClientNoteworthy } from '../pages/client-noteworthy'
 import { renderCreatures } from '../pages/creatures'
 import { renderDbc } from '../pages/dbc/index'
 import { renderDisplays } from '../pages/displays/index'
@@ -27,6 +29,7 @@ import { renderProfessions } from '../pages/professions/index'
 import { renderQuests } from '../pages/quests/index'
 import { renderSpells } from '../pages/spells/index'
 import { renderTitles } from '../pages/titles/index'
+import { activateSmartAi, renderSmartAi } from './smart-ai'
 import type { PageDef } from '../pages'
 
 /**
@@ -81,6 +84,11 @@ const PLUGINS: Omit<CorePlugin, 'name'>[] = [
     pages: [{ id: 'titles', title: 'Titles', icon: faCrown, render: renderTitles, group: 'Client' }],
   },
   {
+    id: 'client-noteworthy',
+    description: 'Edits ItemSet.dbc (set pieces and bonuses) and ItemExtendedCost.dbc (vendor prices) through their tables in the DBC database.',
+    pages: [{ id: 'client-noteworthy', title: 'Noteworthy', icon: faBookmark, render: renderClientNoteworthy, group: 'Client' }],
+  },
+  {
     id: 'items',
     description: 'Edits item_template.',
     pages: [{ id: 'items', title: 'Items', icon: faShieldHalved, render: renderItems, group: 'Database' }],
@@ -111,6 +119,12 @@ const PLUGINS: Omit<CorePlugin, 'name'>[] = [
     id: 'noteworthy',
     description: 'Tables that need no page of their own: NPC text and vendors.',
     pages: [{ id: 'other', title: 'Noteworthy', icon: faBookmark, render: renderOther, group: 'Database' }],
+  },
+  {
+    id: 'smart-ai',
+    description: 'Edits and checks SmartAI scripts (smart_scripts) of creatures, game objects, area triggers and timed action lists.',
+    pages: [{ id: 'smart-ai.scripts', title: 'Smart AI', icon: faBolt, render: renderSmartAi, group: 'Database' }],
+    activate: activateSmartAi,
   },
   {
     id: 'display-ids',

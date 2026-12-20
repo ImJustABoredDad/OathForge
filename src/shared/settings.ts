@@ -222,13 +222,17 @@ export interface Settings {
   appearance: AppearanceSettings
   creatureList: ListSortSettings
   itemList: ListSortSettings
+  itemSetList: ListSortSettings
   gameobjectList: ListSortSettings
   lootList: ListSortSettings
   questList: ListSortSettings
   lootPage: LootPageSettings
   otherPage: OtherPageSettings
+  /** Client → Noteworthy: the tab that was open last. */
+  clientNoteworthyPage: OtherPageSettings
   npcTextList: ListSortSettings
   vendorList: ListSortSettings
+  extendedCostList: ListSortSettings
   titleList: ListSortSettings
   professionList: ListSortSettings
   spellList: ListSortSettings
@@ -280,6 +284,7 @@ export const defaultSettings: Settings = {
     sortBy: 'entry',
     descending: false
   },
+  itemSetList: { sortBy: 'entry', descending: false },
   itemList: {
     sortBy: 'entry',
     descending: false
@@ -299,6 +304,7 @@ export const defaultSettings: Settings = {
   otherPage: {
     tab: 'npc-text'
   },
+  clientNoteworthyPage: { tab: 'item-sets' },
   npcTextList: {
     sortBy: 'entry',
     descending: false
@@ -307,6 +313,7 @@ export const defaultSettings: Settings = {
     sortBy: 'entry',
     descending: false
   },
+  extendedCostList: { sortBy: 'entry', descending: false },
   titleList: {
     sortBy: 'entry',
     descending: false

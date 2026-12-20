@@ -12,6 +12,8 @@ import { ItemRepository } from './database/items'
 import { LootRepository } from './database/loot'
 import { QuestRepository } from './database/quests'
 import { NpcTextRepository } from './database/npc-text'
+import { ItemSetRepository } from './dbc/item-sets'
+import { ExtendedCostRepository } from './dbc/extended-costs'
 import { NpcVendorRepository } from './database/npc-vendor'
 import { CharTitleRepository } from './dbc/titles'
 import { ProfessionRepository } from './dbc/professions'
@@ -76,6 +78,8 @@ app.whenReady().then(async () => {
   const quests = lazy(() => new QuestRepository(world))
   const npcText = lazy(() => new NpcTextRepository(world))
   const npcVendor = lazy(() => new NpcVendorRepository(world))
+  const itemSets = lazy(() => new ItemSetRepository(settings, world))
+  const extendedCosts = lazy(() => new ExtendedCostRepository(settings, world))
   const titles = lazy(() => new CharTitleRepository(settings))
   const professions = lazy(() => new ProfessionRepository(settings))
   const spells = lazy(() => new SpellRepository(settings))
@@ -87,6 +91,7 @@ app.whenReady().then(async () => {
   backends.onStop('creatures', creatures)
   backends.onStop('gameobjects', gameobjects)
   backends.onStop('items', items)
+  backends.onStop('client-noteworthy', itemSets, extendedCosts)
   backends.onStop('loot', loot)
   backends.onStop('quests', quests)
   backends.onStop('noteworthy', npcText, npcVendor)
@@ -108,10 +113,12 @@ app.whenReady().then(async () => {
     quests,
     npcText,
     npcVendor,
+    itemSets,
+    extendedCosts,
     titles,
     professions,
     spells,
-    lookups: new Lookups(world, clientData),
+    lookups: new Lookups(world, clientData, () => extendedCosts.listCosts(), () => itemSets.listSets()),
     dbcDatabase: lazy(() => new DbcDatabase(settings)),
     models,
     tooltips: new Tooltips(models),

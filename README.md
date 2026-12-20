@@ -20,7 +20,7 @@ Electron + TypeScript, built with electron-vite. Dark and light themes, with an 
 
 ## Pages
 
-The sidebar has the **Editor** on its own at the top (the app opens on it), then **Client** (DBC: the client's files, and the editors built on them: Spells, Skills, Titles), **Database** (Items, Creatures, Game Objects, Quests, Loot, Noteworthy: the world database's editors) and **Tools** (Display IDs: a page that finds things across tables and files rather than editing one table). Plugins in the Plugins folder (Loot Boxes, Chests and AI Integration, kept in their own repository: see Plugins) show up under **Plugins** while they are on. **Launch WoW**, Plugins and Settings are pinned at the bottom; Launch WoW starts Wow.exe from the client folder set in Settings (and says why when it can't).
+The sidebar has the **Editor** on its own at the top (the app opens on it), then **Client** (DBC: the client's files, and the editors built on them: Spells, Skills, Titles, Noteworthy), **Database** (Items, Creatures, Game Objects, Quests, Loot, Noteworthy, Smart AI: the world database's editors) and **Tools** (Display IDs: a page that finds things across tables and files rather than editing one table). Plugins in the Plugins folder (Loot Boxes, Chests and AI Integration, kept in their own repository: see Plugins) show up under **Plugins** while they are on. **Launch WoW**, Plugins and Settings are pinned at the bottom; Launch WoW starts Wow.exe from the client folder set in Settings (and says why when it can't).
 
 Creatures, Items and Game Objects work the same way (`src/renderer/src/components/record/`):
 
@@ -196,6 +196,17 @@ Edits `npc_vendor`: the items each creature sells.
 - **New** picks a creature with no items yet; **Duplicate** copies the items to another creature; **Delete** removes the rows only, never the creature, and says which vendors include the list first.
 - Apply with `.reload npc_vendor` or a worldserver restart.
 
+### Client Noteworthy
+
+Client files that don't need a page of their own, one tab each (like the Database Noteworthy page; page id `client-noteworthy`, open a tab and record with `navigate('client-noteworthy', { tab, entry })`). Both edit the file's table in the DBC database: import the file on the DBC page first, and after saving, export it to the client (in a patch) and the server's dbc folder and restart the worldserver. Source: `src/renderer/src/pages/client-noteworthy/`, `src/main/dbc/item-sets.ts`, `src/main/dbc/extended-costs.ts`.
+
+- **Item Sets** (`ItemSet.dbc`): the pieces (up to 17) as item rows with icon, slot and item level, added with the pick-many dialog; the bonuses (up to 8) as "(n) Set:" lines with the spell's icon and description; the skill requirement and translated names; on the right, the set as an item tooltip shows it. The server counts an equipped item toward a set by `item_template.itemset` (ItemSet.dbc only lists the pieces for the tooltip), so Save sets `itemset` on every piece and clears it on removed ones, in the same transaction as the DBC row (both tables must be InnoDB). Each piece says whether it is in the set, will join it on Save, or belongs to another set; items that have the set in `item_template` but aren't pieces (heroic versions…) are listed with **Add as Piece**.
+- **Extended Costs** (`ItemExtendedCost.dbc`, `npc_vendor.ExtendedCost`): honor, arena points, up to 5 items with quantities, and the personal arena rating and bracket; on the right, the price as the vendor window shows it; under the editor, the vendors that sell for this cost, each with **Open**. The list names the items. Vendors' **Extended cost** column has an edit button that opens the row's cost here.
+
+### Smart AI
+
+Edits `smart_scripts` (core plugin `smart-ai`, written with the plugin API in `src/renderer/src/core-plugins/smart-ai/`): creatures, game objects, area triggers and timed action lists. What each event, action and target takes, and which events a script type may use, is generated from the TrinityCore source into `smart-data.js` (`dev/generate.cjs`); the checks follow the server's own load checks and run as you type (`dev/test.cjs` tests them). Save replaces the whole script in one transaction; apply with `.reload smart_scripts`. The Creatures and Game Objects editors have a **Smart AI** button, and the Editor's selection panel has **Open Smart AI Script** (the spawn's own script first, then its template's) or **Create Smart AI Script**. Its SQL is the `smart-ai.*` statements of the query catalog, run through `core.database.queries` (a core plugin's named statements come from the catalog, through the query set picked for it).
+
 ### Display IDs
 
 The Display ID Finder: every record of CreatureDisplayInfo.dbc (**Creature Displays** tab), ItemDisplayInfo.dbc (**Item Displays**) and GameObjectDisplayInfo.dbc (**Game Object Displays** for M2 models, **WMO Displays** for WMOs), and SpellVisual.dbc (**Spell Visuals**), with its 3D model. Reads only.
@@ -357,7 +368,8 @@ src/
     database/npc-vendor.ts  Vendors (npc_vendor), Noteworthy's Vendors tab
     database/queries/      The shipped SQL (trinitycore-335.ts); query-files.ts writes and reads the query set files
     database/rows.ts       Validates rows against the table definitions before writing
-    dbc/                   DBC reader and the names taken from it (client-data.ts)
+    dbc/                   DBC reader and the names taken from it (client-data.ts); item-sets.ts and
+                           extended-costs.ts (Client Noteworthy, in the DBC database)
     dbc/database.ts        The DBC page: import into MySQL, export back, compare, delete
     dbc/codec.ts           Reads and writes whole DBC files
     dbc/meta/              Column definitions of every DBC file
@@ -415,6 +427,7 @@ src/
       pages/map/           The Editor page: index.ts (header, find, zones, layers, phase, history, status), built on
                            components/world and components/map-editor
       pages/other/         Noteworthy page: index.ts (tabs), one file per table (npc-text.ts, npc-vendor.ts)
+      pages/client-noteworthy/  Client Noteworthy page: index.ts (tabs), item-sets.ts, extended-costs.ts
       pages/displays/      Display ID Finder; set-viewer.ts is the Set Viewer
       lib/                 Helpers: dom.ts, icons.ts, lookup-cache.ts, navigation.ts (open another page at a record), theme.ts (theme and accent colour)
       styles/              index.css imports one file per part of the UI
