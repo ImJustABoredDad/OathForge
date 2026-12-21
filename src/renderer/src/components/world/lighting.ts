@@ -17,6 +17,12 @@ export interface WorldUniforms {
   uShade: { value: number }
   /** 1: the baked shadows show (terrain shadow maps, building vertex paint); 0: they are left out. */
   uShadow: { value: number }
+  /** 1: edit mode's grid (chunk and tile edges) is drawn on the terrain. */
+  uGrid: { value: number }
+  /** Height contour lines on the terrain every this many yards (0: none). */
+  uContour: { value: number }
+  /** 1: ground too steep to walk on is tinted red. */
+  uSlope: { value: number }
   uFogColor: { value: Color }
   uFogNear: { value: number }
   uFogFar: { value: number }
@@ -38,6 +44,9 @@ export function createWorldUniforms(): WorldUniforms {
     uLightDir: { value: new Vector3(...sunDirection(DEFAULT_MINUTES)) },
     uShade: { value: 1 },
     uShadow: { value: 1 },
+    uGrid: { value: 0 },
+    uContour: { value: 0 },
+    uSlope: { value: 0 },
     uFogColor: { value: new Color(0.7, 0.78, 0.86) },
     uFogNear: { value: 1200 },
     uFogFar: { value: 2000 },
@@ -188,3 +197,31 @@ vec3 applyFog(vec3 color, float distance) {
   return mix(color, uFogColor, smoothstep(uFogNear, uFogFar, distance));
 }
 `
+
+/**
+ * Neutral daylight for drawing minimap tiles, as the client's own minimaps look: even light from the north-west,
+ * clear blue water, whatever the zone's light is. Returns a function that puts the view's light back.
+ */
+export function applyMinimapLight(uniforms: WorldUniforms): () => void {
+  const keys = ['uAmbient', 'uDiffuse', 'uRiverClose', 'uRiverFar', 'uOceanClose', 'uOceanFar'] as const
+  const colors = keys.map((k) => uniforms[k].value.clone())
+  const dir = uniforms.uLightDir.value.clone()
+  const alpha = uniforms.uWaterAlpha.value.clone()
+  const shade = uniforms.uShade.value
+  uniforms.uAmbient.value.setRGB(0.55, 0.55, 0.55)
+  uniforms.uDiffuse.value.setRGB(0.55, 0.55, 0.52)
+  uniforms.uRiverClose.value.setRGB(0.2, 0.5, 0.52)
+  uniforms.uRiverFar.value.setRGB(0.1, 0.34, 0.44)
+  uniforms.uOceanClose.value.setRGB(0.2, 0.52, 0.56)
+  uniforms.uOceanFar.value.setRGB(0.1, 0.34, 0.46)
+  uniforms.uWaterAlpha.value.set(0.3, 0.85, 0.3, 0.9)
+  // Mostly from above, leaning in from the north-west (render −x, −z) so slopes still read.
+  uniforms.uLightDir.value.set(0.35, -0.85, 0.35).normalize()
+  uniforms.uShade.value = 1
+  return () => {
+    keys.forEach((k, i) => uniforms[k].value.copy(colors[i]!))
+    uniforms.uLightDir.value.copy(dir)
+    uniforms.uWaterAlpha.value.copy(alpha)
+    uniforms.uShade.value = shade
+  }
+}

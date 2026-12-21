@@ -9,6 +9,7 @@ import type {
   TextureData,
   TextureRef
 } from '@shared/model'
+import { readFileSync } from 'node:fs'
 import type { ModelRef } from '@shared/world'
 import { locateDbc } from '../dbc/client-data'
 import { DbcFile } from '../dbc/reader'
@@ -342,6 +343,17 @@ export class ModelService {
       const name = godi.dbc.string(r, 1)
       if (!name) return { unavailable: 'This display has no model.' }
       if (/\.wmo$/i.test(name)) return this.wmoScene(displayId)
+      return this.m2FileScene(name)
+    })
+  }
+
+  /** Any model (.m2/.mdx) or root WMO in the client's archives, by path (edit mode's object list). */
+  fileScene(path: string): SceneResult {
+    return /\.wmo$/i.test(path) ? this.wmoFileScene(path) : this.m2FileScene(path)
+  }
+
+  private m2FileScene(name: string): SceneResult {
+    return this.guard(() => {
       const notes: string[] = []
       const file = this.loadModel(m2Path(name))
       const textures: Record<number, TextureRef> = {}
@@ -410,6 +422,12 @@ export class ModelService {
       if (r === undefined) return { unavailable: `Display ${displayId} is not in GameObjectDisplayInfo.dbc.` }
       const path = godi.dbc.string(r, 1)
       if (!/\.wmo$/i.test(path)) return { unavailable: 'This display is not a WMO.' }
+      return this.wmoFileScene(path)
+    })
+  }
+
+  private wmoFileScene(path: string): SceneResult {
+    return this.guard(() => {
       const root = this.files.read(path)
       if (!root) return { unavailable: `${path} was not found in the client's archives.` }
       const base = path.slice(0, -4)
@@ -456,6 +474,18 @@ export class ModelService {
   /** Opens a DBC file: from the DBC folder, or the client's archives if it isn't there. */
   dbc(file: string): DbcFile {
     return this.table(file).dbc
+  }
+
+  /** A DBC file's bytes: from the DBC folder, or the client's archives if it isn't there (null: in neither). */
+  dbcData(file: string): Buffer | null {
+    const folder = this.dbcPath()
+    const path = folder ? locateDbc(folder, file) : null
+    return path ? readFileSync(path) : this.files.read(`DBFilesClient\\${file}`)
+  }
+
+  /** Reads a DBC file again next time it is asked for (it was written to). */
+  forgetDbc(file: string): void {
+    this.tables.delete(file)
   }
 
   /** The record index of an id in a DBC file (field 0), or undefined. */

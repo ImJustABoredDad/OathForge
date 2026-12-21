@@ -3,6 +3,10 @@ import {
   faArrowRotateLeft,
   faArrowRotateRight,
   faArrowsUpDownLeftRight,
+  faBookmark,
+  faBorderAll,
+  faDrawPolygon,
+  faTrashCan,
   faClockRotateLeft,
   faBuilding,
   faChevronRight,
@@ -14,9 +18,11 @@ import {
   faLayerGroup,
   faLightbulb,
   faLocationDot,
+  faMountain,
   faMagnifyingGlass,
   faMap,
   faPause,
+  faPlus,
   faPlay,
   faRotate,
   faRotateLeft,
@@ -27,10 +33,16 @@ import {
   faCalendarDays,
   faTree,
   faUpRightAndDownLeftFromCenter,
-  faWater
+  faWater,
+  faCouch,
+  faMountainSun,
+  faWaveSquare,
+  faPersonHiking,
+  faDiagramProject,
+  faBan
 } from '@fortawesome/free-solid-svg-icons'
-import type { MapViewSettings } from '@shared/settings'
-import type { MapListItem, MapObject } from '@shared/world'
+import { defaultSettings, type MapViewSettings } from '@shared/settings'
+import { CHUNK_SIZE, TILE_SIZE, ZEROPOINT, type MapListItem, type MapObject, type WorldMapInfo } from '@shared/world'
 import type { MapAreas, MapZone } from '@shared/world-edit'
 import { confirmModal, unsavedChangesModal } from '../../components/modal'
 import { ALL_PHASES, type WorldViewStatus } from '../../components/world/world-view'
@@ -39,6 +51,9 @@ import { fa } from '../../lib/icons'
 import type { PageInstance } from '../index'
 import { provider } from '../../plugins/providers'
 import { MAX_WIDTH, MIN_WIDTH, SPAWN_DRAG_TYPE } from '../../components/map-editor/spawn-panel'
+import type { TerrainPanel } from '../../components/map-editor/terrain-panel'
+import { addTilesDialog, newMapDialog } from '../../components/map-editor/new-map-dialog'
+import { minimapDialog } from '../../components/map-editor/minimap-tool'
 import { pageHeader } from '../../components/page-header'
 import { clockText } from '@shared/light'
 import { plural } from '@shared/text'
@@ -97,10 +112,18 @@ type Toggle =
   | 'gameEvents'
   | 'showModels'
   | 'showWmos'
+  | 'showWmoDoodads'
   | 'showWater'
   | 'lighting'
   | 'shadows'
   | 'fog'
+  | 'showGrid'
+  | 'wireframe'
+  | 'showTerrain'
+  | 'showContours'
+  | 'showSlopes'
+  | 'showAreas'
+  | 'showImpass'
 
 const GAME_EVENTS_TITLE =
   'Game events (holidays, Darkmoon Faire…): spawns of the events running now only, as in game. ' +
@@ -115,6 +138,11 @@ const LAYERS: { key: Toggle; icon: typeof faMap; title: string }[] = [
   { key: 'gameEvents', icon: faCalendarDays, title: GAME_EVENTS_TITLE },
   { key: 'showModels', icon: faTree, title: 'Models placed by the map: trees, rocks, lamps…' },
   { key: 'showWmos', icon: faBuilding, title: 'WMOs: buildings, caves, cities' },
+  {
+    key: 'showWmoDoodads',
+    icon: faCouch,
+    title: 'WMO doodads: the furniture, lamps and clutter placed inside buildings'
+  },
   { key: 'showWater', icon: faWater, title: 'Water, ocean, lava and slime' },
   {
     key: 'lighting',
@@ -127,14 +155,45 @@ const LAYERS: { key: Toggle; icon: typeof faMap; title: string }[] = [
     icon: faCircleHalfStroke,
     title: 'Shadows: the shadows baked into the terrain and the shading painted into buildings. Off: they are left out'
   },
-  { key: 'fog', icon: faSmog, title: 'Fog: fade the distance into the fog colour' }
+  { key: 'fog', icon: faSmog, title: 'Fog: fade the distance into the fog colour' },
+  {
+    key: 'showGrid',
+    icon: faBorderAll,
+    title: 'Grid: chunk edges (green) and ADT tile edges (brighter green) on the terrain'
+  },
+  {
+    key: 'wireframe',
+    icon: faDrawPolygon,
+    title: 'Wireframe: the terrain’s triangles drawn over it in yellow (textures and models stay)'
+  },
+  {
+    key: 'showTerrain',
+    icon: faMountainSun,
+    title: 'Terrain: the ground itself. Off: only models, buildings, water and spawns (to work under or inside things)'
+  },
+  {
+    key: 'showContours',
+    icon: faWaveSquare,
+    title: 'Contours: a blue height line every 5 yards, a wider one every 25'
+  },
+  { key: 'showSlopes', icon: faPersonHiking, title: 'Slopes: ground too steep to walk on, in red' },
+  { key: 'showAreas', icon: faDiagramProject, title: 'Areas: each chunk tinted by its zone (AreaTable)' },
+  { key: 'showImpass', icon: faBan, title: 'Impassable: the chunks marked impassable' }
 ]
 
+/** Layers that tint the chunks: only one at a time. */
+const TINT_LAYERS: Toggle[] = ['showAreas', 'showImpass']
+
 export async function renderMap(root: HTMLElement): Promise<PageInstance> {
-  let settings: MapViewSettings = (await window.api.settings.get()).mapView
+  // Over the defaults: a setting that isn't there yet must read as its default, not undefined.
+  let settings: MapViewSettings = { ...defaultSettings.mapView, ...(await window.api.settings.get()).mapView }
   let maps: MapListItem[] = []
   let currentId: number | null = null
+  /** The opened map's WDT and names (Add tiles shows its tiles). */
+  let currentInfo: WorldMapInfo | null = null
   let ticket = 0
+  /** The layer bar's buttons, by what they show (the tint layers turn each other off). */
+  const layerButtons = new Map<Toggle, HTMLElement>()
 
   const save = (): void => {
     // warnDeleteData is set by the delete warning's "Don't ask again", so it's read fresh, not from this copy.
@@ -148,6 +207,15 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
 
   // ── Header ───────────────────────────────────────────────────────
   const mapSelect = h('select', { class: 'map-select', title: 'Map (Map.dbc)', disabled: true })
+  const newMapBtn = h(
+    'button',
+    {
+      class: 'icon-btn',
+      type: 'button',
+      title: 'New map: flat tiles and a Map.dbc row, written to the export folders'
+    },
+    fa(faPlus)
+  )
   const status = h('span', { class: 'inline-status', 'data-kind': 'busy' })
   const findInput = h('input', {
     type: 'search',
@@ -158,7 +226,13 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
   })
   const findResults = h('div', { class: 'map-find-results panel' })
   findResults.hidden = true
-  const find = h('div', { class: 'map-find' }, fa(faMagnifyingGlass, 'map-find-icon'), findInput, findResults)
+  const find = h(
+    'div',
+    { class: 'map-find map-spawn-only' },
+    fa(faMagnifyingGlass, 'map-find-icon'),
+    findInput,
+    findResults
+  )
   const copyBtn = h(
     'button',
     { class: 'btn small map-status-copy', title: 'Copy a .go xyz command for the camera’s spot (server coordinates)' },
@@ -166,9 +240,14 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     'Coords'
   )
   const helpBtn = h('button', { class: 'icon-btn', title: 'Controls' }, fa(faKeyboard))
-  const undoBtn = h('button', { class: 'icon-btn', title: 'Undo (Ctrl+Z)' }, fa(faArrowRotateLeft))
-  const redoBtn = h('button', { class: 'icon-btn', title: 'Redo (Ctrl+Y)' }, fa(faArrowRotateRight))
-  const historyBtn = h('button', { class: 'icon-btn', title: 'Action History' }, fa(faClockRotateLeft))
+  const bookmarkBtn = h(
+    'button',
+    { class: 'icon-btn', title: 'Camera bookmarks: spots of this map to fly back to' },
+    fa(faBookmark)
+  )
+  const undoBtn = h('button', { class: 'icon-btn map-spawn-only', title: 'Undo (Ctrl+Z)' }, fa(faArrowRotateLeft))
+  const redoBtn = h('button', { class: 'icon-btn map-spawn-only', title: 'Redo (Ctrl+Y)' }, fa(faArrowRotateRight))
+  const historyBtn = h('button', { class: 'icon-btn map-spawn-only', title: 'Action History' }, fa(faClockRotateLeft))
   const timeText = h('span', {}, clockText(settings.timeOfDay))
   const timeBtn = h(
     'button',
@@ -188,16 +267,16 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
   })
   /** The game events layer button (made with the layer bar). */
   let eventsButton: HTMLElement | null = null
-  const changesLabel = h('span', { class: 'map-changes' })
+  const changesLabel = h('span', { class: 'map-changes map-spawn-only' })
   const discardBtn = h(
     'button',
-    { class: 'btn', title: 'Drop every change and read the map again' },
+    { class: 'btn map-spawn-only', title: 'Drop every change and read the map again' },
     fa(faRotateLeft),
     'Discard'
   )
   const saveBtn = h(
     'button',
-    { class: 'btn primary', title: 'Write every change to the world database (Ctrl+S)' },
+    { class: 'btn primary map-spawn-only', title: 'Write every change to the world database (Ctrl+S)' },
     fa(faFloppyDisk),
     'Save'
   )
@@ -216,22 +295,35 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     showNavmesh: false,
     showModels: settings.showModels,
     showWmos: settings.showWmos,
+    showWmoDoodads: settings.showWmoDoodads,
     showWater: settings.showWater,
     lighting: settings.lighting,
     shadows: settings.shadows,
     timeOfDay: settings.timeOfDay,
-    fog: settings.fog
+    fog: settings.fog,
+    showGrid: settings.showGrid,
+    wireframe: settings.wireframe,
+    showTerrain: settings.showTerrain,
+    showContours: settings.showContours,
+    showSlopes: settings.showSlopes,
+    showAreas: settings.showAreas,
+    showImpass: settings.showImpass
   })
 
   const position = h('div', { class: 'map-status-line' })
   const place = h('div', { class: 'map-status-line' })
   const stats = h('div', { class: 'map-status-line muted' })
+  /** Edit mode: what is under the cursor (position, height, tile and chunk, area, slope). */
+  const cursorLine = h('div', { class: 'map-status-line map-status-cursor', hidden: true })
+  const cursorSep = h('span', { class: 'map-status-sep', hidden: true })
   const overlay = h(
     'div',
     { class: 'map-status' },
     position,
     h('span', { class: 'map-status-sep' }),
     place,
+    cursorSep,
+    cursorLine,
     h('span', { class: 'map-status-sep' }),
     stats,
     h('span', { class: 'spacer' }),
@@ -261,6 +353,58 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     h('p', { class: 'muted' }, 'Click a step to go back (or forward) to it. Saving or discarding starts a new history.')
   )
   historyPanel.hidden = true
+
+  // Camera bookmarks: named spots per map (settings.mapView.bookmarks).
+  const bookmarkList = h('div', { class: 'map-bookmark-list' })
+  const bookmarkName = h('input', { type: 'text', placeholder: 'Name of this spot', spellcheck: 'false' })
+  const bookmarkAdd = h(
+    'button',
+    { class: 'btn', type: 'button', title: 'Remember where the camera is' },
+    fa(faPlus),
+    'Add'
+  )
+  const bookmarkPanel = h(
+    'div',
+    { class: 'map-popover map-bookmarks panel' },
+    h('h2', {}, 'Camera bookmarks'),
+    bookmarkList,
+    h('div', { class: 'map-bookmark-add' }, bookmarkName, bookmarkAdd)
+  )
+  bookmarkPanel.hidden = true
+  const bookmarksHere = (): { name: string; camera: number[] }[] =>
+    currentId === null ? [] : (settings.bookmarks?.[String(currentId)] ?? [])
+  const setBookmarks = (list: { name: string; camera: number[] }[]): void => {
+    if (currentId === null) return
+    settings = { ...settings, bookmarks: { ...settings.bookmarks, [String(currentId)]: list } }
+    save()
+    fillBookmarks()
+  }
+  function fillBookmarks(): void {
+    const list = bookmarksHere()
+    bookmarkList.replaceChildren(
+      ...(list.length
+        ? list.map((b, i) => {
+            const go = h('button', { class: 'map-bookmark-go', type: 'button', title: 'Fly there' }, b.name)
+            go.addEventListener('click', () => view.setCameraState(b.camera))
+            const remove = h('button', { class: 'icon-btn', type: 'button', title: 'Forget this spot' }, fa(faTrashCan))
+            remove.addEventListener('click', () => setBookmarks(list.filter((_, k) => k !== i)))
+            return h('div', { class: 'map-bookmark' }, go, remove)
+          })
+        : [h('p', { class: 'muted' }, 'No bookmarks on this map yet.')])
+    )
+    bookmarkAdd.disabled = currentId === null
+  }
+  const addBookmark = (): void => {
+    const list = bookmarksHere()
+    const name = bookmarkName.value.trim() || `Spot ${list.length + 1}`
+    bookmarkName.value = ''
+    setBookmarks([...list, { name, camera: view.cameraState() }])
+  }
+  bookmarkAdd.addEventListener('click', addBookmark)
+  bookmarkName.addEventListener('keydown', (e) => {
+    e.stopPropagation()
+    if (e.key === 'Enter') addBookmark()
+  })
 
   const layerBar = layersBar()
 
@@ -302,12 +446,24 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     b.addEventListener('click', () => editor.setGizmoMode(mode))
     return { mode, b }
   })
+  const editModeBtn = h(
+    'button',
+    {
+      class: 'map-tool map-edit-mode',
+      title:
+        'Edit mode: edit the map itself (terrain). The creature and object tools are put away, and the terrain can only be changed while this is on'
+    },
+    fa(faMountain),
+    'Edit mode'
+  )
   const toolbar = h(
     'div',
     { class: 'map-toolbar panel' },
     selectBtn,
     h('div', { class: 'map-toolbar-sep' }),
-    ...gizmoButtons.map((g) => g.b)
+    ...gizmoButtons.map((g) => g.b),
+    h('div', { class: 'map-toolbar-sep map-edit-mode-sep' }),
+    editModeBtn
   )
   const hint = h('div', { class: 'map-hint' })
   hint.hidden = true
@@ -340,17 +496,171 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     }
   )
 
+  // ── Edit mode: the map's terrain, with the database work put away ────
+  let editMode = false
+  let terrainPanel: TerrainPanel | null = null
+  const terrain = provider('terrainEditor')({
+    view,
+    onChange: () => terrainPanel?.refresh(),
+    setStatus: (text, kind) => terrainPanel?.setStatus(text, kind ?? '')
+  })
+  terrainPanel = provider('terrainPanel')(terrain, {
+    save: () => void saveTerrain(),
+    discard: () => {
+      void confirmModal({
+        title: 'Discard Terrain Changes',
+        message: `Drop ${plural(terrain.changeCount, 'unsaved change')} and read the terrain again from its files?`,
+        confirmLabel: 'Discard',
+        danger: true
+      }).then((yes) => {
+        if (!yes) return
+        terrain.discard()
+        terrainPanel?.setStatus('', '')
+      })
+    },
+    addTiles: () => void addTiles(),
+    minimap: () => void openMinimap(),
+    time: { get: () => minutes, set: (m) => setMinutes(m, true) }
+  })
+  terrainPanel.el.hidden = true
+  toolbar.append(terrainPanel.actions)
+
+  /** Edit mode's minimap tool, on the saved terrain (unsaved changes are saved or dropped first). */
+  async function openMinimap(): Promise<void> {
+    const info = currentInfo
+    if (currentId === null || !info) return
+    if (terrain.changeCount) {
+      const choice = await unsavedChangesModal('The terrain')
+      if (choice === 'cancel') return
+      if (choice === 'save' && !(await saveTerrain())) return
+      if (choice === 'discard') terrain.discard()
+    }
+    await minimapDialog(view, info.id, info.name)
+  }
+
+  /** Edit mode's Add tiles: new flat tiles for the opened map, then the map opened again with them. */
+  async function addTiles(): Promise<void> {
+    const info = currentInfo
+    if (currentId === null || !info) return
+    if (terrain.changeCount) {
+      const choice = await unsavedChangesModal('The terrain')
+      if (choice === 'cancel') return
+      if (choice === 'save' && !(await saveTerrain())) return
+      if (choice === 'discard') terrain.discard()
+    }
+    // The ground texture of a loaded tile, to start with.
+    const texture = view.terrainTiles().find((m) => m.tile.textures.length)?.tile.textures[0]
+    const result = await addTilesDialog({ id: info.id, name: info.name, tiles: info.tiles, texture })
+    if (!result) return
+    await open(info.id)
+    const tiles = result.files.filter((f) => /\.adt$/i.test(f)).length
+    terrainPanel?.setStatus(`Added ${plural(tiles, 'tile')} in ${result.folder}`, 'ok')
+  }
+
+  async function saveTerrain(): Promise<boolean> {
+    if (!terrain.changeCount) return true
+    terrainPanel?.setStatus('Saving…', 'busy')
+    try {
+      const result = await terrain.save()
+      if (!result) return true
+      const message = `Saved ${plural(result.files.length, 'tile')} to ${result.folder}`
+      terrainPanel?.setStatus(message, 'ok')
+      setStatus(message, 'ok')
+      return true
+    } catch (err) {
+      terrainPanel?.setStatus(`Couldn’t save: ${errorMessage(err)}`, 'error')
+      return false
+    }
+  }
+
+  /** Edit mode on or off. Off, the creature and object tools are back as they were; the terrain is only editable while on. */
+  function setEditMode(on: boolean): void {
+    if (on === editMode) return
+    editMode = on
+    root.classList.toggle('map-editing', on)
+    body.classList.toggle('edit-mode', on)
+    editModeBtn.classList.toggle('active', on)
+    terrainPanel!.el.hidden = !on
+    terrainPanel!.strip.hidden = !on
+    if (on) terrainPanel!.refresh()
+    else terrainPanel!.side.hidden = true
+    if (on) {
+      view.selectObject(null)
+      view.pickFilter = () => false
+      view.setOptions({ showCreatures: false, showObjects: false, showNames: false, showPaths: false })
+    } else {
+      view.pickFilter = null
+      view.setOptions({
+        showCreatures: settings.showCreatures,
+        showObjects: settings.showObjects,
+        showNames: settings.showNames,
+        showPaths: settings.showPaths
+      })
+    }
+    terrain.setActive(on, editor)
+    cursorLine.hidden = cursorSep.hidden = !on
+    cursorLine.textContent = ''
+  }
+
+  // ── Cursor readout (edit mode) ───────────────────────────────────
+  let cursorAt: { x: number; y: number } | null = null
+  let cursorFrame = 0
+  const showCursor = (): void => {
+    cursorFrame = 0
+    if (!editMode || !cursorAt) return
+    const p = view.groundPoint(cursorAt.x, cursorAt.y)
+    if (!p) {
+      cursorLine.textContent = 'Cursor: off the terrain'
+      return
+    }
+    const fileX = p.x + ZEROPOINT
+    const fileZ = p.z + ZEROPOINT
+    const tx = Math.floor(fileX / TILE_SIZE)
+    const ty = Math.floor(fileZ / TILE_SIZE)
+    const cx = Math.floor((fileX - tx * TILE_SIZE) / CHUNK_SIZE)
+    const cy = Math.floor((fileZ - ty * TILE_SIZE) / CHUNK_SIZE)
+    // The steepness from the heights a yard either side.
+    const at = (dx: number, dz: number): number => view.groundHeight(p.x + dx, p.z + dz) ?? p.y
+    const gx = (at(1, 0) - at(-1, 0)) / 2
+    const gz = (at(0, 1) - at(0, -1)) / 2
+    const slope = (Math.atan(Math.hypot(gx, gz)) * 180) / Math.PI
+    const areaId = view.areaAt(p.x, p.z)
+    const area = areaId ? `${view.areaName(areaId) || 'area'} (${areaId})` : 'no area'
+    cursorLine.textContent =
+      `Cursor X ${(-p.z).toFixed(1)}  Y ${(-p.x).toFixed(1)}  Z ${p.y.toFixed(1)} · tile ${tx}_${ty} chunk ${cx},${cy}` +
+      ` · ${area} · slope ${Math.round(slope)}°`
+  }
+  view.el.addEventListener('pointermove', (e) => {
+    cursorAt = { x: e.clientX, y: e.clientY }
+    if (editMode && !cursorFrame) cursorFrame = requestAnimationFrame(showCursor)
+  })
+  editModeBtn.addEventListener('click', () => {
+    void (async () => {
+      if (editMode && terrain.changeCount) {
+        const choice = await unsavedChangesModal('The terrain')
+        if (choice === 'cancel') return
+        if (choice === 'save' && !(await saveTerrain())) return
+        if (choice === 'discard') terrain.discard()
+      }
+      setEditMode(!editMode)
+    })()
+  })
+
   const body = h(
     'div',
     { class: 'map-body' },
     view.el,
     toolbar,
+    terrainPanel.strip,
+    terrainPanel.el,
+    terrainPanel.side,
     hint,
     overlay,
     tip,
     layerBar,
     help,
     historyPanel,
+    bookmarkPanel,
     timePanel,
     message,
     info.el,
@@ -364,6 +674,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
       faMap,
       'Editor',
       mapSelect,
+      newMapBtn,
       zoneSelect,
       areaSelect,
       find,
@@ -375,6 +686,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
       historyBtn,
       discardBtn,
       saveBtn,
+      bookmarkBtn,
       helpBtn
     ),
     body
@@ -394,11 +706,14 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
       b.classList.toggle('active', settings[key])
       b.addEventListener('click', () => {
         const on = !settings[key]
-        settings = { ...settings, [key]: on }
-        b.classList.toggle('active', on)
-        view.setOptions({ [key]: on })
+        const changes: Partial<Record<Toggle, boolean>> = { [key]: on }
+        if (on && TINT_LAYERS.includes(key)) for (const other of TINT_LAYERS) if (other !== key) changes[other] = false
+        settings = { ...settings, ...changes }
+        for (const k of Object.keys(changes) as Toggle[]) layerButtons.get(k)?.classList.toggle('active', !!settings[k])
+        view.setOptions(changes)
         save()
       })
+      layerButtons.set(key, b)
       if (key === 'gameEvents') eventsButton = b
       return b
     })
@@ -424,7 +739,9 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
       { class: 'map-layerbar panel' },
       ...buttons.slice(0, 5),
       h('div', { class: 'map-layerbar-sep' }),
-      ...buttons.slice(5),
+      ...buttons.slice(5, 12),
+      h('div', { class: 'map-layerbar-sep' }),
+      ...buttons.slice(12),
       h('div', { class: 'map-layerbar-sep' }),
       timeBtn,
       distance,
@@ -474,14 +791,20 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     const open = el.hidden === true
     help.hidden = true
     historyPanel.hidden = true
+    bookmarkPanel.hidden = true
     timePanel.hidden = true
     timeBtn.classList.remove('active')
+    bookmarkBtn.classList.remove('active')
     historyBtn.classList.remove('active')
     helpBtn.classList.remove('active')
     el.hidden = !open
     button?.classList.toggle('active', open)
   }
   helpBtn.addEventListener('click', () => togglePopover(help, helpBtn))
+  bookmarkBtn.addEventListener('click', () => {
+    togglePopover(bookmarkPanel, bookmarkBtn)
+    fillBookmarks()
+  })
   historyBtn.addEventListener('click', () => {
     togglePopover(historyPanel, historyBtn)
     fillHistory()
@@ -503,6 +826,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     timeText.textContent = clockText(minutes)
     phaseText.textContent = phase(minutes)
     view.setOptions({ timeOfDay: minutes })
+    if (editMode && terrain.tool === 'light') terrainPanel?.refresh()
     if (persist) {
       settings = { ...settings, timeOfDay: minutes }
       save()
@@ -659,10 +983,24 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     }
     if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
       e.preventDefault()
-      if (editor.isDirty()) void editor.save()
+      if (editMode) void saveTerrain()
+      else if (editor.isDirty()) void editor.save()
       return
     }
     if (typing) return
+    // Edit mode: the keys work the terrain; the creature and object shortcuts are off.
+    if (editMode) {
+      if (terrain.key(e)) {
+        e.preventDefault()
+        return
+      }
+      if (e.ctrlKey && !e.altKey && (e.code === 'KeyZ' || e.code === 'KeyY')) {
+        e.preventDefault()
+        if (e.code === 'KeyY' || e.shiftKey) terrain.redo()
+        else terrain.undo()
+      }
+      return
+    }
     if (e.ctrlKey && !e.altKey && (e.code === 'KeyZ' || e.code === 'KeyY')) {
       e.preventDefault()
       if (e.code === 'KeyY' || e.shiftKey) editor.redo()
@@ -671,8 +1009,9 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     }
     const plain = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
     if (e.key === 'Escape') {
-      if (!help.hidden || !historyPanel.hidden) {
-        help.hidden = historyPanel.hidden = true
+      if (!help.hidden || !historyPanel.hidden || !bookmarkPanel.hidden) {
+        help.hidden = historyPanel.hidden = bookmarkPanel.hidden = true
+        bookmarkBtn.classList.remove('active')
         helpBtn.classList.remove('active')
         historyBtn.classList.remove('active')
       } else if (editor.stopTool()) {
@@ -726,7 +1065,13 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
 
   /** Resolves true when it's fine to leave the map (saved, discarded, or nothing to save). */
   async function canLeave(): Promise<boolean> {
-    if (editor.saving) return false
+    if (editor.saving || terrain.busy) return false
+    if (terrain.changeCount) {
+      const choice = await unsavedChangesModal('The terrain')
+      if (choice === 'cancel') return false
+      if (choice === 'save' && !(await saveTerrain())) return false
+      if (choice === 'discard') terrain.discard()
+    }
     if (!editor.isDirty()) return true
     const choice = await unsavedChangesModal('The map')
     if (choice === 'save') return editor.save()
@@ -1034,6 +1379,8 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
         return
       }
       currentId = id
+      currentInfo = mapInfo
+      if (!bookmarkPanel.hidden) fillBookmarks()
       editor.clear()
       resetAreas()
       editorChanged()
@@ -1080,27 +1427,48 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     stats.title = `${s.drawCalls} draw calls · ${s.animated} models posed · ${s.emitters} emitters`
   }
 
-  // Map list, then the last map opened (or map 1).
-  try {
+  newMapBtn.addEventListener('click', () => {
+    void (async () => {
+      if (!(await canLeave())) return
+      const result = await newMapDialog()
+      if (!result) return
+      await loadMaps()
+      setStatus(`Created map ${result.id} in ${result.folder}`, 'ok')
+      void open(result.id)
+    })()
+  })
+
+  /** Fills the map list; true when there are maps. */
+  async function loadMaps(): Promise<boolean> {
     const list = await window.api.world.maps()
     if ('unavailable' in list) {
       showMessage(list.unavailable)
-    } else if (!list.length) {
+      return false
+    }
+    if (!list.length) {
       showMessage('No maps with a WDT were found in the client’s archives.')
-    } else {
-      maps = list
-      // Name first, so typing a name in the closed list jumps to it.
-      mapSelect.replaceChildren(
-        ...list.map((m) =>
-          h(
-            'option',
-            { value: String(m.id) },
-            `${m.name} (${m.id}${INSTANCE_TYPES[m.instanceType] ? `, ${INSTANCE_TYPES[m.instanceType]}` : ''})`
-          )
+      return false
+    }
+    maps = list
+    // Name first, so typing a name in the closed list jumps to it.
+    mapSelect.replaceChildren(
+      ...list.map((m) =>
+        h(
+          'option',
+          { value: String(m.id) },
+          `${m.name} (${m.id}${INSTANCE_TYPES[m.instanceType] ? `, ${INSTANCE_TYPES[m.instanceType]}` : ''})`
         )
       )
-      mapSelect.disabled = false
-      const start = list.find((m) => m.id === settings.mapId) ?? list.find((m) => m.id === DEFAULT_MAP) ?? list[0]!
+    )
+    mapSelect.disabled = false
+    if (currentId !== null) mapSelect.value = String(currentId)
+    return true
+  }
+
+  // Map list, then the last map opened (or map 1).
+  try {
+    if (await loadMaps()) {
+      const start = maps.find((m) => m.id === settings.mapId) ?? maps.find((m) => m.id === DEFAULT_MAP) ?? maps[0]!
       void open(start.id)
     }
   } catch (err) {
@@ -1111,12 +1479,14 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
   editorChanged()
 
   return {
-    isDirty: () => editor.isDirty(),
+    isDirty: () => editor.isDirty() || terrain.changeCount > 0,
     canLeave,
     dispose() {
+      cancelAnimationFrame(cursorFrame)
       window.clearInterval(playing)
       ticket++
       document.removeEventListener('keydown', onKey)
+      terrain.dispose()
       info.dispose()
       spawns.dispose()
       saveCamera()

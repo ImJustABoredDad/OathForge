@@ -27,6 +27,8 @@ export interface DbcReader {
 export interface ClientFilesLike {
   has(file: string): boolean
   read(file: string): Buffer | null
+  /** The names of the files under a path prefix (from the archives' listfiles); a loader without a listing may leave it out. */
+  list?(prefix: string): string[]
   count(): number
   problems(): string[]
   close(): void

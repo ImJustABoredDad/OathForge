@@ -2,13 +2,14 @@ import type { SceneResult } from '@shared/model'
 import { ModelViewer } from './viewer'
 import { h } from '../../lib/dom'
 
-export type ThumbKind = 'creature' | 'gameobject' | 'item' | 'wmo'
+/** 'file': a model or WMO by its path in the client's archives (edit mode's object list). */
+export type ThumbKind = 'creature' | 'gameobject' | 'item' | 'wmo' | 'file'
 type Kind = ThumbKind
 
 interface Job {
   key: string
   kind: Kind
-  displayId: number
+  displayId: number | string
   /** Still worth drawing (the tile is on screen); skipped otherwise. */
   wanted: () => boolean
   /** undefined: skipped (off screen), asked again later. */
@@ -38,12 +39,12 @@ export class Thumbnails {
   private disposed = false
 
   /** The cached image, if it's been drawn (null: drawn, but there's no model). */
-  cached(kind: Kind, displayId: number): string | null | undefined {
-    return this.cache.get(`${kind}:${displayId}`)
+  cached(kind: Kind, displayId: number | string): string | null | undefined {
+    return this.cache.get(`${kind}:${String(displayId).toLowerCase()}`)
   }
 
-  get(kind: Kind, displayId: number, wanted: () => boolean): Promise<string | null | undefined> {
-    const key = `${kind}:${displayId}`
+  get(kind: Kind, displayId: number | string, wanted: () => boolean): Promise<string | null | undefined> {
+    const key = `${kind}:${String(displayId).toLowerCase()}`
     if (this.cache.has(key)) return Promise.resolve(this.cache.get(key)!)
     const waiting = this.pending.get(key)
     if (waiting) return waiting
@@ -88,12 +89,14 @@ export class Thumbnails {
     }
   }
 
-  private async draw(kind: Kind, displayId: number): Promise<string | null> {
+  private async draw(kind: Kind, displayId: number | string): Promise<string | null> {
     try {
       const result: SceneResult =
-        kind === 'creature'
-          ? await window.api.client.creatureScene(displayId, [])
-          : await window.api.displays.scene(kind, displayId, { race: 1, gender: 0 })
+        kind === 'file'
+          ? await window.api.client.fileScene(String(displayId))
+          : kind === 'creature'
+            ? await window.api.client.creatureScene(Number(displayId), [])
+            : await window.api.displays.scene(kind, Number(displayId), { race: 1, gender: 0 })
       if ('unavailable' in result || this.disposed) return null
       if (!this.host.isConnected) document.body.append(this.host)
       if (!this.viewer) {

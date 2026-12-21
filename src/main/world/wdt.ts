@@ -4,6 +4,8 @@ import { readChunks, stringBlock } from './chunks'
 
 /** WDT MPHD flags. */
 export const WDT_WMO_ONLY = 0x1
+/** The tiles may have vertex colours (MCCV); the client ignores them otherwise. */
+export const WDT_VERTEX_COLORS = 0x2
 export const WDT_BIG_ALPHA = 0x4
 
 export interface WdtFile {
@@ -35,4 +37,15 @@ export function readWdt(data: Buffer): WdtFile {
     wmo = readModf(data, modf.start, (id) => names[id], true)
   }
   return { flags, tiles, wmo }
+}
+
+/** A copy of the WDT with these MPHD flags turned on, or null when it has them already (or has no MPHD). */
+export function withWdtFlags(data: Buffer, flags: number): Buffer | null {
+  const mphd = readChunks(data).find((c) => c.id === 'MPHD')
+  if (!mphd || mphd.size < 4) return null
+  const had = data.readUInt32LE(mphd.start)
+  if ((had & flags) === flags) return null
+  const out = Buffer.from(data)
+  out.writeUInt32LE((had | flags) >>> 0, mphd.start)
+  return out
 }

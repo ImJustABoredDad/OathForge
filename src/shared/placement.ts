@@ -1,4 +1,4 @@
-import { ZEROPOINT } from './world'
+import { ZEROPOINT, type AdtDoodad, type AdtObjects, type AdtWmo, type DoodadList, type WmoPlacement } from './world'
 
 /**
  * Model matrices for MDDF/MODF placements, as Noggit builds them (SceneObject::updateTransformMatrix):
@@ -62,4 +62,74 @@ function rz3(a: number): M3 {
   const c = Math.cos(a)
   const s = Math.sin(a)
   return [c, -s, 0, s, c, 0, 0, 0, 1]
+}
+
+/** The render-space matrix of an MDDF record (its path's .mdx / .mdl is read as .m2). */
+export function doodadMatrix(d: Pick<AdtDoodad, 'position' | 'rotation' | 'scale'>): number[] {
+  return placementMatrix(d.position, d.rotation, d.scale / 1024)
+}
+
+/** An M2's path as the archives have it: MMDX often still names the .mdx of older clients. */
+export function doodadModelPath(path: string): string {
+  return path.replace(/\.(mdx|mdl)$/i, '.m2')
+}
+
+/** An MODF record as the view places it. */
+export function wmoPlacementOf(w: AdtWmo): WmoPlacement {
+  const a = w.extentsMin
+  const b = w.extentsMax
+  return {
+    uniqueId: w.uniqueId,
+    path: w.path,
+    matrix: placementMatrix(w.position, w.rotation, 1),
+    doodadSet: w.doodadSet,
+    min: [Math.min(a[0], b[0]) - ZEROPOINT, Math.min(a[1], b[1]), Math.min(a[2], b[2]) - ZEROPOINT],
+    max: [Math.max(a[0], b[0]) - ZEROPOINT, Math.max(a[1], b[1]), Math.max(a[2], b[2]) - ZEROPOINT]
+  }
+}
+
+/** The file position of a render position, and back (x and z shift by ZEROPOINT). */
+export const fileOf = (x: number, y: number, z: number): [number, number, number] => [x + ZEROPOINT, y, z + ZEROPOINT]
+export const renderOf = (p: readonly number[]): [number, number, number] => [
+  p[0]! - ZEROPOINT,
+  p[1]!,
+  p[2]! - ZEROPOINT
+]
+
+/** Builds a DoodadList one placement at a time. */
+export class DoodadPacker {
+  private readonly paths: string[] = []
+  private readonly index = new Map<string, number>()
+  private readonly models: number[] = []
+  private readonly ids: number[] = []
+  private readonly matrices: number[] = []
+
+  add(path: string, matrix: ArrayLike<number>, id = 0): void {
+    const key = path.toLowerCase()
+    let i = this.index.get(key)
+    if (i === undefined) {
+      i = this.paths.length
+      this.paths.push(path)
+      this.index.set(key, i)
+    }
+    this.models.push(i)
+    this.ids.push(id)
+    for (let k = 0; k < 16; k++) this.matrices.push(matrix[k]!)
+  }
+
+  done(): DoodadList {
+    return {
+      paths: this.paths,
+      models: new Uint16Array(this.models),
+      matrices: new Float32Array(this.matrices),
+      ids: new Uint32Array(this.ids)
+    }
+  }
+}
+
+/** What the view draws for a tile's placements: the M2s packed, the WMOs placed. */
+export function renderObjects(objects: AdtObjects): { doodads: DoodadList; wmos: WmoPlacement[] } {
+  const packer = new DoodadPacker()
+  for (const d of objects.doodads) packer.add(doodadModelPath(d.path), doodadMatrix(d), d.uniqueId)
+  return { doodads: packer.done(), wmos: objects.wmos.map(wmoPlacementOf) }
 }

@@ -65,10 +65,20 @@ import type { GroundSample, NavMeshTile, NavMode, ServerDataStatus, ServerPath }
 import type {
   DeleteImpactItem,
   MapAreas,
+  MinimapInfo,
+  MinimapTile,
+  NewMapInfo,
+  NewMapOptions,
+  NewMapResult,
   SpawnTemplate,
   TemplateListItem,
+  TerrainEdit,
+  TerrainSaveResult,
+  MapLightsData,
+  MapLightsEdit,
   WorldEditResult,
-  WorldEdits
+  WorldEdits,
+  GrayImage
 } from './world-edit'
 
 /** Channel names shared by the main process (ipcMain.handle) and the preload script. */
@@ -134,6 +144,8 @@ export const IpcChannel = {
   mysqlTest: 'mysql:test',
   dbcCheck: 'dbc:check',
   pickFolder: 'dialog:pick-folder',
+  saveImage: 'dialog:save-image',
+  openImage: 'dialog:open-image',
   lookupResolve: 'lookup:resolve',
   lookupSearch: 'lookup:search',
   lookupItems: 'lookup:items',
@@ -147,6 +159,7 @@ export const IpcChannel = {
   clientCheck: 'client:check',
   clientLaunch: 'client:launch',
   modelCreature: 'model:creature',
+  modelFile: 'model:file',
   modelItem: 'model:item',
   modelAnimation: 'model:animation',
   modelTexture: 'model:texture',
@@ -165,6 +178,14 @@ export const IpcChannel = {
   worldModel: 'world:model',
   worldWmo: 'world:wmo',
   worldTexture: 'world:texture',
+  worldTerrainTextures: 'world:terrain-textures',
+  worldModelFiles: 'world:model-files',
+  worldNewUniqueIds: 'world:new-unique-ids',
+  worldNewMapInfo: 'world:new-map-info',
+  worldCreateMap: 'world:create-map',
+  worldAddTiles: 'world:add-tiles',
+  worldMinimapInfo: 'world:minimap-info',
+  worldSaveMinimap: 'world:save-minimap',
   worldLiquid: 'world:liquid',
   worldObjects: 'world:objects',
   worldObjectDetails: 'world:object-details',
@@ -173,6 +194,9 @@ export const IpcChannel = {
   worldTemplateList: 'world:template-list',
   exportFolders: 'exports:folders',
   worldSaveEdits: 'world:save-edits',
+  worldSaveTerrain: 'world:save-terrain',
+  worldMapLights: 'world:map-lights',
+  worldSaveLights: 'world:save-lights',
   worldDeleteImpact: 'world:delete-impact',
   serverDataStatus: 'server-data:status',
   serverDataHeights: 'server-data:heights',
@@ -256,6 +280,8 @@ export interface Api {
     creatureScene(displayId: number, equipment: number[]): Promise<SceneResult>
     /** An item display: alone (weapons…) or worn by a character (armor). */
     itemScene(displayId: number, inventoryType: number, options: ItemSceneOptions): Promise<SceneResult>
+    /** Any model (.m2) or root WMO in the client's archives by path, a WMO with its default doodads. */
+    fileScene(path: string): Promise<SceneResult>
     animation(modelPath: string, sequence: number): Promise<M2Animation | null>
     /** A BLP texture as RGBA; null when the file isn't in the archives. */
     texture(path: string): Promise<TextureData | null>
@@ -289,6 +315,22 @@ export interface Api {
     wmo(path: string): Promise<WorldWmo>
     /** A texture at the mip level that fits maxSize; null when the file isn't in the archives. */
     texture(request: WorldTextureRequest): Promise<TextureData | null>
+    /** The terrain textures in the client's archives (Tileset\…\*.blp), for edit mode's texture brush; empty without a file list. */
+    terrainTextures(): Promise<string[]>
+    /** The models (.m2) and WMOs (root files) under World\\ in the client's archives, for edit mode's object tool; empty without a file list. */
+    modelFiles(): Promise<string[]>
+    /** uniqueIds for new placed models or WMOs of an opened map: above every one in its ADTs and every one handed out before (0: only reads the map's, so later calls are quick). */
+    newUniqueIds(mapId: number, count: number): Promise<number[]>
+    /** What the new-map wizard starts from: the next free map id, the folder names in use and where the files go. */
+    newMapInfo(): Promise<NewMapInfo>
+    /** Creates a map (Create in the new-map wizard): flat ADTs, WDT and WDL in the Maps export folder, Map.dbc with its row in the DBC export folder. */
+    createMap(options: NewMapOptions): Promise<NewMapResult>
+    /** Adds flat tiles (y * 64 + x) to an opened map: new ADTs, and copies of its WDT and WDL, in the Maps export folder. */
+    addTiles(mapId: number, tiles: number[], height: number, texture: string): Promise<NewMapResult>
+    /** An opened map's tiles and the ones with an edited copy in the Maps export folder, for the minimap tool. */
+    minimapInfo(mapId: number): Promise<MinimapInfo>
+    /** Writes minimap pictures (256 × 256 RGBA, north up) as the client's BLPs, and md5translate.trs, to the Maps export folder. */
+    saveMinimap(mapId: number, tiles: MinimapTile[]): Promise<TerrainSaveResult>
     /** Every frame of a liquid's animated texture (LiquidType.dbc's pattern); null when there is none. */
     liquid(pattern: string): Promise<LiquidFrames | null>
     /** Creatures, game objects and waypoint paths of a map, from the world database (reads only). */
@@ -309,6 +351,19 @@ export interface Api {
     ): Promise<TemplateListItem[]>
     /** Writes the Map editor's changes in one transaction (the Save button). */
     saveEdits(edits: WorldEdits): Promise<WorldEditResult>
+    /**
+     * Edit mode's Save: writes the edited terrain tiles of an opened map as ADT files to the Maps export folder
+     * (never into the client's own files). The ADT is the tile as the Editor last read it with only its heights and
+     * normals changed; every other chunk of it comes through untouched.
+     */
+    saveTerrain(mapId: number, tiles: TerrainEdit[]): Promise<TerrainSaveResult>
+    /** Edit mode's light editor: a map's Light.dbc records and the colour bands they use (export copies first). */
+    mapLights(mapId: number): Promise<MapLightsData>
+    /**
+     * Writes a map's lights to Light.dbc and the given bands to LightIntBand.dbc in the DBC export folder (never
+     * the DBC folder unless the export folder is it and writeDbcFolder is set). ids: each light's id, in order.
+     */
+    saveLights(mapId: number, edit: MapLightsEdit): Promise<{ files: string[]; ids: number[] }>
     /** What else is stored for spawns about to be deleted (waypoints, formations, scripts…). Read only. */
     deleteImpact(deleted: WorldEdits['deleted']): Promise<DeleteImpactItem[]>
   }
@@ -339,6 +394,10 @@ export interface Api {
   dialog: {
     /** Returns the chosen folder, or null when cancelled. */
     pickFolder(title: string, defaultPath?: string): Promise<string | null>
+    /** Asks where to save a grey picture and writes it as PNG; returns the path, or null when cancelled. */
+    saveImage(title: string, defaultName: string, image: GrayImage): Promise<string | null>
+    /** Asks for a PNG picture and reads it as grey (colours become their brightness); null when cancelled. */
+    openImage(title: string): Promise<(GrayImage & { name: string }) | null>
   }
   creatures: {
     /** Every creature (entry, name, subname, levels, rank). */

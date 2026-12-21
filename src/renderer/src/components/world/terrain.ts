@@ -6,6 +6,8 @@ import {
   DataTexture,
   GLSL3,
   LinearFilter,
+  NearestFilter,
+  LineSegments,
   Mesh,
   RGBAFormat,
   ShaderMaterial,
@@ -20,6 +22,7 @@ import {
   TERRAIN_TEXTURE_SIZE,
   TILE_SIZE,
   UNIT_SIZE,
+  buildTerrainIndices,
   type TerrainTile
 } from '@shared/world'
 import { LIGHTING_GLSL, type WorldUniforms } from './lighting'
@@ -184,8 +187,12 @@ flat out vec4 vLayers;
 out vec3 vNormal;
 out vec3 vColor;
 out float vDistance;
+out vec2 vTilePos;
+out float vHeight;
 
 void main() {
+  vTilePos = position.xz * (1.0 / ${TILE_SIZE});
+  vHeight = position.y;
   vDetail = uvs.xy;
   vAlphaUv = uvs.zw;
   vLayers = layers;
@@ -201,6 +208,13 @@ const FRAGMENT = /* glsl */ `
 precision highp sampler2DArray;
 uniform sampler2DArray uTextures;
 uniform sampler2D uAlpha;
+uniform sampler2D uTint;
+uniform float uTintOn;
+uniform float uGrid;
+uniform float uContour;
+uniform float uSlope;
+in vec2 vTilePos;
+in float vHeight;
 in vec2 vDetail;
 in vec2 vAlphaUv;
 flat in vec4 vLayers;
@@ -224,28 +238,114 @@ void main() {
   color = clamp(color * worldLight(vNormal), 0.0, 1.0);
   // MCSH: Noggit darkens shadowed spots by 85/255.
   color *= 1.0 - alpha.a * (85.0 / 255.0) * uShadow;
+  // Edit mode's chunk overlay (area ids): one colour per chunk, laid over the terrain.
+  vec4 tint = texture(uTint, vTilePos);
+  color = mix(color, tint.rgb, tint.a * uTintOn);
+  // Steep ground (the Slopes layer): too steep to walk up (about 50°) is tinted red, fading in over a few degrees.
+  if (uSlope > 0.5) {
+    float steep = 1.0 - smoothstep(0.62, 0.68, normalize(vNormal).y);
+    color = mix(color, vec3(0.78, 0.33, 0.3), steep * 0.5);
+  }
+  // Height contours (the Contours layer): a soft blue line every uContour yards, every fifth one wider. Each has
+  // a dark outline, so it shows on snow as well as on dark ground. Lines too close together to tell apart fade out.
+  if (uContour > 0.0) {
+    float h = vHeight / uContour;
+    float w = max(fwidth(h), 1e-5);
+    float d = abs(fract(h - 0.5) - 0.5) / w;
+    float h5 = h / 5.0;
+    float w5 = max(fwidth(h5), 1e-5);
+    float d5 = abs(fract(h5 - 0.5) - 0.5) / w5;
+    float fade = 1.0 - smoothstep(0.12, 0.35, w);
+    float fade5 = 1.0 - smoothstep(0.12, 0.35, w5);
+    color = mix(color, vec3(0.0), (1.0 - smoothstep(1.0, 2.2, d)) * 0.4 * fade);
+    color = mix(color, vec3(0.5, 0.72, 0.88), (1.0 - smoothstep(0.4, 1.2, d)) * 0.85 * fade);
+    color = mix(color, vec3(0.0), (1.0 - smoothstep(1.8, 3.2, d5)) * 0.5 * fade5);
+    color = mix(color, vec3(0.5, 0.72, 0.88), (1.0 - smoothstep(1.0, 2.0, d5)) * fade5);
+  }
+  // The grid: chunk edges green, tile (ADT) edges wider and a brighter green (a few pixels wide at any distance), with
+  // a dark outline like the contours'. Chunk edges fade out where they are too close together to tell apart.
+  if (uGrid > 0.5) {
+    vec2 c = vTilePos * 16.0;
+    vec2 wc = max(fwidth(c), vec2(1e-5));
+    vec2 dc = abs(fract(c - 0.5) - 0.5) / wc;
+    float chunk = min(dc.x, dc.y);
+    float fade = 1.0 - smoothstep(0.12, 0.35, max(wc.x, wc.y));
+    vec2 dt = abs(fract(vTilePos - 0.5) - 0.5) / max(fwidth(vTilePos), vec2(1e-5));
+    float tile = min(dt.x, dt.y);
+    color = mix(color, vec3(0.0), (1.0 - smoothstep(1.2, 2.6, chunk)) * 0.45 * fade);
+    color = mix(color, vec3(0.42, 0.72, 0.46), (1.0 - smoothstep(0.6, 1.5, chunk)) * 0.9 * fade);
+    color = mix(color, vec3(0.0), (1.0 - smoothstep(2.4, 4.0, tile)) * 0.5);
+    color = mix(color, vec3(0.62, 0.95, 0.62), 1.0 - smoothstep(1.6, 2.6, tile));
+  }
   outColor = vec4(applyFog(color, vDistance), 1.0);
 }
 `
+
+/**
+ * The wireframe layer's lines: soft yellow and half see-through, so the textures show under them, and fading out with
+ * distance (far away the triangles are a few pixels wide and the lines would only cover the ground).
+ */
+const WIRE_MATERIAL = new ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  vertexShader: /* glsl */ `
+varying float vDistance;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vDistance = length(mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}`,
+  fragmentShader: /* glsl */ `
+varying float vDistance;
+void main() {
+  float near = 1.0 - smoothstep(150.0, 500.0, vDistance);
+  if (near <= 0.0) discard;
+  gl_FragColor = vec4(0.88, 0.8, 0.48, 0.5 * near);
+}`
+})
+
+/** Each edge of a triangle list once (pairs of vertex indices), for the wireframe layer. */
+function edgeIndices(triangles: ArrayLike<number>): Uint32Array {
+  const seen = new Set<number>()
+  const out: number[] = []
+  const add = (a: number, b: number): void => {
+    const key = a < b ? a * 65536 + b : b * 65536 + a
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push(a, b)
+  }
+  for (let i = 0; i + 2 < triangles.length; i += 3) {
+    const a = triangles[i]!
+    const b = triangles[i + 1]!
+    const c = triangles[i + 2]!
+    add(a, b)
+    add(b, c)
+    add(c, a)
+  }
+  return Uint32Array.from(out)
+}
 
 /** One tile on screen. */
 export class TerrainMesh {
   readonly mesh: Mesh
   private readonly alpha: DataTexture
+  private readonly tint: DataTexture
+  private readonly material: ShaderMaterial
+  /** Texture array layer per tile texture (tile.textures index). */
+  private readonly layerOf: number[]
+  /** Called when a texture added by painting has loaded, so the view draws it. */
+  onTexture: (() => void) | null = null
 
   constructor(
     readonly tile: TerrainTile,
-    /** Texture array layer per tile texture (tile.textures index). */
     layerOf: number[],
-    textures: TerrainTextures,
+    private readonly textures: TerrainTextures,
     uniforms: WorldUniforms
   ) {
-    // Vertices name the tile's textures; turn that into texture array layers.
+    this.layerOf = layerOf.slice()
+    // The reader left the tile's texture indices in the vertices; they become texture array layers.
+    this.setLayers(Array.from({ length: 256 }, (_, i) => i))
     const layers = tile.layers
-    for (let i = 0; i < layers.length; i++) {
-      const t = layers[i]!
-      layers[i] = t === 255 ? 255 : (layerOf[t] ?? MISSING)
-    }
     const geometry = new BufferGeometry()
     geometry.setAttribute('position', new BufferAttribute(tile.positions, 3))
     geometry.setAttribute('normal', new BufferAttribute(tile.normals, 3, true))
@@ -267,17 +367,146 @@ export class TerrainMesh {
     this.alpha.generateMipmaps = false
     this.alpha.needsUpdate = true
 
-    const material = new ShaderMaterial({
+    // One texel per chunk (index chunkY * 16 + chunkX): the colour edit mode lays over it, alpha 0 = none.
+    this.tint = new DataTexture(new Uint8Array(256 * 4), 16, 16, RGBAFormat)
+    this.tint.wrapS = this.tint.wrapT = ClampToEdgeWrapping
+    this.tint.minFilter = this.tint.magFilter = NearestFilter
+    this.tint.generateMipmaps = false
+    this.tint.needsUpdate = true
+
+    const material = (this.material = new ShaderMaterial({
       glslVersion: GLSL3,
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
-      uniforms: { ...uniforms, uTextures: { value: textures.texture }, uAlpha: { value: this.alpha } }
-    })
+      uniforms: {
+        ...uniforms,
+        uTextures: { value: textures.texture },
+        uAlpha: { value: this.alpha },
+        uTint: { value: this.tint },
+        uTintOn: { value: 0 }
+      }
+    }))
     this.mesh = new Mesh(geometry, material)
     this.mesh.position.set(tile.origin[0], 0, tile.origin[2])
     this.mesh.matrixAutoUpdate = false
     this.mesh.updateMatrix()
     this.mesh.name = `tile ${tile.x}_${tile.y}`
+  }
+
+  /** The triangles' edges over the textured tile (the view's wireframe layer), made the first time. */
+  private wire: LineSegments | null = null
+
+  /** Draws the tile's triangles' edges over it (the view's wireframe layer); the textures stay. */
+  setWireframe(on: boolean): void {
+    if (on && !this.wire) {
+      const geometry = new BufferGeometry()
+      // The tile's own positions: the lines follow the ground as it is sculpted.
+      geometry.setAttribute('position', this.mesh.geometry.attributes.position!)
+      geometry.setIndex(new BufferAttribute(edgeIndices(this.tile.indices), 1))
+      geometry.boundingBox = this.mesh.geometry.boundingBox
+      geometry.boundingSphere = this.mesh.geometry.boundingSphere
+      this.wire = new LineSegments(geometry, WIRE_MATERIAL)
+      this.wire.matrixAutoUpdate = false
+      // The tile's mesh doesn't move, so its children's world matrices are only worked out when asked.
+      this.wire.matrixWorldNeedsUpdate = true
+      this.wire.renderOrder = 1
+      this.wire.raycast = () => {}
+      this.mesh.add(this.wire)
+    }
+    if (this.wire) this.wire.visible = on
+    // The ground is pushed back a little so the lines on it aren't hidden by it.
+    this.material.polygonOffset = on
+    this.material.polygonOffsetFactor = 1
+    this.material.polygonOffsetUnits = 1
+  }
+
+  /** The wireframe follows the tile's triangles again (holes changed). */
+  private refreshWire(): void {
+    this.wire?.geometry.setIndex(new BufferAttribute(edgeIndices(this.tile.indices), 1))
+  }
+
+  /**
+   * The tile's heights or normals changed (edit mode): sends them to the GPU and fits the bounds to them.
+   * `tile.positions` and `tile.normals` are the arrays the geometry draws from.
+   */
+  refresh(): void {
+    const geometry = this.mesh.geometry
+    ;(geometry.attributes.position as BufferAttribute).needsUpdate = true
+    ;(geometry.attributes.normal as BufferAttribute).needsUpdate = true
+    const { minHeight, maxHeight } = this.tile
+    const box = geometry.boundingBox!
+    box.min.y = minHeight
+    box.max.y = maxHeight
+    geometry.boundingSphere!.center.y = (minHeight + maxHeight) / 2
+    geometry.boundingSphere!.radius = box.getSize(new Vector3()).length() / 2
+  }
+
+  /** Every chunk's layers on its vertices (the texture array layer of each of the 4 textures), for these chunks. */
+  private setLayers(chunks: Iterable<number>): void {
+    const { layers, chunkLayers } = this.tile
+    for (const chunk of chunks) {
+      for (let l = 0; l < 4; l++) {
+        const t = chunkLayers[chunk * 4 + l]!
+        const layer = t === 255 ? 255 : (this.layerOf[t] ?? MISSING)
+        for (let v = chunk * 145; v < chunk * 145 + 145; v++) layers[v * 4 + l] = layer
+      }
+    }
+  }
+
+  /**
+   * The index of a texture in the tile's list; one the tile doesn't have yet is added (and loaded: the chunks
+   * showing it use the grey layer until it has).
+   */
+  addTexture(path: string): number {
+    const textures = this.tile.textures
+    const found = textures.findIndex((t) => t.toLowerCase() === path.toLowerCase())
+    if (found >= 0) return found
+    const index = textures.push(path) - 1
+    this.layerOf[index] = MISSING
+    void this.textures
+      .acquire([path], () => 0)
+      .then(([layer]) => {
+        this.layerOf[index] = layer ?? MISSING
+        this.setLayers(Array.from({ length: 256 }, (_, i) => i))
+        ;(this.mesh.geometry.attributes.layers as BufferAttribute).needsUpdate = true
+        this.onTexture?.()
+      })
+    return index
+  }
+
+  /** Painting changed these chunks' layers or alpha maps (all of them when none are named): sends them to the GPU. */
+  refreshPaint(chunks?: Iterable<number>): void {
+    this.setLayers(chunks ?? Array.from({ length: 256 }, (_, i) => i))
+    ;(this.mesh.geometry.attributes.layers as BufferAttribute).needsUpdate = true
+    this.alpha.needsUpdate = true
+  }
+
+  /** The tile's vertex colours changed (edit mode's shading brush): sends them to the GPU. */
+  refreshColors(): void {
+    ;(this.mesh.geometry.attributes.mccv as BufferAttribute).needsUpdate = true
+  }
+
+  /** The tile's holes changed (edit mode): the triangles are made again without the cells in a hole. */
+  refreshHoles(): void {
+    this.tile.indices = buildTerrainIndices(this.tile.holes)
+    this.mesh.geometry.setIndex(new BufferAttribute(this.tile.indices, 1))
+    this.refreshWire()
+  }
+
+  /**
+   * Lays a colour over each chunk (colorOf: chunk index → [r, g, b] 0–255, or null for none), or takes it off
+   * (colorOf null). Used by edit mode to show the area ids.
+   */
+  setTint(colorOf: ((chunk: number) => [number, number, number] | null) | null): void {
+    const data = this.tint.image.data as Uint8Array
+    if (colorOf) {
+      for (let chunk = 0; chunk < 256; chunk++) {
+        const c = colorOf(chunk)
+        data.set(c ? [c[0], c[1], c[2], 150] : [0, 0, 0, 0], chunk * 4)
+      }
+      this.tint.needsUpdate = true
+    }
+    this.material.uniforms.uTintOn!.value = colorOf ? 1 : 0
   }
 
   /** Ground height at a render position inside this tile, or null outside it. */
@@ -287,8 +516,11 @@ export class TerrainMesh {
 
   dispose(): void {
     this.mesh.geometry.dispose()
+    // The wire shares the tile's positions, so only its index is its own.
+    this.wire?.geometry.dispose()
     ;(this.mesh.material as ShaderMaterial).dispose()
     this.alpha.dispose()
+    this.tint.dispose()
   }
 }
 

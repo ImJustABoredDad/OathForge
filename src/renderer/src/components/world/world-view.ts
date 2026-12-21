@@ -1,5 +1,9 @@
 import {
+  Euler,
+  Box3,
   CanvasTexture,
+  Raycaster,
+  Sphere as ThreeSphere,
   BufferAttribute,
   BufferGeometry,
   DoubleSide,
@@ -12,6 +16,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   Object3D,
+  OrthographicCamera,
   PerspectiveCamera,
   Points,
   PointsMaterial,
@@ -19,6 +24,7 @@ import {
   Scene,
   Vector3,
   WebGLRenderer,
+  WebGLRenderTarget,
   type ShaderMaterial
 } from 'three'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
@@ -29,6 +35,8 @@ import {
   type MapObject,
   type MapObjects,
   type GameEvent,
+  type LightBand,
+  type MapLight,
   type TerrainTile,
   type WaypointPath,
   type WmoPlacement,
@@ -40,6 +48,7 @@ import { CameraControls, NoggitCamera } from './camera'
 import {
   applyFog,
   applyLighting,
+  applyMinimapLight,
   applySun,
   createWorldUniforms,
   DEFAULT_MINUTES,
@@ -52,6 +61,8 @@ import { DoodadLayer, ModelAssets, WmoLayer, type ModelAsset, type ViewCone } fr
 import { RequestQueue } from './queue'
 import { TerrainMesh, TerrainTextures, terrainHeight } from './terrain'
 import { createLiquidMeshes, LiquidMaterials, Sky } from './water'
+import { buildLiquidMesh } from '@shared/liquid'
+import { renderObjects } from '@shared/placement'
 import { LabelLayer, type Label } from './labels'
 import { creatureKey, MoverLayer, type MoverProgress } from './movers'
 import { ServerGround } from './server-ground'
@@ -156,6 +167,8 @@ export interface WorldViewOptions {
   showNavmesh: boolean
   showModels: boolean
   showWmos: boolean
+  /** The models placed inside WMOs (furniture, lamps…); off: the buildings are empty. */
+  showWmoDoodads: boolean
   showWater: boolean
   fog: boolean
   /** Surfaces are lit by the map's sun and ambient light; off: drawn as their textures. */
@@ -164,6 +177,19 @@ export interface WorldViewOptions {
   shadows: boolean
   /** The time of day the lights are shown at, in minutes since midnight (0–1440). */
   timeOfDay: number
+  /** Chunk and tile edges drawn on the terrain. */
+  showGrid: boolean
+  /** The terrain's triangles' edges drawn over it. */
+  wireframe: boolean
+  /** The terrain itself (off: see into caves and under the ground). */
+  showTerrain: boolean
+  /** Height contour lines on the terrain (every 5 yards, every 25 stronger). */
+  showContours: boolean
+  /** Ground too steep to walk up tinted red. */
+  showSlopes: boolean
+  /** Each area id's colour over its chunks, and impassable chunks in red (edit mode's tools show theirs anyway). */
+  showAreas: boolean
+  showImpass: boolean
   /** The phases shown (a phaseMask): only spawns in one of them are drawn. 1 = phase 1; ALL_PHASES = every spawn. */
   phaseMask: number
   /**
@@ -197,6 +223,8 @@ interface TileState {
   layers: number[]
   /** Creatures and game objects placed with the tile. */
   objects: MapObject[]
+  /** Terrain edited in edit mode and not yet saved: the tile stays loaded, or the edit would be lost. */
+  pinned?: boolean
 }
 
 interface SkyDome {
@@ -381,7 +409,12 @@ export class WorldView {
   /** Which objects can be picked (hovered, clicked); all when null. */
   pickFilter: ((o: MapObject) => boolean) | null = null
   /** The gizmo was dragged: where its target is now (render) and its turn about the up axis (radians). */
-  onGizmoChange: ((position: Vector3, yaw: number, scale: number) => void) | null = null
+  /**
+   * The gizmo was dragged: where it is, its turn about the up axis, its scale, and its full turn as Euler angles in
+   * 'YZX' order (radians), for gizmos set with all three axes.
+   */
+  onGizmoChange:
+    ((position: Vector3, yaw: number, scale: number, euler: { x: number; y: number; z: number }) => void) | null = null
 
   private readonly canvas: HTMLCanvasElement
   private readonly renderer: WebGLRenderer
@@ -464,11 +497,19 @@ export class WorldView {
     showNavmesh: false,
     showModels: true,
     showWmos: true,
+    showWmoDoodads: true,
     showWater: true,
     fog: true,
     lighting: true,
     shadows: true,
     timeOfDay: DEFAULT_MINUTES,
+    showGrid: false,
+    wireframe: false,
+    showTerrain: true,
+    showContours: false,
+    showSlopes: false,
+    showAreas: false,
+    showImpass: false,
     phaseMask: 1,
     gameEvents: true
   }
@@ -545,6 +586,7 @@ export class WorldView {
       this.sky.mesh,
       this.terrainGroup,
       this.waterGroup,
+      this.overlay,
       this.wmos.root,
       this.doodads.root,
       this.creatures.root,
@@ -579,7 +621,12 @@ export class WorldView {
     this.gizmo.addEventListener('objectChange', () => {
       // A turn about Y only: its angle from the quaternion (Euler angles flip past 90°).
       const q = this.gizmoTarget.quaternion
-      this.onGizmoChange?.(this.gizmoTarget.position, 2 * Math.atan2(q.y, q.w), this.gizmoTarget.scale.x)
+      const e = new Euler().setFromQuaternion(q, 'YZX')
+      this.onGizmoChange?.(this.gizmoTarget.position, 2 * Math.atan2(q.y, q.w), this.gizmoTarget.scale.y, {
+        x: e.x,
+        y: e.y,
+        z: e.z
+      })
     })
 
     this.controls = new CameraControls(this.camera, this.canvas, {
@@ -691,7 +738,15 @@ export class WorldView {
     this.gameObjects.root.visible = this.options.showObjects
     this.doodads.root.visible = this.options.showModels
     this.wmos.root.visible = this.options.showWmos
+    // A WMO's furniture goes with it.
+    this.wmos.setDoodadsShown(this.options.showWmos && this.options.showWmoDoodads)
     this.waterGroup.visible = this.options.showWater
+    this.uniforms.uGrid.value = this.options.showGrid ? 1 : 0
+    this.uniforms.uContour.value = this.options.showContours ? 5 : 0
+    this.uniforms.uSlope.value = this.options.showSlopes ? 1 : 0
+    this.terrainGroup.visible = this.options.showTerrain
+    for (const t of this.terrainTiles()) t.setWireframe(this.options.wireframe)
+    this.applyChunkTint()
     if (this.options.showPaths !== !!this.allPaths) this.rebuildPaths()
     this.lastLabelPick = 0
     this.pointerDirty = true
@@ -726,6 +781,19 @@ export class WorldView {
     this.lastLightAt.set(Infinity, 0, 0)
     this.updateLighting()
     this.lastStreamAt.set(Infinity, 0, 0)
+    this.invalidate()
+    this.emitStatus(true)
+  }
+
+  /** Puts the camera back where cameraState() was taken ([x, y, z, yaw, pitch]; a bookmark). */
+  setCameraState(state: readonly number[]): void {
+    if (state.length !== 5 || !state.every(Number.isFinite)) return
+    this.camera.position.set(state[0]!, state[1]!, state[2]!)
+    this.camera.setYaw(state[3]!)
+    this.camera.setPitch(state[4]!)
+    this.snapToGround = false
+    this.lastStreamAt.set(Infinity, 0, 0)
+    this.lastLightAt.set(Infinity, 0, 0)
     this.invalidate()
     this.emitStatus(true)
   }
@@ -1050,7 +1118,9 @@ export class WorldView {
   setGizmo(
     at: { x: number; y: number; z: number } | null,
     yaw = 0,
-    mode: 'translate' | 'rotate' | 'scale' = 'translate'
+    mode: 'translate' | 'rotate' | 'scale' = 'translate',
+    /** A full turn (Euler angles, 'YZX' order, radians): the rotate gizmo then shows all three rings. */
+    euler?: { x: number; y: number; z: number }
   ): void {
     if (!at) {
       if (this.gizmo.object) {
@@ -1061,11 +1131,15 @@ export class WorldView {
     }
     if (this.gizmo.dragging) return
     this.gizmoTarget.position.set(at.x, at.y, at.z)
-    this.gizmoTarget.rotation.set(0, yaw, 0)
+    if (euler) this.gizmoTarget.rotation.set(euler.x, euler.y, euler.z, 'YZX')
+    else this.gizmoTarget.rotation.set(0, yaw, 0, 'XYZ')
     this.gizmoTarget.scale.setScalar(1)
     this.gizmoTarget.updateMatrixWorld()
     this.gizmo.setMode(mode)
-    this.gizmo.showX = this.gizmo.showZ = mode !== 'rotate'
+    // Scale: one handle (models scale evenly); rotate: the up axis only unless a full turn was given.
+    this.gizmo.setSpace(mode === 'rotate' && euler ? 'local' : 'world')
+    this.gizmo.showX = this.gizmo.showZ = mode === 'translate' || (mode === 'rotate' && !!euler)
+    this.gizmo.showY = true
     if (this.gizmo.object !== this.gizmoTarget) this.gizmo.attach(this.gizmoTarget)
     this.invalidate()
   }
@@ -1611,7 +1685,8 @@ export class WorldView {
     if (now - this.lastStream < 200 && this.lastStreamAt.distanceToSquared(pos) < 16 * 16) return
     this.lastStream = now
     this.lastStreamAt.copy(pos)
-    const reach = this.options.viewDistance
+    // The minimap tool only needs the tile under the camera and the ones next to it.
+    const reach = this.minimapRun ? TILE_SIZE : this.options.viewDistance
     const tx = Math.floor((pos.x + ZEROPOINT) / TILE_SIZE)
     const ty = Math.floor((pos.z + ZEROPOINT) / TILE_SIZE)
     const r = Math.ceil(reach / TILE_SIZE) + 1
@@ -1626,7 +1701,7 @@ export class WorldView {
     // A couple per frame: unloading frees GPU memory and removes hundreds of doodads.
     let unloaded = 0
     for (const [index, tile] of this.tiles) {
-      if (this.tileDistance(tile.x, tile.y) <= reach + UNLOAD_MARGIN) continue
+      if (tile.pinned || this.tileDistance(tile.x, tile.y) <= reach + UNLOAD_MARGIN) continue
       this.unloadTile(tile)
       this.tiles.delete(index)
       if (++unloaded >= 2) {
@@ -1698,6 +1773,9 @@ export class WorldView {
     const tile = this.builds.shift()!
     const data = tile.data!
     tile.terrain = new TerrainMesh(data, tile.layers, this.terrainTextures, this.uniforms)
+    tile.terrain.onTexture = () => this.invalidate()
+    if (this.options.wireframe) tile.terrain.setWireframe(true)
+    if (this.areaTint) this.tintTile(tile.terrain)
     this.terrainGroup.add(tile.terrain.mesh)
     if (data.liquid) {
       const at = new Matrix4().makeTranslation(data.origin[0], 0, data.origin[2])
@@ -1859,6 +1937,31 @@ export class WorldView {
     this.updateLighting()
   }
 
+  /**
+   * The light editor's preview: the map's local lights and global light as given, with these LightParams' colour
+   * bands (an empty band keeps the one the map had). Nothing is saved.
+   */
+  previewLights(
+    lights: MapLight[],
+    globalLight: number,
+    bands: Record<number, LightBand[]>,
+    copies: Record<number, number> = {}
+  ): void {
+    const map = this.map
+    if (!map) return
+    for (const [key, list] of Object.entries(bands)) {
+      const id = Number(key)
+      // A new set copied from another takes that one's water and sky until it is saved.
+      const base = map.lightParams[id] ?? map.lightParams[copies[id] ?? 0] ?? map.lightParams[0]!
+      map.lightParams[id] = { ...base, bands: base.bands.map((b, i) => (list[i]?.times.length ? list[i]! : b)) }
+    }
+    map.lights = lights
+    map.globalLight = map.lightParams[globalLight] ? globalLight : map.globalLight
+    this.lightField = new LightField(map, this.options.timeOfDay)
+    this.lastLightAt.set(Infinity, 0, 0)
+    this.updateLighting()
+  }
+
   /** The light where the camera is (global light with local ones blended in), when it moved a bit. */
   private updateLighting(): void {
     const map = this.map
@@ -1876,6 +1979,487 @@ export class WorldView {
 
   private invalidate(): void {
     this.needsRender = true
+  }
+
+  // ── Terrain editing (edit mode) ───────────────────────────────────
+
+  /** Things a tool draws over the world (a brush ring…), in render space. */
+  readonly overlay = new Group()
+
+  /** Asks for a new frame (something drawn changed). */
+  redraw(): void {
+    this.invalidate()
+  }
+
+  /** The terrain of a loaded tile that is on screen, or undefined. */
+  terrainOf(x: number, y: number): TerrainMesh | undefined {
+    return this.tiles.get(y * 64 + x)?.terrain ?? undefined
+  }
+
+  /** The terrain textures of the tiles on screen (paths, each once): what edit mode's texture brush offers first. */
+  terrainTextureNames(): string[] {
+    const seen = new Map<string, string>()
+    for (const tile of this.tiles.values())
+      for (const path of tile.terrain?.tile.textures ?? [])
+        if (!seen.has(path.toLowerCase())) seen.set(path.toLowerCase(), path)
+    return [...seen.values()].sort((a, b) => a.localeCompare(b))
+  }
+
+  /** Draws a tile's liquids again from its `water` (edit mode's water brush changed them). */
+  refreshWater(x: number, y: number): void {
+    const tile = this.tiles.get(y * 64 + x)
+    if (!tile?.data || !tile.terrain) return
+    for (const m of tile.water) {
+      this.waterGroup.remove(m)
+      m.geometry.dispose()
+    }
+    tile.water = []
+    const liquid = buildLiquidMesh(tile.data.water)
+    tile.data.liquid = liquid
+    if (liquid) {
+      const at = new Matrix4().makeTranslation(tile.data.origin[0], 0, tile.data.origin[2])
+      tile.water = createLiquidMeshes(liquid, at, (type) => this.liquid.forType(type))
+      for (const m of tile.water) this.waterGroup.add(m)
+    }
+    this.invalidate()
+  }
+
+  /**
+   * Draws a tile's placed models and WMOs again from its `objects` (edit mode's object tool changed them): what is
+   * gone is taken off, what is new is placed, what moved is moved.
+   */
+  refreshObjects(x: number, y: number): void {
+    const tile = this.tiles.get(y * 64 + x)
+    const data = tile?.data
+    if (!data || !tile.terrain) return
+    const next = renderObjects(data.objects)
+    const before = new Map<number, number>()
+    data.doodads.ids.forEach((id, i) => before.set(id, i))
+    const after = new Set<number>()
+    next.doodads.ids.forEach((id, i) => {
+      after.add(id)
+      const key = `d${id}`
+      const matrix = next.doodads.matrices.subarray(i * 16, i * 16 + 16)
+      const path = next.doodads.paths[next.doodads.models[i]!]!
+      const was = before.get(id)
+      if (was === undefined) return this.doodads.add(key, path, matrix)
+      if (data.doodads.paths[data.doodads.models[was]!]!.toLowerCase() !== path.toLowerCase()) {
+        this.doodads.remove(key)
+        this.doodads.add(key, path, matrix)
+        return
+      }
+      const old = data.doodads.matrices.subarray(was * 16, was * 16 + 16)
+      if (old.some((v, k) => v !== matrix[k])) this.doodads.move(key, matrix)
+    })
+    for (const id of before.keys()) if (!after.has(id)) this.doodads.remove(`d${id}`)
+    const oldWmos = new Map(data.wmos.map((w) => [w.uniqueId, w]))
+    const newIds = new Set(next.wmos.map((w) => w.uniqueId))
+    for (const w of next.wmos) {
+      const was = oldWmos.get(w.uniqueId)
+      if (!was) this.wmos.add(w)
+      else if (JSON.stringify(was) !== JSON.stringify(w)) this.wmos.move(w)
+    }
+    for (const id of oldWmos.keys()) if (!newIds.has(id)) this.wmos.remove(id)
+    data.doodads = next.doodads
+    data.wmos = next.wmos
+    this.invalidate()
+  }
+
+  /** The terrain tiles on screen (each has its TerrainTile, objects included). */
+  terrainTiles(): TerrainMesh[] {
+    const out: TerrainMesh[] = []
+    for (const tile of this.tiles.values()) if (tile.terrain) out.push(tile.terrain)
+    return out
+  }
+
+  /**
+   * Where a placed model or WMO of the terrain is, in render space: a WMO's box from its geometry (its MODF extents
+   * until it is loaded), a model's bounding sphere as a box (a point until it is loaded). Null when it isn't placed.
+   */
+  placementBox(kind: 'doodad' | 'wmo', uniqueId: number): { box: Box3; loaded: boolean } | null {
+    if (kind === 'wmo') {
+      const box = this.wmos.box(uniqueId)
+      if (box) return { box, loaded: true }
+      for (const tile of this.tiles.values()) {
+        const w = tile.data?.wmos.find((p) => p.uniqueId === uniqueId)
+        if (w) return { box: new Box3(new Vector3(...w.min), new Vector3(...w.max)), loaded: false }
+      }
+      return null
+    }
+    const exact = this.doodads.box(`d${uniqueId}`)
+    if (exact) return { box: exact, loaded: true }
+    const b = this.doodads.bounds(`d${uniqueId}`)
+    if (!b) return null
+    const r = Math.max(b.r, 0.5)
+    return {
+      box: new Box3(new Vector3(b.x - r, b.y - r, b.z - r), new Vector3(b.x + r, b.y + r, b.z + r)),
+      loaded: b.r > 0
+    }
+  }
+
+  /**
+   * The placed models and WMOs whose position is inside a rectangle of the screen (client coordinates, any two
+   * corners) and in front of the camera: edit mode's box selection. Hidden ones are left out.
+   */
+  placementsInRect(x0: number, y0: number, x1: number, y1: number): { kind: 'doodad' | 'wmo'; uniqueId: number }[] {
+    const rect = this.canvas.getBoundingClientRect()
+    this.camera.apply(this.view)
+    this.view.updateMatrixWorld()
+    const left = Math.min(x0, x1)
+    const right = Math.max(x0, x1)
+    const top = Math.min(y0, y1)
+    const bottom = Math.max(y0, y1)
+    const p = new Vector3()
+    const inside = (x: number, y: number, z: number): boolean => {
+      p.set(x, y, z).project(this.view)
+      if (p.z < -1 || p.z > 1) return false
+      const sx = rect.left + ((p.x + 1) / 2) * rect.width
+      const sy = rect.top + ((1 - p.y) / 2) * rect.height
+      return sx >= left && sx <= right && sy >= top && sy <= bottom
+    }
+    const out: { kind: 'doodad' | 'wmo'; uniqueId: number }[] = []
+    const seen = new Set<string>()
+    for (const tile of this.tiles.values()) {
+      if (!tile.terrain || !tile.data) continue
+      const d = tile.data.doodads
+      d.ids.forEach((id, i) => {
+        const key = `d${id}`
+        if (seen.has(key) || this.doodads.hidden.has(key) || !this.options.showModels) return
+        const m = d.matrices
+        if (!inside(m[i * 16 + 12]!, m[i * 16 + 13]!, m[i * 16 + 14]!)) return
+        seen.add(key)
+        out.push({ kind: 'doodad', uniqueId: id })
+      })
+      for (const w of tile.data.wmos) {
+        const key = `w${w.uniqueId}`
+        if (seen.has(key) || this.wmos.isHidden(w.uniqueId) || !this.options.showWmos) continue
+        const m = w.matrix
+        if (!inside(m[12]!, m[13]!, m[14]!)) continue
+        seen.add(key)
+        out.push({ kind: 'wmo', uniqueId: w.uniqueId })
+      }
+    }
+    return out
+  }
+
+  /** Hides (or shows again) placed models and WMOs in the view only: edit mode's Hide. Nothing is saved. */
+  setPlacementsHidden(refs: { kind: 'doodad' | 'wmo'; uniqueId: number }[], hidden: boolean): void {
+    for (const r of refs) {
+      if (r.kind === 'doodad') this.doodads.setHidden(`d${r.uniqueId}`, hidden)
+      else this.wmos.setHidden(r.uniqueId, hidden)
+      if (hidden) this.hiddenPlacements.set(`${r.kind}:${r.uniqueId}`, r)
+      else this.hiddenPlacements.delete(`${r.kind}:${r.uniqueId}`)
+    }
+    this.invalidate()
+  }
+
+  /** Shows every placement Hide took away. */
+  showAllPlacements(): void {
+    this.setPlacementsHidden([...this.hiddenPlacements.values()], false)
+  }
+
+  /** How many placements are hidden. */
+  get hiddenPlacementCount(): number {
+    return this.hiddenPlacements.size
+  }
+
+  private readonly hiddenPlacements = new Map<string, { kind: 'doodad' | 'wmo'; uniqueId: number }>()
+
+  /**
+   * The terrain's placed model or WMO under the cursor (edit mode): a WMO where the view ray meets its triangles, a
+   * model where it meets its bounding sphere, whichever is nearest; nothing when the ground is in front.
+   */
+  pickPlacement(clientX: number, clientY: number): { kind: 'doodad' | 'wmo'; uniqueId: number } | null {
+    const ray = this.viewRay(clientX, clientY)
+    if (!ray) return null
+    const ground = this.pick(clientX, clientY)
+    let best = ground ? ground.distanceTo(ray.origin) : Infinity
+    let found: { kind: 'doodad' | 'wmo'; uniqueId: number } | null = null
+    const doodadIds = new Set<number>()
+    const wmoIds = new Set<number>()
+    for (const tile of this.tiles.values()) {
+      if (!tile.terrain || !tile.data) continue
+      for (const id of tile.data.doodads.ids) doodadIds.add(id)
+      for (const w of tile.data.wmos) wmoIds.add(w.uniqueId)
+    }
+    if (this.options.showWmos) {
+      const raycaster = new Raycaster(ray.origin, ray.dir, 0, best)
+      const meshes = this.wmos.meshes()
+      const candidates = [...meshes].filter(([id, m]) => wmoIds.has(id) && m.visible)
+      for (const [id, mesh] of candidates) {
+        mesh.updateMatrixWorld()
+        const hit = raycaster.intersectObject(mesh, false)[0]
+        if (hit && hit.distance < best) {
+          best = hit.distance
+          found = { kind: 'wmo', uniqueId: id }
+        }
+      }
+    }
+    if (this.options.showModels) {
+      const sphere = new ThreeSphere()
+      const r = new Raycaster(ray.origin, ray.dir)
+      for (const id of doodadIds) {
+        if (this.doodads.hidden.has(`d${id}`)) continue
+        const b = this.doodads.bounds(`d${id}`)
+        if (!b || b.r <= 0) continue
+        sphere.center.set(b.x, b.y, b.z)
+        sphere.radius = b.r
+        if (!r.ray.intersectsSphere(sphere)) continue
+        if (sphere.center.distanceTo(ray.origin) - sphere.radius >= best) continue
+        // The sphere is only a first test: the model's own triangles must be hit.
+        const distance = this.doodads.raycast(`d${id}`, r) ?? Infinity
+        if (distance < best) {
+          best = distance
+          found = { kind: 'doodad', uniqueId: id }
+        }
+      }
+    }
+    return found
+  }
+
+  /** The open map's liquid types (LiquidType.dbc): names, kinds (0 water, 1 ocean, 2 magma, 3 slime) and vertex formats. */
+  get liquidTypes(): {
+    names: Readonly<Record<number, string>>
+    kinds: Readonly<Record<number, number>>
+    formats: Readonly<Record<number, number>>
+  } {
+    return {
+      names: this.map?.liquidNames ?? {},
+      kinds: this.map?.liquidKinds ?? {},
+      formats: this.map?.liquidFormats ?? {}
+    }
+  }
+
+  /** The direction the sunlight travels at the time of day shown (render space, from the sun toward the ground). */
+  get sunDirection(): [number, number, number] {
+    const d = this.uniforms.uLightDir.value
+    return [d.x, d.y, d.z]
+  }
+
+  /** The highest terrain of the loaded tiles (what a shadow ray has to clear). */
+  get terrainTop(): number {
+    let top = -Infinity
+    for (const tile of this.tiles.values()) if (tile.terrain) top = Math.max(top, tile.terrain.tile.maxHeight)
+    return Number.isFinite(top) ? top : 0
+  }
+
+  /** Keeps a tile loaded (or lets it go again): edited terrain that isn't saved must not be unloaded. */
+  /** While the minimap tool draws: models are shown all around the camera. */
+  private minimapRun = false
+
+  /** Puts the camera where cameraState() said ([x, y, z, yaw, pitch]). */
+  restoreCamera(state: number[]): void {
+    if (state.length !== 5 || !state.every(Number.isFinite)) return
+    this.camera.position.set(state[0]!, state[1]!, state[2]!)
+    this.camera.setYaw(state[3]!)
+    this.camera.setPitch(state[4]!)
+    this.snapToGround = false
+    this.minimapRun = false
+    this.cameraMoved()
+    this.invalidate()
+  }
+
+  /**
+   * The minimap tool: a picture of one tile seen from straight above (north up, west on the left), `size` × `size`
+   * RGBA with the top row first, as the client's minimap tiles are. The camera is moved over the tile, so the tile, its
+   * neighbours and their models load (put it back with restoreCamera when done); creatures, game objects, the sky,
+   * fog and edit mode's marks are left out. Resolves null when the map has no such tile or `cancelled` says stop.
+   */
+  async renderMinimap(
+    x: number,
+    y: number,
+    options: {
+      size?: number
+      models?: boolean
+      water?: boolean
+      light?: 'minimap' | 'view'
+      cancelled?: () => boolean
+    } = {}
+  ): Promise<Uint8Array | null> {
+    const map = this.map
+    if (!map?.tiles[y * 64 + x]) return null
+    const size = options.size ?? 256
+    const cx = x * TILE_SIZE - ZEROPOINT + TILE_SIZE / 2
+    const cz = y * TILE_SIZE - ZEROPOINT + TILE_SIZE / 2
+    this.minimapRun = true
+    this.camera.position.set(cx, this.camera.position.y, cz)
+    this.camera.setPitch(-89)
+    this.snapToGround = false
+    this.cameraMoved()
+    this.invalidate()
+    // Wait for the tile, then for everything around it to load (two quiet checks in a row).
+    const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+    const index = y * 64 + x
+    let quiet = 0
+    for (let tries = 0; tries < 600 && quiet < 3; tries++) {
+      if (options.cancelled?.()) return null
+      await wait(100)
+      const tile = this.tiles.get(index)
+      if (tile?.state === 'missing' || tile?.state === 'failed') return null
+      if (!tile?.terrain) continue
+      const ground = this.groundAt(cx, cz)
+      if (ground !== null && Math.abs(this.camera.position.y - (ground + 120)) > 1) {
+        this.camera.position.y = ground + 120
+        this.cameraMoved()
+      }
+      const busy = this.tileQueue.pending + this.tileQueue.busy + this.assetQueue.pending + this.assetQueue.busy
+      quiet = busy === 0 && !this.builds.length ? quiet + 1 : 0
+    }
+    const tile = this.tiles.get(index)
+    if (!tile?.terrain || options.cancelled?.()) return null
+    let top = -Infinity
+    for (const h of tile.terrain.tile.heights) if (h > top) top = h
+
+    // Straight down from above the highest point; the picture's top is north (−z in render space).
+    const half = TILE_SIZE / 2
+    const camera = new OrthographicCamera(-half, half, half, -half, 1, 20000)
+    camera.position.set(cx, top + 2000, cz)
+    camera.up.set(0, 0, -1)
+    camera.lookAt(cx, top, cz)
+    camera.updateMatrixWorld()
+
+    const hidden: Object3D[] = [
+      this.sky.mesh,
+      this.creatures.root,
+      this.gameObjects.root,
+      this.movers.root,
+      this.navmesh.root,
+      this.overlay,
+      this.selectRing,
+      this.hoverRing,
+      this.pointRing,
+      this.gizmo.getHelper(),
+      ...(this.highlight ? [this.highlight] : []),
+      ...(this.allPaths ? [this.allPaths] : []),
+      ...(options.models === false ? [this.doodads.root, this.wmos.root] : []),
+      ...(options.water === false ? [this.waterGroup] : [])
+    ]
+    const was = hidden.map((o) => o.visible)
+    for (const o of hidden) o.visible = false
+    const nearFar = [this.uniforms.uFogNear.value, this.uniforms.uFogFar.value]
+    applyFog(this.uniforms, this.options.viewDistance, false)
+    const restoreLight = options.light === 'view' ? null : applyMinimapLight(this.uniforms)
+    // Twice the size, then four pixels into one: smoother edges than drawing at the size.
+    const big = size * 2
+    const target = new WebGLRenderTarget(big, big, { depthBuffer: true })
+    const pixels = new Uint8Array(big * big * 4)
+    try {
+      this.renderer.setRenderTarget(target)
+      this.renderer.setClearColor(0x000000, 1)
+      this.renderer.clear()
+      this.renderer.render(this.scene, camera)
+      this.renderer.readRenderTargetPixels(target, 0, 0, big, big, pixels)
+    } finally {
+      this.renderer.setRenderTarget(null)
+      this.renderer.setClearColor(this.uniforms.uFogColor.value)
+      target.dispose()
+      hidden.forEach((o, i) => (o.visible = was[i]!))
+      this.uniforms.uFogNear.value = nearFar[0]!
+      this.uniforms.uFogFar.value = nearFar[1]!
+      restoreLight?.()
+      this.invalidate()
+    }
+    // WebGL reads the bottom row first.
+    const out = new Uint8Array(size * size * 4)
+    for (let row = 0; row < size; row++) {
+      for (let col = 0; col < size; col++) {
+        for (let c = 0; c < 3; c++) {
+          let sum = 0
+          for (const [dy, dx] of [
+            [0, 0],
+            [0, 1],
+            [1, 0],
+            [1, 1]
+          ] as const)
+            sum += pixels[((big - 1 - (row * 2 + dy)) * big + col * 2 + dx) * 4 + c]!
+          out[(row * size + col) * 4 + c] = Math.round(sum / 4)
+        }
+        out[(row * size + col) * 4 + 3] = 255
+      }
+    }
+    return out
+  }
+
+  pinTile(x: number, y: number, pinned: boolean): void {
+    const tile = this.tiles.get(y * 64 + x)
+    if (tile) tile.pinned = pinned
+  }
+
+  /** The chunk colours shown: the edit tool's (area or impass), else the Areas or Impassable layer's. */
+  private areaTint: 'area' | 'impass' | null = null
+  private toolTint: 'area' | 'impass' | null = null
+
+  /** Shows (or hides) a colour per area id over every chunk of the terrain: edit mode's area tool. */
+  setAreaTint(on: boolean): void {
+    this.setChunkTint(on ? 'area' : null)
+  }
+
+  /**
+   * Lays a colour over every chunk of the terrain: one per area id ('area'), red over impassable chunks ('impass'),
+   * or none (null).
+   */
+  setChunkTint(mode: 'area' | 'impass' | null): void {
+    this.toolTint = mode
+    this.applyChunkTint()
+  }
+
+  private applyChunkTint(): void {
+    const mode = this.toolTint ?? (this.options.showAreas ? 'area' : this.options.showImpass ? 'impass' : null)
+    if (mode === this.areaTint) return
+    const on = !!mode
+    this.areaTint = mode
+    for (const tile of this.tiles.values()) {
+      if (!tile.terrain) continue
+      if (on) this.tintTile(tile.terrain)
+      else tile.terrain.setTint(null)
+    }
+    this.invalidate()
+  }
+
+  /** Colours one tile's chunks again (its area ids or impass flags changed). */
+  retint(x: number, y: number): void {
+    const mesh = this.terrainOf(x, y)
+    if (mesh && this.areaTint) this.tintTile(mesh)
+    this.invalidate()
+  }
+
+  private tintTile(mesh: TerrainMesh): void {
+    if (this.areaTint === 'impass') {
+      const flags = mesh.tile.chunkFlags
+      mesh.setTint((chunk) => ((flags[chunk] ?? 0) & 0x2 ? [230, 40, 40] : null))
+      return
+    }
+    const ids = mesh.tile.areaIds
+    mesh.setTint((chunk) => areaColor(ids[chunk] ?? 0))
+  }
+
+  /** The name of an AreaTable area ('' when unknown). */
+  areaName(id: number): string {
+    return this.map?.areas[id] ?? ''
+  }
+
+  /** The areas the open map knows (AreaTable id → name). */
+  get areaNames(): Readonly<Record<number, string>> {
+    return this.map?.areas ?? {}
+  }
+
+  /** The open map's id (null: none). */
+  /** The time of day the lights are shown at (minutes since midnight). */
+  get timeOfDay(): number {
+    return this.options.timeOfDay
+  }
+
+  get mapId(): number | null {
+    return this.map?.id ?? null
+  }
+
+  /** Loads every tile again from the files, e.g. to drop terrain edits. Objects are placed again with their tiles. */
+  reloadTerrain(): void {
+    for (const tile of this.tiles.values()) this.unloadTile(tile)
+    this.tiles.clear()
+    this.builds = []
+    this.lastStreamAt.set(Infinity, 0, 0)
+    this.invalidate()
   }
 
   private cameraMoved(): void {
@@ -1896,10 +2480,12 @@ export class WorldView {
     this.view.getWorldDirection(this.cone.look)
     const tanV = Math.tan(((this.view.fov / 2) * Math.PI) / 180)
     this.cone.halfAngle = Math.atan(Math.hypot(tanV, tanV * this.view.aspect))
-    this.doodads.update(this.camera.position, this.options.viewDistance, this.cone)
+    // The minimap tool looks straight down at a whole tile: every model around the camera, not only those ahead.
+    const modelReach = this.minimapRun ? Math.max(this.options.viewDistance, 800) : this.options.viewDistance
+    this.doodads.update(this.camera.position, modelReach, this.minimapRun ? undefined : this.cone)
     this.creatures.update(this.camera.position, Math.min(this.options.viewDistance, CREATURE_REACH), this.cone)
     this.gameObjects.update(this.camera.position, this.options.viewDistance, this.cone)
-    this.wmos.update(this.options.viewDistance)
+    this.wmos.update(modelReach)
     this.updateLighting()
     this.navmesh.update(this.camera.position, this.options.showNavmesh)
     // Every layer animates (each within its own budget); a moving one redraws the view.
@@ -2018,4 +2604,15 @@ export class WorldView {
     this.view.updateProjectionMatrix()
     this.invalidate()
   }
+}
+
+/** A steady colour for an area id (0: none), spread around the colour wheel so neighbours differ. */
+export function areaColor(id: number): [number, number, number] | null {
+  if (!id) return null
+  const hue = ((id * 137.508) % 360) / 360
+  const f = (n: number): number => {
+    const k = (n + hue * 12) % 12
+    return Math.round(255 * (0.55 - 0.4 * Math.max(-1, Math.min(k - 3, 9 - k, 1))))
+  }
+  return [f(0), f(8), f(4)]
 }

@@ -11,6 +11,8 @@ interface Source {
   name: string
   /** undefined: not here; null: deleted by this source. */
   read(file: string): Buffer | null | undefined
+  /** The names of the files it holds, as far as it can tell (an archive's (listfile)). */
+  names?(): string[]
   close(): void
 }
 
@@ -23,7 +25,7 @@ class FolderSource implements Source {
     private readonly root: string
   ) {}
 
-  read(file: string): Buffer | undefined {
+  private scan(): Map<string, string> {
     if (!this.files) {
       this.files = new Map()
       const walk = (dir: string, prefix: string): void => {
@@ -35,8 +37,16 @@ class FolderSource implements Source {
       }
       walk(this.root, '')
     }
-    const path = this.files.get(file.toLowerCase().replace(/\//g, '\\'))
+    return this.files
+  }
+
+  read(file: string): Buffer | undefined {
+    const path = this.scan().get(file.toLowerCase().replace(/\//g, '\\'))
     return path ? readFileSync(path) : undefined
+  }
+
+  names(): string[] {
+    return [...this.scan().keys()]
   }
 
   close(): void {}
@@ -66,6 +76,7 @@ export class ClientFiles {
   private sources: Source[] = []
   private openedFor = ''
   private failures: string[] = []
+  private readonly listed = new Map<string, string[]>()
 
   constructor(private readonly clientPath: () => string) {}
 
@@ -94,6 +105,26 @@ export class ClientFiles {
       }
     }
     return null
+  }
+
+  /**
+   * The names of the files whose path starts with `prefix` (case aside), from the archives' (listfile)s: an archive
+   * without one adds nothing. One name once, whatever archives have it.
+   */
+  list(prefix: string): string[] {
+    const start = prefix.toLowerCase().replace(/\//g, '\\')
+    const known = this.listed.get(start)
+    if (known) return known
+    const found = new Map<string, string>()
+    for (const source of this.open()) {
+      for (const name of source.names?.() ?? []) {
+        const key = name.toLowerCase()
+        if (key.startsWith(start) && !found.has(key)) found.set(key, name)
+      }
+    }
+    const names = [...found.values()]
+    this.listed.set(start, names)
+    return names
   }
 
   /** How many archives (and archive folders) are open. */
@@ -131,7 +162,20 @@ export class ClientFiles {
         if (statSync(f.path).isDirectory()) this.sources.push(new FolderSource(f.name, f.path))
         else {
           const archive = new MpqArchive(f.path)
-          this.sources.push({ name: f.name, read: (file) => archive.read(file), close: () => archive.close() })
+          this.sources.push({
+            name: f.name,
+            read: (file) => archive.read(file),
+            names: () => {
+              const list = archive.read('(listfile)')
+              return list
+                ? list
+                    .toString('latin1')
+                    .split(/[\r\n;]+/)
+                    .filter(Boolean)
+                : []
+            },
+            close: () => archive.close()
+          })
         }
       } catch (err) {
         this.failures.push(`${f.name}: ${errorText(err)}`)
@@ -145,6 +189,7 @@ export class ClientFiles {
   close(): void {
     for (const source of this.sources) source.close()
     this.sources = []
+    this.listed.clear()
     this.openedFor = ''
   }
 }
@@ -167,6 +212,7 @@ export function createClientFiles(clientPath: () => string): ClientFilesLike {
   return {
     has: (file) => files().has(file),
     read: (file) => files().read(file),
+    list: (prefix) => files().list?.(prefix) ?? [],
     count: () => files().count(),
     problems: () => files().problems(),
     close: () => {

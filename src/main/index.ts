@@ -26,6 +26,7 @@ import { Lookups } from './lookups'
 import { SettingsStore } from './settings/store'
 import { createMainWindow } from './window'
 import { MapObjectRepository } from './world/objects'
+import { exportFolders } from './exports'
 import { WorldService } from './world/service'
 import { ServerData } from './server-data'
 import { WorldWorkers } from './world/workers'
@@ -85,7 +86,16 @@ app.whenReady().then(async () => {
   const spells = lazy(() => new SpellRepository(settings))
   const displays = lazy(() => new DisplayCatalog(models, () => settings.section('clientData').dbcPath))
   const displayUsers = lazy(() => new DisplayRepository(world))
-  const worldService = lazy(() => new WorldService(clientFiles, models, worldWorkers))
+  const worldService = lazy(
+    () =>
+      new WorldService(
+        clientFiles,
+        models,
+        worldWorkers,
+        () => exportFolders(settings).maps,
+        () => exportFolders(settings).dbc
+      )
+  )
   const serverData = lazy(() => new ServerData(() => settings.section('clientData')))
   const mapObjects = lazy(() => new MapObjectRepository(world, models))
   backends.onStop('creatures', creatures)

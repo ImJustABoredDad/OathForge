@@ -152,8 +152,26 @@ export interface MapViewSettings {
   /** What is drawn besides the terrain. */
   showModels: boolean
   showWmos: boolean
+  /** The models inside WMOs (furniture, lamps…). */
+  showWmoDoodads: boolean
   showWater: boolean
   fog: boolean
+  /** Chunk and tile edges drawn on the terrain (the Grid layer). */
+  showGrid: boolean
+  /** The terrain's triangle edges drawn over it (the Wireframe layer); textures and models stay. */
+  wireframe: boolean
+  /** The ground itself (off: only models, buildings, water and spawns; for working under or inside things). */
+  showTerrain: boolean
+  /** Height lines on the terrain: a thin one every 5 yards, a strong one every 25. */
+  showContours: boolean
+  /** Ground too steep to walk on tinted red. */
+  showSlopes: boolean
+  /** Each chunk tinted by its zone (AreaTable). */
+  showAreas: boolean
+  /** Chunks marked impassable tinted. */
+  showImpass: boolean
+  /** Saved camera spots per map id: a name and [x, y, z, yaw, pitch] (the bookmarks menu). */
+  bookmarks: Record<string, { name: string; camera: number[] }[]>
 }
 
 /** Plugins (folders in the Plugins folder next to Oath Forge). */
@@ -199,7 +217,12 @@ export function normalizePluginSettings(raw: unknown): PluginSettingValues {
     if (typeof values !== 'object' || values === null) continue
     const clean: Record<string, SettingValue> = {}
     for (const [key, value] of Object.entries(values))
-      if (value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)))
+      if (
+        value === null ||
+        typeof value === 'string' ||
+        typeof value === 'boolean' ||
+        (typeof value === 'number' && Number.isFinite(value))
+      )
         clean[key] = value
     result[plugin] = clean
   }
@@ -379,8 +402,17 @@ export const defaultSettings: Settings = {
     foldedSections: [],
     showModels: true,
     showWmos: true,
+    showWmoDoodads: true,
     showWater: true,
-    fog: true
+    fog: true,
+    showGrid: false,
+    wireframe: false,
+    showTerrain: true,
+    showContours: false,
+    showSlopes: false,
+    showAreas: false,
+    showImpass: false,
+    bookmarks: {}
   },
   plugins: {
     enabled: [],

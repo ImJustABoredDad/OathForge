@@ -11,6 +11,7 @@ import type { SettingsStore } from './settings/store'
  * Program Files, a macOS app bundle, a read-only install) with a subfolder per kind:
  *   Exports\Sessions  recorded SQL sessions (the Record button)
  *   Exports\DBC       exported DBC files, unless the DBC export folder is set in Settings
+ *   Exports\Maps      edited ADT files (the Editor's edit mode), laid out like the client's World\Maps\…
  */
 
 export function exportFolders(settings: SettingsStore): ExportFolders {
@@ -26,6 +27,7 @@ export function exportFolders(settings: SettingsStore): ExportFolders {
     root: found.path,
     source: found.source,
     sessions: join(found.path, 'Sessions'),
-    dbc: dbcExportFolder(settings.section('clientData')) || join(found.path, 'DBC')
+    dbc: dbcExportFolder(settings.section('clientData')) || join(found.path, 'DBC'),
+    maps: join(found.path, 'Maps')
   }
 }

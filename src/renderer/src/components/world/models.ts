@@ -4,13 +4,16 @@ import {
   BufferGeometry,
   Camera,
   DataTexture,
+  DoubleSide,
   DynamicDrawUsage,
   FloatType,
   Group,
   InstancedMesh,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
   NearestFilter,
+  Raycaster,
   RGBAFormat,
   Sphere,
   Texture,
@@ -791,9 +794,43 @@ export class DoodadLayer {
     return this.instances.has(key)
   }
 
+  /**
+   * Where a ray first meets an instance's triangles (rest pose), as a distance along it; null when it misses or the
+   * model isn't in yet.
+   */
+  raycast(key: string, raycaster: Raycaster): number | null {
+    const inst = this.instances.get(key)
+    const geometry = inst?.group.asset?.geometry
+    if (!inst || !geometry) return null
+    const probe = (DoodadLayer.probe ??= new Mesh(undefined, new MeshBasicMaterial({ side: DoubleSide })))
+    probe.geometry = geometry
+    probe.matrixWorld.copy(inst.world)
+    const hit = raycaster.intersectObject(probe, false)[0]
+    return hit ? hit.distance : null
+  }
+  private static probe: Mesh | null = null
+
+  /** An instance's box in the world from its model's geometry (null until the model is in). */
+  box(key: string): Box3 | null {
+    const inst = this.instances.get(key)
+    const geometry = inst?.group.asset?.geometry
+    if (!inst || !geometry) return null
+    if (!geometry.boundingBox) geometry.computeBoundingBox()
+    return geometry.boundingBox!.clone().applyMatrix4(inst.world)
+  }
+
   /** An instance's bounding sphere in the world (its placement point, radius 0, until its model is in). */
   bounds(key: string): { x: number; y: number; z: number; r: number } | null {
     return this.instances.get(key) ?? null
+  }
+
+  /** Instances not drawn (edit mode's Hide), by key; they stay placed. */
+  readonly hidden = new Set<string>()
+
+  /** Hides or shows an instance (it stays placed; only drawing skips it). */
+  setHidden(key: string, hidden: boolean): void {
+    if (hidden) this.hidden.add(key)
+    else this.hidden.delete(key)
   }
 
   get stats(): { models: number; placed: number; drawn: number; loading: number; animated: number; emitters: number } {
@@ -950,7 +987,8 @@ export class DoodadLayer {
       const dz = inst.z - cz
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz)
       if (d < nearest) nearest = d
-      let visible = !!(array || parts) && d - inst.r <= doodadReach(inst.r, viewDistance, this.near)
+      let visible =
+        !!(array || parts) && !this.hidden.has(inst.key) && d - inst.r <= doodadReach(inst.r, viewDistance, this.near)
       // Outside the cone: the angle to its centre less the angle its bounding sphere spans.
       if (visible && culling && d > inst.r) {
         if (sphereOutsideCone(dx, dy, dz, d, inst.r, lx, ly, lz, coneAngle)) visible = false
@@ -1073,6 +1111,7 @@ interface WmoInstance {
   removeLiquid: (() => void) | null
   state: 'idle' | 'loading' | 'ready' | 'failed' | 'removed'
   mesh: Mesh | null
+  asset: WmoAsset | null
   doodads: string[]
   center: Vector3
   radius: number
@@ -1109,6 +1148,7 @@ export class WmoLayer {
       removeLiquid: null,
       state: 'idle',
       mesh: null,
+      asset: null,
       doodads: [],
       center: min.clone().add(max).multiplyScalar(0.5),
       radius: Math.max(1, min.distanceTo(max) / 2)
@@ -1126,10 +1166,89 @@ export class WmoLayer {
     inst.state = 'removed'
   }
 
+  /**
+   * Places a WMO somewhere else (edit mode): the same uniqueId with a new matrix, bounds or doodad set. Its geometry
+   * stays loaded; its doodads and liquid are placed again. False when it isn't placed.
+   */
+  move(placement: WmoPlacement): boolean {
+    const inst = this.instances.get(placement.uniqueId)
+    if (!inst) return false
+    const pathChanged = inst.placement.path.toLowerCase() !== placement.path.toLowerCase()
+    if (pathChanged) {
+      const refs = inst.refs
+      inst.refs = 1
+      this.remove(placement.uniqueId)
+      this.add(placement)
+      this.instances.get(placement.uniqueId)!.refs = refs
+      this.changed()
+      return true
+    }
+    inst.placement = placement
+    const min = new Vector3(...placement.min)
+    const max = new Vector3(...placement.max)
+    inst.center = min.clone().add(max).multiplyScalar(0.5)
+    inst.radius = Math.max(1, min.distanceTo(max) / 2)
+    if (inst.state === 'ready' && inst.asset && inst.mesh) {
+      for (const key of inst.doodads) this.doodads.remove(key)
+      inst.doodads = []
+      inst.removeLiquid?.()
+      inst.removeLiquid = null
+      this.root.remove(inst.mesh)
+      inst.mesh = null
+      this.show(inst, inst.asset)
+    }
+    this.changed()
+    return true
+  }
+
+  /** A placed WMO's box in render space from its geometry (null until it is loaded, or when it isn't placed). */
+  box(uniqueId: number): Box3 | null {
+    const inst = this.instances.get(uniqueId)
+    const geometry = inst?.mesh?.geometry
+    if (!inst || !geometry) return null
+    if (!geometry.boundingBox) geometry.computeBoundingBox()
+    return geometry.boundingBox!.clone().applyMatrix4(new Matrix4().fromArray(inst.placement.matrix))
+  }
+
+  /** The placed WMOs' meshes (loaded ones), by uniqueId: for picking. */
+  meshes(): Map<number, Mesh> {
+    const out = new Map<number, Mesh>()
+    for (const [id, inst] of this.instances) if (inst.mesh) out.set(id, inst.mesh)
+    return out
+  }
+
   get stats(): { placed: number; loading: number } {
     let loading = 0
     for (const i of this.instances.values()) if (i.state === 'loading') loading++
     return { placed: this.instances.size, loading }
+  }
+
+  /** WMOs not drawn (edit mode's Hide), by uniqueId; their doodads are hidden with them. */
+  private readonly hidden = new Set<number>()
+
+  setHidden(uniqueId: number, hidden: boolean): void {
+    if (hidden) this.hidden.add(uniqueId)
+    else this.hidden.delete(uniqueId)
+    const inst = this.instances.get(uniqueId)
+    for (const key of inst?.doodads ?? []) this.doodads.setHidden(key, hidden || !this.doodadsShown)
+    if (inst?.mesh) inst.mesh.visible = !hidden
+  }
+
+  /** The models inside WMOs (furniture, lamps…) are drawn (the WMO doodads layer). */
+  private doodadsShown = true
+
+  setDoodadsShown(shown: boolean): void {
+    if (shown === this.doodadsShown) return
+    this.doodadsShown = shown
+    for (const inst of this.instances.values()) {
+      const hidden = !shown || this.hidden.has(inst.placement.uniqueId)
+      for (const key of inst.doodads) this.doodads.setHidden(key, hidden)
+    }
+    this.changed()
+  }
+
+  isHidden(uniqueId: number): boolean {
+    return this.hidden.has(uniqueId)
   }
 
   /** Every WMO's bounds, for placing the camera on maps that are only a WMO. */
@@ -1141,7 +1260,8 @@ export class WmoLayer {
     for (const inst of this.instances.values()) {
       const distance = this.temp.copy(inst.center).distanceTo(this.camera) - inst.radius
       if (inst.state === 'idle' && distance < viewDistance) this.load(inst)
-      if (inst.mesh) inst.mesh.visible = distance < wmoReach(inst.radius, viewDistance)
+      if (inst.mesh)
+        inst.mesh.visible = !this.hidden.has(inst.placement.uniqueId) && distance < wmoReach(inst.radius, viewDistance)
     }
   }
 
@@ -1162,30 +1282,37 @@ export class WmoLayer {
         return
       }
       inst.state = 'ready'
-      const mesh = new Mesh(asset.geometry, asset.materials)
-      mesh.matrixAutoUpdate = false
-      mesh.matrix.fromArray(inst.placement.matrix)
-      mesh.matrixWorldNeedsUpdate = true
-      inst.mesh = mesh
-      this.root.add(mesh)
-      const placement = new Matrix4().fromArray(inst.placement.matrix)
-      if (asset.wmo.liquid) inst.removeLiquid = this.addLiquid(asset.wmo.liquid, placement)
-      // Doodads of set 0 (always) and of the set the placement picks.
-      const sets = new Set([0, inst.placement.doodadSet])
-      const local = new Matrix4()
-      for (const s of sets) {
-        const set = asset.wmo.doodadSets[s]
-        if (!set) continue
-        const list = asset.wmo.doodads
-        for (let i = set.start; i < Math.min(set.start + set.count, list.models.length); i++) {
-          const path = list.paths[list.models[i]!]
-          if (!path) continue
-          const key = `w${inst.placement.uniqueId}:${i}`
-          this.doodads.add(key, path, local.fromArray(list.matrices, i * 16).premultiply(placement))
-          inst.doodads.push(key)
-        }
-      }
+      inst.asset = asset
+      this.show(inst, asset)
       this.changed()
     })
+  }
+
+  /** Puts a loaded WMO on screen at its placement: the mesh, its liquid and the doodads of its sets. */
+  private show(inst: WmoInstance, asset: WmoAsset): void {
+    const mesh = new Mesh(asset.geometry, asset.materials)
+    mesh.matrixAutoUpdate = false
+    mesh.matrix.fromArray(inst.placement.matrix)
+    mesh.matrixWorldNeedsUpdate = true
+    inst.mesh = mesh
+    this.root.add(mesh)
+    const placement = new Matrix4().fromArray(inst.placement.matrix)
+    if (asset.wmo.liquid) inst.removeLiquid = this.addLiquid(asset.wmo.liquid, placement)
+    // Doodads of set 0 (always) and of the set the placement picks.
+    const sets = new Set([0, inst.placement.doodadSet])
+    const local = new Matrix4()
+    for (const s of sets) {
+      const set = asset.wmo.doodadSets[s]
+      if (!set) continue
+      const list = asset.wmo.doodads
+      for (let i = set.start; i < Math.min(set.start + set.count, list.models.length); i++) {
+        const path = list.paths[list.models[i]!]
+        if (!path) continue
+        const key = `w${inst.placement.uniqueId}:${i}`
+        this.doodads.add(key, path, local.fromArray(list.matrices, i * 16).premultiply(placement))
+        inst.doodads.push(key)
+        if (this.hidden.has(inst.placement.uniqueId) || !this.doodadsShown) this.doodads.setHidden(key, true)
+      }
+    }
   }
 }

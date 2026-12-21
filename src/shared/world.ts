@@ -98,6 +98,46 @@ export interface WmoPlacement {
 }
 
 /**
+ * One MDDF record of an ADT as the file stores it, for edit mode's object tool. Positions are the file's
+ * (x, height, z): render = (x − ZEROPOINT, height, z − ZEROPOINT). Rotation is degrees (see shared/placement.ts).
+ */
+export interface AdtDoodad {
+  uniqueId: number
+  /** The path as the file names it (MMDX; often …\.mdx). */
+  path: string
+  position: [number, number, number]
+  rotation: [number, number, number]
+  /** 1024 = full size. */
+  scale: number
+  flags: number
+  /** The tile's chunks (chunkY * 16 + chunkX) whose MCRF lists it: the client draws it when one of them is in view. */
+  chunks: number[]
+}
+
+/** One MODF record of an ADT as the file stores it (positions and extents in the file's space, like AdtDoodad). */
+export interface AdtWmo {
+  uniqueId: number
+  path: string
+  position: [number, number, number]
+  rotation: [number, number, number]
+  /** The bounding box in the file's space. */
+  extentsMin: [number, number, number]
+  extentsMax: [number, number, number]
+  flags: number
+  doodadSet: number
+  nameSet: number
+  /** The record's last 2 bytes (unused in 3.3.5; kept as they were). */
+  scale: number
+  chunks: number[]
+}
+
+/** An ADT's placed models (MDDF) and WMOs (MODF). */
+export interface AdtObjects {
+  doodads: AdtDoodad[]
+  wmos: AdtWmo[]
+}
+
+/**
  * Placed M2s, packed into a few arrays (thousands of small objects are slow to send):
  * placement i uses model paths[models[i]] and matrices[i * 16 … i * 16 + 15], a
  * column-major 4×4 (the M2's Z-up space → render space, or WMO space for a WMO's doodads).
@@ -133,6 +173,38 @@ export interface WorldMapInfo {
   liquidKinds: Record<number, number>
   /** LiquidType id → texture pattern of its animated frames ("XTextures\River\lake_a.%d.blp"). */
   liquidTextures: Record<number, string>
+  /** LiquidType id → its name (edit mode's water brush lists them). */
+  liquidNames: Record<number, string>
+  /** LiquidType id → the vertex format its material stores (LiquidMaterial.dbc LVF; see shared/liquid.ts). */
+  liquidFormats: Record<number, number>
+}
+
+/**
+ * One liquid layer of a chunk (an MH2O instance) as the file stores it: a box of cells inside the chunk's 8 × 8,
+ * which of them are wet, and the vertex data (heights, depths, texture coordinates by format) byte for byte.
+ */
+export interface LiquidLayer {
+  /** LiquidType.dbc id. */
+  type: number
+  /** Vertex format (LVF): 0 heights + depths, 1 heights + uv, 2 depths only, 3 heights + uv + depths. */
+  format: number
+  minHeight: number
+  maxHeight: number
+  /** The box of cells, in cells from the chunk's corner. */
+  x: number
+  y: number
+  width: number
+  height: number
+  /** One bit per cell of the box, row by row (null: every cell is wet). */
+  exists: Uint8Array | null
+  /** (width + 1) × (height + 1) vertices' data, laid out by `format`; null: none (flat at minHeight). */
+  vertexData: Uint8Array | null
+}
+
+/** A chunk's liquids: its layers and the MH2O attributes (8 bytes fishable, 8 bytes deep; a bit per cell), or null. */
+export interface ChunkLiquid {
+  layers: LiquidLayer[]
+  attributes: Uint8Array | null
 }
 
 /** Liquid surfaces of one tile (MH2O), as one triangle list. */
@@ -147,6 +219,35 @@ export interface LiquidMesh {
 }
 
 /** One ADT, ready to draw. */
+/**
+ * A tile's triangle list: every cell of a chunk is 4 triangles around its centre vertex, none for the cells in a
+ * hole. Vertices are 145 per chunk in the ADT's order (9 outer, 8 inner, … per row pair).
+ */
+export function buildTerrainIndices(holes: ArrayLike<number>): Uint32Array {
+  let cells = 0
+  for (let chunk = 0; chunk < 256; chunk++)
+    for (let r = 0; r < 8; r++)
+      for (let c = 0; c < 8; c++) if (!((holes[chunk]! >> ((r >> 1) * 4 + (c >> 1))) & 1)) cells++
+  const out = new Uint32Array(cells * 12)
+  let n = 0
+  for (let chunk = 0; chunk < 256; chunk++) {
+    const first = chunk * 145
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        if ((holes[chunk]! >> ((r >> 1) * 4 + (c >> 1))) & 1) continue
+        const tl = first + r * 17 + c
+        const tr = tl + 1
+        const bl = tl + 17
+        const br = bl + 1
+        const m = tl + 9
+        out.set([m, tr, tl, m, br, tr, m, bl, br, m, tl, bl], n)
+        n += 12
+      }
+    }
+  }
+  return out
+}
+
 export interface TerrainTile {
   x: number
   y: number
@@ -160,9 +261,20 @@ export interface TerrainTile {
   colors: Uint8Array
   /** Per vertex: detail texture coordinates (×8 per chunk) and alpha atlas coordinates (0–1). */
   uvs: Float32Array
-  /** Per vertex: index into `textures` of the chunk's 4 layers; 255 = no layer. */
+  /**
+   * Per vertex: the chunk's 4 layers as layers of the terrain texture array (255 = no layer). Made by the view from
+   * `chunkLayers`; the reader leaves the indices into `textures` here.
+   */
   layers: Uint8Array
+  /** MCLY per chunk, 4 layers each (index chunk * 4 + layer): index into `textures` (255 = no layer). */
+  chunkLayers: Uint8Array
+  /** The layers' MCLY flags (animation, overbright…) and effect ids, same indices. */
+  layerFlags: Uint32Array
+  layerEffects: Uint32Array
+  /** The triangles (see buildTerrainIndices): none in holes. */
   indices: Uint32Array
+  /** MCNK holes per chunk: bit (row * 4 + column) cuts the 2 × 2 cells of that part of the chunk (16 parts). */
+  holes: Uint16Array
   /** 1024 × 1024 RGBA: layer 1–3 alpha in RGB, MCSH shadow in A. */
   alpha: Uint8Array
   textures: string[]
@@ -175,6 +287,14 @@ export interface TerrainTile {
   doodads: DoodadList
   wmos: WmoPlacement[]
   liquid: LiquidMesh | null
+  /** MH2O per chunk (256, index chunkY * 16 + chunkX; null: dry), or null when the file has no MH2O. */
+  water: (ChunkLiquid | null)[] | null
+  /** Chunks with vertex colours in the file (MCCV), 1 each; the others are drawn neutral (127). */
+  hasColors: Uint8Array
+  /** MCNK flags per chunk (0x2: impassable, 0x40: has MCCV…). */
+  chunkFlags: Uint32Array
+  /** The placements as the file has them (`doodads` and `wmos` above are made from these). */
+  objects: AdtObjects
 }
 
 /** A WMO for the world view: merged geometry plus every doodad set. */

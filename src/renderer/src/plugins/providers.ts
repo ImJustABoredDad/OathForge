@@ -4,6 +4,8 @@ import { lootGrid } from '../components/loot/grid'
 import { MapEditor } from '../components/map-editor/editor'
 import { InfoPanel } from '../components/map-editor/info'
 import { readSpawnDrag, SpawnPanel } from '../components/map-editor/spawn-panel'
+import { TerrainEditor } from '../components/map-editor/terrain-editor'
+import { createTerrainPanel } from '../components/map-editor/terrain-panel'
 import { createGameObjectPreview } from '../components/preview/gameobject-preview'
 import { createItemPreview } from '../components/preview/item-preview'
 import { giverQuestsTab, questRows } from '../components/record/giver-tab'
@@ -52,6 +54,10 @@ const DEFAULTS = {
   spawnTray: () => (...a: ConstructorParameters<typeof SpawnPanel>) => new SpawnPanel(...a),
   /** (event) → what a spawn drag carries, or null. */
   readSpawnDrag: () => readSpawnDrag,
+  /** (options) → the terrain editor of edit mode: sculpt tools, undo, save to the Maps export folder. */
+  terrainEditor: () => (...a: ConstructorParameters<typeof TerrainEditor>) => new TerrainEditor(...a),
+  /** (editor, {save, discard}) → the terrain tools' panel. */
+  terrainPanel: () => createTerrainPanel,
   /** (name) → the in-memory list of a table ('items', 'creatures'…): a RecordIndex. */
   recordIndex: () => defaultIndex
 } satisfies Record<ProviderName, () => AnyFn>

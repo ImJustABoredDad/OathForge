@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { M2Model, TextureData } from '@shared/model'
 import type { LiquidFrames, ModelRef, TerrainTile, WorldTextureRequest, WorldWmo } from '@shared/world'
 import { decodeBlp } from '../client/blp'
@@ -5,7 +7,7 @@ import { createClientFiles } from '../client/client-files'
 import type { ClientFilesLike } from '../engine'
 import { M2File } from '../client/m2'
 import { readWmo } from '../client/wmo'
-import { DoodadPacker, readAdt, readAdtAreas } from './adt'
+import { DoodadPacker, readAdt, readAdtAreas, readObjects } from './adt'
 
 /**
  * Reads what the Map page draws from the client's archives: ADT tiles, M2 models, WMOs and
@@ -14,15 +16,18 @@ import { DoodadPacker, readAdt, readAdtAreas } from './adt'
  */
 
 export type WorldJob =
-  | { kind: 'tile'; directory: string; x: number; y: number; bigAlpha: boolean }
+  /** `workFolder`: the Maps export folder; a tile saved there (edit mode) is read in place of the client's. */
+  | { kind: 'tile'; directory: string; x: number; y: number; bigAlpha: boolean; workFolder?: string }
   | { kind: 'model'; ref: ModelRef }
   | { kind: 'wmo'; path: string }
   | { kind: 'texture'; request: WorldTextureRequest }
   | { kind: 'liquid'; pattern: string }
   /** The chunk area ids of some tiles: 256 per tile, in the order asked (0 for a missing file). */
-  | { kind: 'areas'; directory: string; tiles: number[] }
+  | { kind: 'areas'; directory: string; tiles: number[]; workFolder?: string }
+  /** The highest placement uniqueId (MDDF, MODF) in some tiles (0 when they have none). */
+  | { kind: 'uniqueIds'; directory: string; tiles: number[]; workFolder?: string }
 
-export type WorldJobResult = TerrainTile | M2Model | WorldWmo | TextureData | LiquidFrames | Uint32Array | null
+export type WorldJobResult = TerrainTile | M2Model | WorldWmo | TextureData | LiquidFrames | Uint32Array | number | null
 
 /** Liquid textures are all this size (a frame is 64 KB; water is seen from afar). */
 const LIQUID_SIZE = 128
@@ -52,7 +57,7 @@ export class WorldLoader {
     }
     switch (job.kind) {
       case 'tile':
-        return this.tile(job.directory, job.x, job.y, job.bigAlpha)
+        return this.tile(job.directory, job.x, job.y, job.bigAlpha, job.workFolder)
       case 'model':
         return this.model(job.ref)
       case 'wmo':
@@ -62,24 +67,45 @@ export class WorldLoader {
       case 'liquid':
         return this.liquid(job.pattern)
       case 'areas':
-        return this.areas(job.directory, job.tiles)
+        return this.areas(job.directory, job.tiles, job.workFolder)
+      case 'uniqueIds':
+        return this.highestUniqueId(job.directory, job.tiles, job.workFolder)
     }
   }
 
   /** `tiles`: tile indices (y * 64 + x). */
-  private areas(directory: string, tiles: number[]): Uint32Array {
+  private areas(directory: string, tiles: number[], workFolder?: string): Uint32Array {
     const out = new Uint32Array(tiles.length * 256)
     tiles.forEach((index, i) => {
-      const data = this.files.read(
-        `World\\Maps\\${directory}\\${directory}_${index % 64}_${Math.floor(index / 64)}.adt`
-      )
+      const data = this.adt(directory, index % 64, Math.floor(index / 64), workFolder)
       if (data) readAdtAreas(data, out.subarray(i * 256, i * 256 + 256))
     })
     return out
   }
 
-  private tile(directory: string, x: number, y: number, bigAlpha: boolean): TerrainTile | null {
-    const data = this.files.read(`World\\Maps\\${directory}\\${directory}_${x}_${y}.adt`)
+  private highestUniqueId(directory: string, tiles: number[], workFolder?: string): number {
+    let highest = 0
+    for (const index of tiles) {
+      const data = this.adt(directory, index % 64, Math.floor(index / 64), workFolder)
+      if (!data) continue
+      const objects = readObjects(data)
+      for (const o of objects.doodads) highest = Math.max(highest, o.uniqueId)
+      for (const o of objects.wmos) highest = Math.max(highest, o.uniqueId)
+    }
+    return highest
+  }
+
+  /** A tile's ADT: the edited copy in the Maps export folder when there is one, else the client's. */
+  private adt(directory: string, x: number, y: number, workFolder?: string): Buffer | null {
+    if (workFolder) {
+      const edited = join(workFolder, 'World', 'Maps', directory, `${directory}_${x}_${y}.adt`)
+      if (existsSync(edited)) return readFileSync(edited)
+    }
+    return this.files.read(`World\\Maps\\${directory}\\${directory}_${x}_${y}.adt`)
+  }
+
+  private tile(directory: string, x: number, y: number, bigAlpha: boolean, workFolder?: string): TerrainTile | null {
+    const data = this.adt(directory, x, y, workFolder)
     return data ? readAdt(data, x, y, { bigAlpha }) : null
   }
 

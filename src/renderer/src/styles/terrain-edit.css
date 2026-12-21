@@ -1,0 +1,645 @@
+/* Edit mode over the map (components/map-editor/terrain-panel.ts): the tool strip down the left edge, the tool's
+   settings beside it, the right panel (browsers, colours, whole-tile actions) and Undo/Save in the map toolbar. */
+
+/* The spawn tray is hidden in edit mode, so the toolbar goes back to the edge. */
+.map-body.edit-mode {
+  --tray-room: 0px;
+  --edit-top: 52px;
+  --edit-bottom: 46px;
+}
+
+.map-body:not(.edit-mode) .edit-pane {
+  display: none !important;
+}
+
+.edit-strip {
+  position: absolute;
+  left: 8px;
+  top: var(--edit-top);
+  max-height: calc(100% - var(--edit-top) - var(--edit-bottom));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-panel);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  z-index: 10;
+}
+
+.edit-strip .map-tool {
+  flex: none;
+  position: relative;
+}
+
+/* The number key that picks the tool, small in the corner. */
+.edit-tool-key {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font-size: 9px;
+  line-height: 1;
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.edit-strip-sep {
+  flex: none;
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--border);
+}
+
+.terrain-panel,
+.terrain-side {
+  position: absolute;
+  top: var(--edit-top);
+  max-height: calc(100% - var(--edit-top) - var(--edit-bottom));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  background: var(--bg-panel);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  z-index: 10;
+}
+
+/* Beside the strip (8px + a 38px strip + 6px). */
+.terrain-panel {
+  left: 52px;
+  width: 296px;
+}
+
+.terrain-side {
+  right: 8px;
+  width: 340px;
+  z-index: 9;
+}
+
+/* With a browser in it, the right panel takes the whole height and the list the room that is left. */
+.terrain-side:has(> .asset-browser:not([hidden])) {
+  height: calc(100% - var(--edit-top) - var(--edit-bottom));
+}
+
+.edit-pane h2 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.edit-pane h2.edit-pane-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+}
+
+.edit-pane-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Undo, Redo, Discard and Save after the Edit mode button. */
+.edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.edit-actions .map-tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: none;
+}
+
+.edit-actions .edit-save {
+  height: 28px;
+  margin: 0 2px;
+  white-space: nowrap;
+}
+
+/* A tool's mouse and keys: the input on the left, what it does on the right. */
+.terrain-keys {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 10px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.terrain-keys dt {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.terrain-keys dd {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.terrain-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.terrain-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.terrain-row {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) 76px;
+  align-items: center;
+  gap: 8px;
+}
+
+.terrain-row > select,
+.terrain-row > input[type='number'],
+.terrain-row > input[type='text'] {
+  grid-column: 2 / 4;
+}
+
+.terrain-slider {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+/* A slider's value: a number box to type it in, and its unit. */
+.terrain-value {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.terrain-value .terrain-number {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.terrain-unit {
+  flex: none;
+  min-width: 12px;
+}
+
+.terrain-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.terrain-status {
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.terrain-status[data-kind='ok'] {
+  color: var(--ok);
+}
+
+.terrain-status[data-kind='error'] {
+  color: var(--error);
+}
+
+/* The Edit mode button in the toolbar: an icon and its name. */
+.map-tool.map-edit-mode {
+  width: auto;
+  display: flex;
+  gap: 6px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+/* Edit mode puts the creature and object tools away. */
+.map-editing .map-spawn-only,
+.map-body.edit-mode .map-tray,
+.map-body.edit-mode .map-info,
+.map-body.edit-mode .map-hint,
+.map-body.edit-mode .map-tip,
+.map-body.edit-mode .map-toolbar > .map-tool:not(.map-edit-mode),
+.map-body.edit-mode .map-toolbar > .map-toolbar-sep {
+  display: none !important;
+}
+
+/* Undo, Redo, Discard and Save sit after Edit mode, only while it is on. */
+.map-body:not(.edit-mode) .edit-actions {
+  display: none;
+}
+
+/* The texture brush's picker. */
+.terrain-chosen {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.terrain-chosen-name {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.terrain-thumb {
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-button);
+}
+
+.terrain-thumb.empty {
+  width: 72px;
+  height: 72px;
+}
+
+.terrain-chosen-image {
+  flex: none;
+}
+
+.terrain-textures-note {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* The browsers of the right panel (components/map-editor/asset-list.ts): tabs, a search and a list with pictures. */
+.terrain-side > .asset-browser {
+  flex: 1 1 0;
+  min-height: 300px;
+}
+
+.asset-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+}
+
+.asset-tab {
+  flex: 1;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.asset-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.asset-tab.active {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.asset-list {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 160px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+}
+
+.asset-list .asset-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 52px;
+  gap: 8px;
+  padding: 0 6px;
+  border-radius: 0;
+}
+
+.asset-row .list-name {
+  font-size: 12.5px;
+}
+
+.asset-row .list-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.list-thumb canvas,
+.list-thumb .terrain-thumb {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.asset-badge {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--bg-chip);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+
+/* The picked model's picture in the left panel. */
+.list-thumb.object-chosen-thumb {
+  width: 72px;
+  height: 72px;
+}
+
+.terrain-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* The shading colour: the picker and a Grey button on one line. */
+.terrain-inline {
+  grid-column: 2 / 4;
+  display: flex;
+  gap: 8px;
+}
+
+.terrain-inline > input[type='color'] {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-input);
+  cursor: pointer;
+}
+
+/* The object tool's selection. */
+.object-selected-name {
+  font-weight: 600;
+  word-break: break-all;
+}
+
+/* The three fields get the panel's whole width (map coordinates run to five digits and a decimal). */
+.object-triple {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.object-triple .object-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.object-triple input {
+  min-width: 0;
+}
+
+.object-actions {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+/* The Lights tool: two radii side by side, and the colour keys (time, colour, remove). */
+.object-triple .object-inputs.light-radii {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* Short pick lists (the lights nearest first, the map's areas): a row each, the picked one marked. */
+.light-list,
+.area-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 196px;
+  overflow-y: auto;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+}
+
+.pick-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pick-row:hover {
+  background: var(--bg-hover);
+}
+
+.pick-row.active {
+  background: var(--bg-active);
+  box-shadow: inset 2px 0 0 var(--accent-hover);
+}
+
+.pick-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+/* The area list fills the right panel. */
+.area-list {
+  flex: 1 1 0;
+  max-height: none;
+  min-height: 160px;
+}
+
+.area-swatch {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.area-chosen {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.light-save {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  gap: 4px;
+}
+
+.light-exact > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.light-exact[open] > summary {
+  margin-bottom: 8px;
+}
+
+.light-time {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* A colour over the day: its name, the day as a strip, the colour at the time shown and a button to clear it. */
+.light-colours {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.light-colour {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr) 36px 24px;
+  align-items: center;
+  gap: 6px;
+}
+
+.light-colour-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.light-strip {
+  width: 100%;
+  height: 18px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.light-colour > input[type='color'] {
+  width: 36px;
+  height: 24px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-input);
+  cursor: pointer;
+}
+
+/* Ctrl+drag over empty ground: the box that selects every object in it. */
+.object-box-select {
+  position: absolute;
+  z-index: 5;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+
+/* ── New map and Add tiles ───────────────────────────────── */
+.new-map .new-map-wmo {
+  flex: 1 1 100%;
+}
+
+.new-map .new-map-type {
+  flex: 0 0 130px;
+}
+
+.new-map .ground-texture {
+  flex: 1 1 260px;
+}
+
+.ground-thumb {
+  flex: 0 0 56px;
+  width: 56px;
+  height: 56px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-inset);
+  overflow: hidden;
+}
+
+.tile-grid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.tile-grid-canvas {
+  width: 448px;
+  height: 448px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.tile-grid-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 448px;
+}
+
+.new-map .ground-height {
+  flex: 0 0 96px;
+}
+
+.terrain-map-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.minimap-choices {
+  gap: 8px;
+}
+
+.minimap-choices .check {
+  align-self: flex-start;
+}
+
+.minimap-choices input[type='radio'] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}

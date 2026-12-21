@@ -2,15 +2,21 @@ import {
   ALPHA_ATLAS_SIZE,
   CHUNK_SIZE,
   TILE_SIZE,
-  UNIT_SIZE,
   ZEROPOINT,
-  type DoodadList,
-  type LiquidMesh,
+  buildTerrainIndices,
+  type AdtDoodad,
+  type AdtObjects,
+  type AdtWmo,
+  type ChunkLiquid,
+  type LiquidLayer,
   type TerrainTile,
   type WmoPlacement
 } from '@shared/world'
 import { readChunks, stringBlock, stringList, type Chunk } from './chunks'
-import { placementMatrix } from '@shared/placement'
+import { DoodadPacker, placementMatrix, renderObjects } from '@shared/placement'
+
+export { DoodadPacker }
+import { buildLiquidMesh, vertexDataSize } from '@shared/liquid'
 
 /**
  * Reads a 3.3.5 ADT (World\Maps\<map>\<map>_<x>_<y>.adt) into what the view draws: one
@@ -59,10 +65,15 @@ export function readAdt(data: Buffer, x: number, y: number, options: AdtOptions)
   const colors = new Uint8Array(vertexCount * 4).fill(127)
   const uvs = new Float32Array(vertexCount * 4)
   const layers = new Uint8Array(vertexCount * 4).fill(255)
+  const chunkLayers = new Uint8Array(256 * 4).fill(255)
+  const layerFlags = new Uint32Array(256 * 4)
+  const layerEffects = new Uint32Array(256 * 4)
   const heights = new Float32Array(vertexCount)
   const alpha = new Uint8Array(ALPHA_ATLAS_SIZE * ALPHA_ATLAS_SIZE * 4)
   const areaIds = new Uint32Array(256)
-  const indices: number[] = []
+  const holeBits = new Uint16Array(256)
+  const hasColors = new Uint8Array(256)
+  const chunkFlags = new Uint32Array(256)
   let minHeight = Infinity
   let maxHeight = -Infinity
 
@@ -83,8 +94,9 @@ export function readAdt(data: Buffer, x: number, y: number, options: AdtOptions)
     const ofsLayer = data.readUInt32LE(h + 0x1c)
     const ofsAlpha = data.readUInt32LE(h + 0x24)
     const ofsShadow = data.readUInt32LE(h + 0x2c)
-    const holes = data.readUInt16LE(h + 0x3c)
+    holeBits[chunk] = data.readUInt16LE(h + 0x3c)
     areaIds[chunk] = data.readUInt32LE(h + 0x34)
+    chunkFlags[chunk] = flags
     // Position: (world X, world Y, height) → render (−Y, height, −X).
     const cx = -data.readFloatLE(h + 0x6c) // world Y
     const cz = -data.readFloatLE(h + 0x68)
@@ -107,6 +119,7 @@ export function readAdt(data: Buffer, x: number, y: number, options: AdtOptions)
     const mcvt = sub(ofsHeight, 'MCVT')
     const mcnr = sub(ofsNormal, 'MCNR')
     const mccv = sub(ofsMccv, 'MCCV')
+    if (mccv >= 0) hasColors[chunk] = 1
     for (let i = 0, j = 0; j < 17; j++) {
       const inner = j % 2 === 1
       const count = inner ? 8 : 9
@@ -141,19 +154,6 @@ export function readAdt(data: Buffer, x: number, y: number, options: AdtOptions)
       }
     }
 
-    // ── Triangles: 4 per cell around its centre vertex, none in holes ──
-    for (let r = 0; r < 8; r++) {
-      for (let c = 0; c < 8; c++) {
-        if (holes & (1 << ((r >> 1) * 4 + (c >> 1)))) continue
-        const tl = first + r * 17 + c
-        const tr = tl + 1
-        const bl = tl + 17
-        const br = bl + 1
-        const m = tl + 9
-        indices.push(m, tr, tl, m, br, tr, m, bl, br, m, tl, bl)
-      }
-    }
-
     // ── Texture layers and alpha maps ──
     const mcly = sub(ofsLayer, 'MCLY')
     const mcal = sub(ofsAlpha, 'MCAL')
@@ -163,11 +163,13 @@ export function readAdt(data: Buffer, x: number, y: number, options: AdtOptions)
       if (o + 16 > data.length) break
       const textureId = data.readUInt32LE(o)
       layerIds[l] = textureId < textures.length && textureId < 255 ? textureId : 255
+      const flagsOfLayer = data.readUInt32LE(o + 4)
+      layerFlags[chunk * 4 + l] = flagsOfLayer
+      layerEffects[chunk * 4 + l] = data.readUInt32LE(o + 12)
       if (l === 0 || mcal < 0) continue
-      const layerFlags = data.readUInt32LE(o + 4)
-      if (!(layerFlags & USE_ALPHA)) continue
+      if (!(flagsOfLayer & USE_ALPHA)) continue
       const at = mcal + data.readUInt32LE(o + 8)
-      if (layerFlags & ALPHA_COMPRESSED) readCompressed(data, at, scratch)
+      if (flagsOfLayer & ALPHA_COMPRESSED) readCompressed(data, at, scratch)
       else if (options.bigAlpha) readBig(data, at, scratch)
       else readSmall(data, at, scratch, !(flags & DO_NOT_FIX_ALPHA))
       writeAtlas(alpha, scratch, ix, iy, l - 1)
@@ -175,6 +177,7 @@ export function readAdt(data: Buffer, x: number, y: number, options: AdtOptions)
     for (let v = first; v < first + VERTS_PER_CHUNK; v++) {
       for (let k = 0; k < 4; k++) layers[v * 4 + k] = layerIds[k]!
     }
+    for (let k = 0; k < 4; k++) chunkLayers[chunk * 4 + k] = layerIds[k]!
 
     // ── Shadow map (MCSH): 64 × 64 bits, 1 = in shadow ──
     const mcsh = flags & HAS_MCSH ? sub(ofsShadow, 'MCSH') : -1
@@ -190,33 +193,10 @@ export function readAdt(data: Buffer, x: number, y: number, options: AdtOptions)
   }
 
   // ── Placed models (MDDF) and WMOs (MODF) ──
-  const doodads = new DoodadPacker()
-  const m2Names = stringBlock(data, find('MMDX'))
-  const m2Ids = offsets(data, find('MMID'))
-  const mddf = find('MDDF')
-  if (mddf) {
-    for (let o = mddf.start; o + 36 <= mddf.start + mddf.size; o += 36) {
-      const path = m2Names.get(m2Ids[data.readUInt32LE(o)] ?? -1)
-      if (!path) continue
-      const scale = data.readUInt16LE(o + 32) / 1024
-      doodads.add(
-        path.replace(/\.(mdx|mdl)$/i, '.m2'),
-        placementMatrix(vec3(data, o + 8), vec3(data, o + 20), scale),
-        data.readUInt32LE(o + 4)
-      )
-    }
-  }
-  const wmos: WmoPlacement[] = []
-  const wmoNames = stringBlock(data, find('MWMO'))
-  const wmoIds = offsets(data, find('MWID'))
-  const modf = find('MODF')
-  if (modf) {
-    for (let o = modf.start; o + 64 <= modf.start + modf.size; o += 64) {
-      const placement = readModf(data, o, (id) => wmoNames.get(wmoIds[id] ?? -1))
-      if (placement) wmos.push(placement)
-    }
-  }
+  const objects = readObjects(data, top)
+  const { doodads, wmos } = renderObjects(objects)
 
+  const water = readWater(data, find('MH2O'))
   return {
     x,
     y,
@@ -226,47 +206,102 @@ export function readAdt(data: Buffer, x: number, y: number, options: AdtOptions)
     colors,
     uvs,
     layers,
-    indices: new Uint32Array(indices),
+    chunkLayers,
+    layerFlags,
+    layerEffects,
+    indices: buildTerrainIndices(holeBits),
+    holes: holeBits,
     alpha,
     textures,
     areaIds,
     heights,
     minHeight: Number.isFinite(minHeight) ? minHeight : 0,
     maxHeight: Number.isFinite(maxHeight) ? maxHeight : 0,
-    doodads: doodads.done(),
+    doodads,
     wmos,
-    liquid: readLiquids(data, find('MH2O'))
+    liquid: buildLiquidMesh(water),
+    water,
+    hasColors,
+    chunkFlags,
+    objects
   }
 }
 
-/** Builds a DoodadList one placement at a time. */
-export class DoodadPacker {
-  private readonly paths: string[] = []
-  private readonly index = new Map<string, number>()
-  private readonly models: number[] = []
-  private readonly ids: number[] = []
-  private readonly matrices: number[] = []
-
-  add(path: string, matrix: ArrayLike<number>, id = 0): void {
-    const key = path.toLowerCase()
-    let i = this.index.get(key)
-    if (i === undefined) {
-      i = this.paths.length
-      this.paths.push(path)
-      this.index.set(key, i)
+/**
+ * The placed models (MDDF) and WMOs (MODF) of an ADT as the file stores them, with the chunks whose MCRF lists each.
+ * Records whose name can't be found are left out.
+ */
+export function readObjects(data: Buffer, top: Chunk[] = readChunks(data)): AdtObjects {
+  const find = (id: string): Chunk | undefined => top.find((c) => c.id === id)
+  const doodads: (AdtDoodad | null)[] = []
+  const m2Names = stringBlock(data, find('MMDX'))
+  const m2Ids = offsets(data, find('MMID'))
+  const mddf = find('MDDF')
+  if (mddf) {
+    for (let o = mddf.start; o + 36 <= mddf.start + mddf.size; o += 36) {
+      const path = m2Names.get(m2Ids[data.readUInt32LE(o)] ?? -1)
+      doodads.push(
+        path
+          ? {
+              uniqueId: data.readUInt32LE(o + 4),
+              path,
+              position: vec3(data, o + 8),
+              rotation: vec3(data, o + 20),
+              scale: data.readUInt16LE(o + 32),
+              flags: data.readUInt16LE(o + 34),
+              chunks: []
+            }
+          : null
+      )
     }
-    this.models.push(i)
-    this.ids.push(id)
-    for (let k = 0; k < 16; k++) this.matrices.push(matrix[k]!)
   }
-
-  done(): DoodadList {
-    return {
-      paths: this.paths,
-      models: new Uint16Array(this.models),
-      matrices: new Float32Array(this.matrices),
-      ids: new Uint32Array(this.ids)
+  const wmos: (AdtWmo | null)[] = []
+  const wmoNames = stringBlock(data, find('MWMO'))
+  const wmoIds = offsets(data, find('MWID'))
+  const modf = find('MODF')
+  if (modf) {
+    for (let o = modf.start; o + 64 <= modf.start + modf.size; o += 64) {
+      const path = wmoNames.get(wmoIds[data.readUInt32LE(o)] ?? -1)
+      wmos.push(
+        path
+          ? {
+              uniqueId: data.readUInt32LE(o + 4),
+              path,
+              position: vec3(data, o + 8),
+              rotation: vec3(data, o + 20),
+              extentsMin: vec3(data, o + 32),
+              extentsMax: vec3(data, o + 44),
+              flags: data.readUInt16LE(o + 56),
+              doodadSet: data.readUInt16LE(o + 58),
+              nameSet: data.readUInt16LE(o + 60),
+              scale: data.readUInt16LE(o + 62),
+              chunks: []
+            }
+          : null
+      )
     }
+  }
+  // MCRF: per chunk, the indices of the doodads and then of the WMOs it lists.
+  for (const c of top) {
+    if (c.id !== 'MCNK' || c.start + MCNK_HEADER > data.length) continue
+    const h = c.start
+    const ix = data.readUInt32LE(h + 4)
+    const iy = data.readUInt32LE(h + 8)
+    if (ix > 15 || iy > 15) continue
+    const nDoodads = data.readUInt32LE(h + 0x10)
+    const nWmos = data.readUInt32LE(h + 0x38)
+    const at = h - 8 + data.readUInt32LE(h + 0x20) + 8
+    if (!nDoodads && !nWmos) continue
+    if (at < h + MCNK_HEADER || at + (nDoodads + nWmos) * 4 > c.start + c.size) continue
+    for (let i = 0; i < nDoodads + nWmos; i++) {
+      const index = data.readUInt32LE(at + i * 4)
+      const record = i < nDoodads ? doodads[index] : wmos[index]
+      if (record && !record.chunks.includes(iy * 16 + ix)) record.chunks.push(iy * 16 + ix)
+    }
+  }
+  return {
+    doodads: doodads.filter((d): d is AdtDoodad => !!d),
+    wmos: wmos.filter((w): w is AdtWmo => !!w)
   }
 }
 
@@ -358,75 +393,48 @@ function writeAtlas(atlas: Uint8Array, src: Uint8Array, ix: number, iy: number, 
 
 // ── Liquids (MH2O) ────────────────────────────────────────────────
 
-function readLiquids(data: Buffer, mh2o: Chunk | undefined): LiquidMesh | null {
+/**
+ * MH2O: per chunk (12 bytes each) the offset of its layers, how many, and the offset of its attributes; each layer
+ * (24 bytes) points at its exists bitmap and vertex data. Offsets count from the start of MH2O's data.
+ */
+export function readWater(data: Buffer, mh2o: Chunk | undefined): (ChunkLiquid | null)[] | null {
   if (!mh2o || mh2o.size < 256 * 12) return null
   const base = mh2o.start
-  const positions: number[] = []
-  const types: number[] = []
-  const depths: number[] = []
-  const indices: number[] = []
+  const end = mh2o.start + mh2o.size
+  const bytes = (at: number, size: number): Uint8Array | null =>
+    at && base + at + size <= end ? new Uint8Array(data.subarray(base + at, base + at + size)) : null
+  const out: (ChunkLiquid | null)[] = []
   for (let chunk = 0; chunk < 256; chunk++) {
     const h = base + chunk * 12
-    const ofsInstances = data.readUInt32LE(h)
+    const ofsLayers = data.readUInt32LE(h)
     const count = data.readUInt32LE(h + 4)
-    if (!ofsInstances || !count) continue
-    const chunkX = (chunk % 16) * CHUNK_SIZE
-    const chunkZ = Math.floor(chunk / 16) * CHUNK_SIZE
-    for (let n = 0; n < count; n++) {
-      const o = base + ofsInstances + n * 24
-      if (o + 24 > mh2o.start + mh2o.size) break
-      const type = data.readUInt16LE(o)
-      const lvf = data.readUInt16LE(o + 2)
-      const minH = data.readFloatLE(o + 4)
-      const xOff = data[o + 12]!
-      const yOff = data[o + 13]!
-      const w = data[o + 14]!
-      const hgt = data[o + 15]!
-      const ofsExists = data.readUInt32LE(o + 16)
-      const ofsVertex = data.readUInt32LE(o + 20)
-      if (!w || !hgt || xOff + w > 8 || yOff + hgt > 8) continue
-      const vw = w + 1
-      const nv = vw * (hgt + 1)
-      const vertexAt = ofsVertex ? base + ofsVertex : -1
-      // Vertex data by format: 0 height + depth, 1 height + uv, 2 depth only, 3 height + uv + depth.
-      const hasHeight = vertexAt >= 0 && lvf !== 2
-      const depthAt =
-        vertexAt < 0 ? -1 : lvf === 0 ? vertexAt + nv * 4 : lvf === 2 ? vertexAt : lvf === 3 ? vertexAt + nv * 8 : -1
-      const first = positions.length / 3
-      for (let j = 0; j <= hgt; j++) {
-        for (let i = 0; i <= w; i++) {
-          const k = j * vw + i
-          const y = hasHeight && vertexAt + k * 4 + 4 <= data.length ? data.readFloatLE(vertexAt + k * 4) : minH
-          positions.push(
-            chunkX + (xOff + i) * UNIT_SIZE,
-            Number.isFinite(y) ? y : minH,
-            chunkZ + (yOff + j) * UNIT_SIZE
-          )
-          types.push(type)
-          depths.push(depthAt >= 0 && depthAt + k < data.length ? data[depthAt + k]! : 255)
-        }
-      }
-      for (let j = 0; j < hgt; j++) {
-        for (let i = 0; i < w; i++) {
-          if (ofsExists) {
-            const bit = j * w + i
-            const byte = data[base + ofsExists + (bit >> 3)] ?? 0
-            if (!((byte >> (bit & 7)) & 1)) continue
-          }
-          const tl = first + j * vw + i
-          const tr = tl + 1
-          const bl = tl + vw
-          const br = bl + 1
-          indices.push(tl, bl, tr, tr, bl, br)
-        }
-      }
+    const ofsAttributes = data.readUInt32LE(h + 8)
+    const layers: LiquidLayer[] = []
+    for (let n = 0; ofsLayers && n < count; n++) {
+      const o = base + ofsLayers + n * 24
+      if (o + 24 > end) break
+      const width = data[o + 14]!
+      const height = data[o + 15]!
+      const x = data[o + 12]!
+      const y = data[o + 13]!
+      if (!width || !height || x + width > 8 || y + height > 8) continue
+      const format = data.readUInt16LE(o + 2)
+      const minHeight = data.readFloatLE(o + 4)
+      const maxHeight = data.readFloatLE(o + 8)
+      layers.push({
+        type: data.readUInt16LE(o),
+        format,
+        minHeight: Number.isFinite(minHeight) ? minHeight : 0,
+        maxHeight: Number.isFinite(maxHeight) ? maxHeight : 0,
+        x,
+        y,
+        width,
+        height,
+        exists: bytes(data.readUInt32LE(o + 16), Math.ceil((width * height) / 8)),
+        vertexData: bytes(data.readUInt32LE(o + 20), vertexDataSize(format, width, height))
+      })
     }
+    out.push(layers.length ? { layers, attributes: bytes(ofsAttributes, 16) } : null)
   }
-  if (!indices.length) return null
-  return {
-    positions: new Float32Array(positions),
-    types: new Uint16Array(types),
-    depths: new Uint8Array(depths),
-    indices: new Uint32Array(indices)
-  }
+  return out
 }

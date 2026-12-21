@@ -38,8 +38,16 @@ import type { AppearanceSettings } from './settings'
 import type { LootTableId } from './loot/tables'
 import type { LookupKind, LookupResult } from './lookups'
 import type { ModelScene } from './model'
-import type { MapObject, ObjectDetails, WorldMapInfo } from './world'
-import type { SpawnEdit, SpawnTemplate, WaypointEdit } from './world-edit'
+import type { AdtDoodad, AdtObjects, AdtWmo, ChunkLiquid, MapObject, ObjectDetails, WorldMapInfo } from './world'
+import type {
+  GrayImage,
+  LightColorBand,
+  LightRecord,
+  NewMapResult,
+  SpawnEdit,
+  SpawnTemplate,
+  WaypointEdit
+} from './world-edit'
 import type { ColumnType, FieldDef, Option, Row, TableDef, Value } from './schema'
 
 export type { Api, ColumnType, FieldDef, LookupKind, LookupResult, ModelScene, Option, Row, TableDef, Value }
@@ -500,6 +508,8 @@ export interface WorldViewOptions {
   showNavmesh: boolean
   showModels: boolean
   showWmos: boolean
+  /** The models placed inside WMOs (furniture, lamps…). */
+  showWmoDoodads: boolean
   showWater: boolean
   fog: boolean
   lighting: boolean
@@ -509,6 +519,20 @@ export interface WorldViewOptions {
   /** Only spawns in these phases are drawn (0xffffffff: all). */
   phaseMask: number
   gameEvents: boolean
+  /** Chunk and tile edges drawn on the terrain. */
+  showGrid: boolean
+  /** The terrain's triangle edges drawn over it (textures and models stay). */
+  wireframe: boolean
+  /** The ground itself (off: only models, buildings, water and spawns). */
+  showTerrain: boolean
+  /** Height lines: a thin one every 5 yards, a strong one every 25. */
+  showContours: boolean
+  /** Ground too steep to walk on tinted red. */
+  showSlopes: boolean
+  /** Each chunk tinted by its zone. Edit mode's Area and Impassable tools show their own tint while active. */
+  showAreas: boolean
+  /** Impassable chunks tinted (showAreas wins when both are on). */
+  showImpass: boolean
 }
 
 /** What the world view reports a few times a second (render coordinates: x = −server Y, y = height, z = −server X). */
@@ -565,6 +589,8 @@ export interface WorldView {
   /** Shows a map; `start`: a camera state from cameraState(), or null for the default start. */
   openMap(info: WorldMapInfo, start: number[] | null): void
   cameraState(): number[]
+  /** Puts the camera where a cameraState() was taken (a bookmark). */
+  setCameraState(state: readonly number[]): void
   /** Moves the camera over a server position (height: over the ground when omitted). */
   goTo(x: number, y: number, z?: number, above?: number): void
   readonly selection: MapObject | null
@@ -578,11 +604,407 @@ export interface WorldView {
   /** Moves an object to a 4×4 matrix (render space). */
   moveObject(o: MapObject, matrix: number[]): void
   reloadObjects(): Promise<void>
-  /** The terrain's height at a server X, Y (null: not loaded). */
-  groundHeight(x: number, y: number): number | null
+  /** The terrain's height at a render position x, z (null: its tile is not loaded). */
+  groundHeight(x: number, z: number): number | null
   /** The terrain or building point under a client position. */
   groundPoint(clientX: number, clientY: number): { x: number; y: number; z: number } | null
+  /** A group drawn with the scene in render space (the terrain editor's brush ring…); not saved, not picked. */
+  readonly overlay: any
+  /** Draws a frame now (after changing something in the scene). */
+  redraw(): void
+  /** The mesh of terrain tile x, y (null: not loaded). Its `tile` holds heights and normals; refresh() sends changes to the screen. */
+  terrainOf(
+    x: number,
+    y: number
+  ): {
+    tile: {
+      heights: Float32Array
+      normals: Int8Array | Float32Array
+      holes: Uint16Array
+      areaIds: Uint32Array
+      /** The texture list (paths) and each chunk's layers: 4 indices into it per chunk, 255 = none. */
+      textures: string[]
+      chunkLayers: Uint8Array
+      /** Vertex colours (MCCV, RGBA per vertex, 127 = unchanged) and which chunks have them in the file. */
+      colors: Uint8Array
+      hasColors: Uint8Array
+      /** MCNK flags per chunk (0x2: impassable). */
+      chunkFlags: Uint32Array
+      /** The placed models (MDDF) and WMOs (MODF) as the file has them; change them, then call view.refreshObjects. */
+      objects: AdtObjects
+      /** Alpha maps (RGB) and baked shadows (A) of every chunk, 1024 × 1024 RGBA. */
+      alpha: Uint8Array
+      /** MH2O per chunk (256; null: dry), or null when the file has none. See shared/liquid.ts. */
+      water: (ChunkLiquid | null)[] | null
+      [key: string]: any
+    }
+    /** Heights or normals changed: send them to the screen. */
+    refresh(): void
+    /** Holes changed: make the triangles again. */
+    refreshHoles(): void
+    /** The index of a texture in the tile's list; one the tile doesn't have is added and loaded. */
+    addTexture(path: string): number
+    /** Texture layers or alpha maps changed (tile.chunkLayers, tile.alpha): send them to the screen. */
+    refreshPaint(chunks?: Iterable<number>): void
+    /** Vertex colours changed (tile.colors): send them to the screen. */
+    refreshColors(): void
+  } | null
+  /** Draws a tile's placed models and WMOs again from tile.objects (after changing it). */
+  refreshObjects(x: number, y: number): void
+  /** The terrain tiles on screen (each with its tile data). */
+  terrainTiles(): NonNullable<ReturnType<WorldView['terrainOf']>>[]
+  /** Where a placed model or WMO is (render space; `loaded`: from its geometry, else from its file record). */
+  placementBox(
+    kind: 'doodad' | 'wmo',
+    uniqueId: number
+  ): {
+    box: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }
+    loaded: boolean
+  } | null
+  /** The placed model or WMO under the cursor (null: none, or the ground is in front). */
+  pickPlacement(clientX: number, clientY: number): { kind: 'doodad' | 'wmo'; uniqueId: number } | null
+  /** The placed models and WMOs whose position is inside a screen rectangle (client coordinates). */
+  placementsInRect(x0: number, y0: number, x1: number, y1: number): { kind: 'doodad' | 'wmo'; uniqueId: number }[]
+  /** Hides placed models and WMOs in the view (or shows them again); nothing is saved. */
+  setPlacementsHidden(refs: { kind: 'doodad' | 'wmo'; uniqueId: number }[], hidden: boolean): void
+  showAllPlacements(): void
+  readonly hiddenPlacementCount: number
+  /** Draws a tile's liquids again from tile.water (after changing it). */
+  refreshWater(x: number, y: number): void
+  /** The open map's liquid types (LiquidType.dbc): names, kinds (0 water, 1 ocean, 2 magma, 3 slime) and vertex formats (LVF). */
+  readonly liquidTypes: {
+    names: Readonly<Record<number, string>>
+    kinds: Readonly<Record<number, number>>
+    formats: Readonly<Record<number, number>>
+  }
+  /** The direction sunlight travels at the time of day shown (render space). */
+  readonly sunDirection: [number, number, number]
+  /** The highest terrain of the loaded tiles. */
+  readonly terrainTop: number
+  /** The terrain textures (paths, each once) of the tiles on screen. */
+  terrainTextureNames(): string[]
+  /** Keeps a tile loaded however far the camera goes (unsaved terrain changes), or lets it go again. */
+  pinTile(x: number, y: number, pinned: boolean): void
+  /** Shows (or hides) a colour per area id over the terrain's chunks (the area tool). */
+  setAreaTint(on: boolean): void
+  /** Lays a colour over the chunks: one per area id ('area'), red over impassable chunks ('impass'), or none. */
+  setChunkTint(mode: 'area' | 'impass' | null): void
+  /**
+   * Edit mode's minimap tool: a picture of one tile from straight above (north up), size × size RGBA, top row first
+   * (default 256). Moves the camera over the tile so everything on it loads; put it back with restoreCamera.
+   * Resolves null when the map has no such tile or `cancelled` says stop.
+   */
+  renderMinimap(
+    x: number,
+    y: number,
+    options?: {
+      size?: number
+      models?: boolean
+      water?: boolean
+      /** 'minimap' (default): even daylight and blue water, like the client's minimaps; 'view': the view's light. */
+      light?: 'minimap' | 'view'
+      cancelled?: () => boolean
+    }
+  ): Promise<Uint8Array | null>
+  /** Puts the camera back where cameraState() said ([x, y, z, yaw, pitch]). */
+  restoreCamera(state: number[]): void
+  /** Colours one tile's chunks again after its area ids or impass flags changed. */
+  retint(x: number, y: number): void
+  /** The name of an AreaTable area ('' when unknown). */
+  areaName(id: number): string
+  /** The AreaTable id of the terrain chunk at a render position x, z (0: its tile is not loaded). */
+  areaAt(x: number, z: number): number
+  /** The areas the open map knows (AreaTable id → name). */
+  readonly areaNames: Readonly<Record<number, string>>
+  /** The open map's id (null: none). */
+  readonly mapId: number | null
+  /** Reads every loaded tile again from its file (drops unsaved terrain changes). */
+  reloadTerrain(): void
   dispose(): void
+}
+
+/** What createTerrainEditor needs. */
+export interface TerrainEditorOptions {
+  view: WorldView
+  /** The changes, tool or brush changed: update your panel. */
+  onChange: () => void
+  setStatus: (text: string, kind?: 'ok' | 'error' | 'busy') => void
+}
+
+/**
+ * Edit mode's terrain editing on a world view: raise/lower, smooth and flatten brushes over the height grid
+ * (tile borders kept equal), per-stroke undo and redo. Nothing touches the client: save() writes the changed
+ * tiles to the Maps folder of the export folders (core.services.world.saveTerrain). Turn it on with
+ * setActive(true, previousTool); the view's own tool comes back when it is turned off.
+ */
+export interface TerrainEditor {
+  /**
+   * The brush: raise / lower, smooth, flatten, stamp (presses `stampShape` in; Shift digs), holes (cut; Shift fills),
+   * area (paints `areaId`), impass (MCNK flag 0x2; Shift clears), paint (lays down
+   * `paintTexture`; Shift takes it away), shade (vertex colours toward `shadeColor`; Shift back to neutral), shadow
+   * (baked MCSH shadow by `shadowMode`; Shift lights), water (fills with `liquidType` at `waterLevel`; Shift dries),
+   * objects, select (adds vertices to the selection; Shift takes them away), copy (Ctrl+click copies the ground under
+   * the brush, a click pastes it).
+   */
+  tool:
+    | 'raise'
+    | 'smooth'
+    | 'flatten'
+    | 'stamp'
+    | 'holes'
+    | 'area'
+    | 'impass'
+    | 'paint'
+    | 'shade'
+    | 'shadow'
+    | 'water'
+    | 'objects'
+    | 'light'
+    | 'select'
+    | 'copy'
+  /** The Lights tool (tool 'light'): the map's Light.dbc lights and their LightIntBand colours. */
+  readonly lights: TerrainLightEditor
+  /** The object tool (tool 'objects'): select, move, turn, add and delete placed models and WMOs. */
+  readonly objects: TerrainObjectEditor
+  /** A key pressed in edit mode: the object tool's (Delete, Escape, Ctrl+C, Ctrl+V, T, R). True when used. */
+  key(e: KeyboardEvent): boolean
+  /** The stamp's shape; 'image' is the picture given to setStampImage. */
+  stampShape: 'cone' | 'dome' | 'mesa' | 'crater' | 'ridge' | 'ripples' | 'hills' | 'image'
+  /** Uses a picture as the stamp (RGBA pixels as ImageData has them): brightness is height, transparent no change. */
+  setStampImage(rgba: ArrayLike<number>, width: number, height: number, name?: string): void
+  /** The name of the picture in use ('' when none). */
+  readonly stampImageName: string
+  /** The stamp's turn in degrees, and whether each stroke turns it at random first. */
+  stampRotation: number
+  stampRandomRotation: boolean
+  /** 'once': each click presses the shape in, stampHeight yards at its brightest. 'hold': rises while held. */
+  stampMode: 'once' | 'hold'
+  stampHeight: number
+  /** The shading colour, #rrggbb: #808080 changes nothing, lighter brightens, darker darkens. */
+  shadeColor: string
+  /** Paint shadow by hand, or bake it from the sun at the time of day shown. */
+  shadowMode: 'paint' | 'bake'
+  /** The LiquidType id the water brush fills with (0: the usual lake water, "Slow Water"). */
+  waterType: number
+  /** The water type in use (waterType, or the usual lake water when it is 0). */
+  readonly liquidType: number
+  /** The liquid types (LiquidType id → name). */
+  readonly liquidNames: Readonly<Record<number, string>>
+  /** The water's height (null: the water where the stroke starts, else the ground there). */
+  waterLevel: number | null
+  /** The texture the paint brush lays down (a path in the client's archives); null: none picked. */
+  paintTexture: string | null
+  /** How fast the paint brush works, 1–100. */
+  paintFlow: number
+  /** A chunk with four textures gives up its faintest for the new texture (else such chunks are left alone). */
+  paintReplace: boolean
+  /** What the last texture stroke couldn't do (chunks that already have four textures); '' when all of it. */
+  readonly paintNotice: string
+  /** Chooses the texture the paint brush lays down. */
+  pickTexture(path: string): void
+  /** The terrain textures of the tiles on screen. */
+  readonly mapTextures: string[]
+  /** The area id the area brush paints (AreaTable). */
+  areaId: number
+  /** The areas the open map knows (AreaTable id → name). */
+  readonly areaNames: Readonly<Record<number, string>>
+  /** The area id under the pointer (0: none). */
+  areaUnderPointer(): number
+  /** inner: the share of the radius (0–1) at full strength before the falloff starts (hardness). */
+  brush: { radius: number; falloff: 'smooth' | 'linear' | 'plateau' | 'sharp'; speed: number; inner?: number }
+  flattenMode: 'both' | 'up' | 'down'
+  /** The height flatten works to (null: the height where the stroke began). */
+  flattenTarget: number | null
+  /** Angled flatten: a ramp this many degrees steep (0: level), rising toward a compass direction (0 north, 90 east). */
+  flattenAngle: number
+  flattenDirection: number
+  /** The texture brush sprays sprayRate dabs a second, each spraySize (0–1) of the brush, at random spots under it. */
+  paintSpray: boolean
+  sprayRate: number
+  spraySize: number
+  /** Sloped water: degrees, and the compass direction the surface rises toward. */
+  waterAngle: number
+  waterDirection: number
+  /** The copy tool's paste: turn in degrees, and 'ground' (sits where pasted) or 'absolute' (the copied heights). */
+  pasteRotation: number
+  pasteMode: 'ground' | 'absolute'
+  /** Ground was copied with the copy tool. */
+  readonly hasClip: boolean
+  /** The tile under the camera (null: none loaded there); the whole-tile actions below work on it and throw otherwise. */
+  readonly currentTile: { x: number; y: number } | null
+  /** The view's time of day in minutes (the Lights tool's colours are shown at it). */
+  timeOfDay: number
+  /** The tool uses the brush (everything but objects and lights). */
+  readonly brushTool: boolean
+  /** Brush size up (1) or down (−1) a step, as the wheel and [ ] do; strengthenBrush the same for strength. */
+  resizeBrush(steps: number): void
+  strengthenBrush(steps: number): void
+  /** Shows a line in the panel's status. */
+  setStatus(text: string, kind?: 'ok' | 'error' | 'busy'): void
+  /** Vertices selected with the select tool. */
+  readonly selectionSize: number
+  clearSelection(): void
+  /** One undo step over the selected vertices: raise by yards, level to a height (null: their average), or smooth (0–1). */
+  changeSelection(change: { raise: number } | { level: number | null } | { smooth: number }): void
+  /** Holes (0: fill all), an area id, or impass (1/0) for every chunk of the tile. False: nothing changed. */
+  setTileChunks(field: 'holes' | 'area' | 'impass', value: number): boolean
+  /** Fills the tile with the water brush's liquid at waterLevel where the ground is lower, or dries it. */
+  setTileWater(dry: boolean): boolean
+  /** The tile's textures, most used first. */
+  tileTextures(): string[]
+  /** A texture's ground effect (GroundEffectTexture id), MCLY animation bits and how many chunks have it. */
+  layerOptions(path: string): { effect: number; animation: number; chunks: number }
+  /** Swaps one texture for another over the tile. */
+  swapTexture(from: string, to: string): boolean
+  /** Covers the tile with one texture only. */
+  clearTileTextures(path: string): boolean
+  /** Sets a texture's ground effect and/or animation bits (0x40 on, speed << 3, direction 0–7) on the tile; null leaves one. */
+  setLayerOptions(path: string, options: { effect?: number | null; animation?: number | null }): boolean
+  /** Where a texture shows on the tile, as a 1024 × 1024 grey picture, and a file name for it. */
+  weightMapImage(path: string): { image: GrayImage; name: string }
+  /** Makes a texture show as a grey picture says (stretched to the tile). */
+  applyWeightMap(path: string, image: GrayImage): { chunks: number; full: number }
+  /** The tile's heights as a 257 × 257 16-bit grey picture, black `low` and white `high`. */
+  heightmapImage(): { image: GrayImage; name: string; low: number; high: number }
+  /** Sets the tile's heights from a grey picture, black `low` and white `high` (stretched to the tile). */
+  applyHeightmap(image: GrayImage, low: number, high: number): boolean
+  /** Deletes every model and WMO on the tile. */
+  clearTileObjects(): boolean
+  /** How many models and WMOs are hidden in the view. */
+  readonly hiddenObjects: number
+  readonly active: boolean
+  setActive(on: boolean, viewTool: WorldView['tool']): void
+  /** Strokes done and not undone. */
+  readonly changeCount: number
+  readonly canUndo: boolean
+  readonly canRedo: boolean
+  /** The tiles with unsaved changes, as y * 64 + x. */
+  readonly dirtyTiles: number[]
+  readonly busy: boolean
+  undo(): void
+  redo(): void
+  /** Writes the edited tiles to the Maps export folder; throws with a readable message. */
+  save(): Promise<{ folder: string; files: string[] } | null>
+  /** Drops every unsaved change and reads the tiles again. */
+  discard(): void
+  dispose(): void
+}
+
+/**
+ * Edit mode's object tool: the models (MDDF) and WMOs (MODF) of the terrain's ADTs. Each change is one undo step of
+ * the terrain editor and is saved with it. New ones get a uniqueId above every one on the map
+ * (core.services.world.newUniqueIds); spawns are never touched.
+ */
+export interface TerrainObjectEditor {
+  /** The first selected placement (the one the panel shows). */
+  readonly selection: { kind: 'doodad' | 'wmo'; uniqueId: number } | null
+  /** Every selected placement (Ctrl+click adds, Ctrl+drag selects in a box). */
+  readonly selections: readonly { kind: 'doodad' | 'wmo'; uniqueId: number }[]
+  select(ref: { kind: 'doodad' | 'wmo'; uniqueId: number } | null): void
+  setSelection(refs: readonly { kind: 'doodad' | 'wmo'; uniqueId: number }[]): void
+  /** Adds a placement to the selection, or takes it away. */
+  toggle(ref: { kind: 'doodad' | 'wmo'; uniqueId: number }): void
+  /** The first selection's record (the first copy when a big WMO is listed in several tiles); count: how many are selected. */
+  selected(): { record: AdtDoodad | AdtWmo; tile: { x: number; y: number }; copies: number; count: number } | null
+  /** What Shift+click places (a path in the client's archives: .m2 or .wmo); null: none. */
+  placeModel: string | null
+  randomTurn: boolean
+  /** New objects lean up to this many degrees each way at random (0: upright). */
+  randomTilt: number
+  /** New models' size (1: as made), and how much it varies at random (0–0.9, a share each way). */
+  placeScale: number
+  randomScale: number
+  /** Dragging keeps objects at their height above the ground (off: at their height). */
+  snapToGround: boolean
+  /** Move, turn (all three axes for one, about the up axis for a group) or size (models). */
+  gizmoMode: 'translate' | 'rotate' | 'scale'
+  setGizmoMode(mode: 'translate' | 'rotate' | 'scale'): void
+  /** Changes the selection: position (render space; the group moves with the first), rotation (degrees, as MDDF stores it), size, doodad and name set. */
+  edit(change: {
+    position?: [number, number, number]
+    rotation?: [number, number, number]
+    scale?: number
+    doodadSet?: number
+    nameSet?: number
+  }): void
+  dropToGround(): void
+  /** Gives the selection another model (models a model, WMOs a WMO); how many changed. */
+  replaceModel(path: string): number
+  /** Hides the selection in the view (not saved), or shows every hidden one again. */
+  hideSelected(): void
+  showAll(): void
+  readonly hasClipboard: boolean
+  remove(): void
+  copy(): void
+  /** Puts a copy of what was copied on the ground under a screen point. */
+  paste(clientX: number, clientY: number): Promise<void>
+  /** Puts placeModel on the ground under a screen point. */
+  place(clientX: number, clientY: number, path?: string | null): Promise<void>
+}
+
+/**
+ * Edit mode's light editor: the open map's Light.dbc records (read with core.services.world.mapLights) and the
+ * colour bands of their clear-weather LightParams. change() shows an edit in the view at once; save() writes
+ * Light.dbc and LightIntBand.dbc to the DBC export folder.
+ */
+export interface TerrainLightEditor {
+  /** The lights as edited (the global light first); change them inside change(). */
+  lights: LightRecord[]
+  /** LightParams id → its 18 bands, as edited. */
+  bands: Record<number, LightColorBand[]>
+  /** The selected light's index in `lights` (−1: none). */
+  selected: number
+  readonly dirty: boolean
+  readonly mapId: number | null
+  select(index: number): void
+  /** Runs a change to lights or bands and shows it. */
+  change(fn: () => void): void
+  /** A new local light at a render position. */
+  add(at: { x: number; y: number; z: number }): void
+  remove(): void
+  /** Reads the open map's lights again (drops unsaved light changes). */
+  load(): Promise<void>
+  /** Writes the files; writeDbcFolder when the export folder is the DBC folder (ask first). */
+  save(writeDbcFolder?: boolean): Promise<string[] | null>
+  /** The next click on the map adds a light there, or moves the selected one there (null: neither). */
+  placing: 'add' | 'move' | null
+  /** Colour sets made by ownColours or add (new LightParams id → the one copied); Save writes them. */
+  readonly copies: Record<number, number>
+  /** Gives the selected light a copy of its colours (a new LightParams id). */
+  ownColours(): void
+  /** How many lights use the selected light's colours. */
+  readonly sharedBy: number
+  readonly canUndo: boolean
+  readonly canRedo: boolean
+  undo(): void
+  redo(): void
+  /** Flies the camera to a light (the selected one by default). */
+  goTo(index?: number): void
+  /** The selected light's colour `band` (0–17) at a time in half-minutes, set (a key there, or a new one). */
+  setColorAt(band: number, time: number, color: number): void
+  /** The key of a band within 20 minutes of a time (−1: none). */
+  keyAt(band: number, time: number): number
+  removeKeyAt(band: number, time: number): void
+  /** A band of the selected light's colours (null: none). */
+  selectedBand(band: number): LightColorBand | null
+}
+
+/**
+ * Edit mode's panels: a tool strip down the left edge, the picked tool's settings beside it (`el`), a right panel with
+ * the texture and model browsers, a light's colours and whole-tile actions (`side`), and Undo, Redo, Discard, Save,
+ * Add tiles and Minimap for the map toolbar (`actions`). Put each on the page; they show only in edit mode.
+ */
+export interface TerrainPanel {
+  /** The picked tool's settings (the left panel). */
+  readonly el: HTMLElement
+  /** The tool strip. */
+  readonly strip: HTMLElement
+  /** The right panel (hidden when the tool has nothing for it). */
+  readonly side: HTMLElement
+  /** Undo, Redo, Discard, Save, Add tiles and Minimap buttons. */
+  readonly actions: HTMLElement
+  refresh(): void
+  setStatus(text: string, kind?: 'ok' | 'error' | 'busy' | ''): void
 }
 
 /** What createMapEditor needs. */
@@ -729,6 +1151,19 @@ export interface UiApi {
   createWorldView(): WorldView
   /** The Editor's editing tools on a world view (spawning, gizmo, waypoints, undo). See MapEditor. */
   createMapEditor(options: MapEditorOptions): MapEditor
+  /** Edit mode's terrain editor on a world view. See TerrainEditor. */
+  createTerrainEditor(options: TerrainEditorOptions): TerrainEditor
+  /** Its panel; `save`, `discard`, `addTiles` and `minimap` (those two buttons shown when given) are called by the buttons. */
+  createTerrainPanel(
+    editor: TerrainEditor,
+    actions: { save: () => void; discard: () => void; addTiles?: () => void; minimap?: () => void }
+  ): TerrainPanel
+  /** Edit mode's Minimap dialog for an opened map: picks tiles, draws them with the view and writes them. */
+  minimapDialog(view: WorldView, mapId: number, mapName: string): Promise<void>
+  /** The map creation wizard (the Editor's New map button): resolves once the files are written, or null when cancelled. */
+  newMapDialog(): Promise<NewMapResult | null>
+  /** Edit mode's Add tiles dialog for an opened map (its id, name, WDT tile flags and the ground texture to start with). */
+  addTilesDialog(map: { id: number; name: string; tiles: Uint8Array; texture?: string }): Promise<NewMapResult | null>
   /** The Editor's info panel for the selected object. */
   createMapInfoPanel(options: {
     view: WorldView
@@ -926,6 +1361,8 @@ export interface SchemaApi {
  *  mapInfoPanel(options)         the selected-spawn panel
  *  spawnTray(open, onToggle, onResize?)  the tray of spawns to drag onto the map
  *  readSpawnDrag(event.dataTransfer)     what a tray drag carries
+ *  terrainEditor(options)        the terrain editor of edit mode (see TerrainEditor)
+ *  terrainPanel(editor, actions) the terrain tools' panel
  *  recordIndex(name)             the in-memory list of a table (see IndexesApi)
  */
 export type ProviderName =
@@ -940,6 +1377,8 @@ export type ProviderName =
   | 'mapInfoPanel'
   | 'spawnTray'
   | 'readSpawnDrag'
+  | 'terrainEditor'
+  | 'terrainPanel'
   | 'recordIndex'
 
 export interface ProvidersApi {

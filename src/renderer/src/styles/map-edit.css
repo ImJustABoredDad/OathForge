@@ -305,6 +305,56 @@
   background: var(--accent-soft);
 }
 
+/* ── Camera bookmarks ───────────────────────────────────────────── */
+
+.map-bookmarks {
+  width: 300px;
+}
+
+.map-bookmark-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.map-bookmark {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.map-bookmark-go {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.map-bookmark-go:hover {
+  background: var(--bg-hover);
+}
+
+.map-bookmark-add {
+  display: flex;
+  gap: 6px;
+}
+
+.map-bookmark-add > input {
+  flex: 1;
+  min-width: 0;
+}
+
 /* ── Entity tray (left edge, the whole height; the toolbar sits right of it) ──────────────── */
 
 .map-tray {

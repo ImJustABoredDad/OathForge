@@ -8,4 +8,9 @@ export interface ExportFolders {
   sessions: string
   /** Exported DBC files: the DBC export folder setting, else <root>\DBC. */
   dbc: string
+  /**
+   * Edited map files (the Editor's edit mode): <root>\Maps, laid out like the client (World\Maps\<map>\<map>_x_y.adt).
+   * The Editor reads a tile from here first, so saved edits show when the map is opened again.
+   */
+  maps: string
 }

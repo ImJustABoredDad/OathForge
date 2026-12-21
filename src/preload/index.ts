@@ -33,6 +33,7 @@ const api: Api = {
     check: (path) => ipcRenderer.invoke(IpcChannel.clientCheck, path),
     launch: () => ipcRenderer.invoke(IpcChannel.clientLaunch),
     creatureScene: (displayId, equipment) => ipcRenderer.invoke(IpcChannel.modelCreature, displayId, equipment),
+    fileScene: (path) => ipcRenderer.invoke(IpcChannel.modelFile, path),
     itemScene: (displayId, inventoryType, options) =>
       ipcRenderer.invoke(IpcChannel.modelItem, displayId, inventoryType, options),
     animation: (modelPath, sequence) => ipcRenderer.invoke(IpcChannel.modelAnimation, modelPath, sequence),
@@ -56,6 +57,15 @@ const api: Api = {
     model: (ref) => ipcRenderer.invoke(IpcChannel.worldModel, ref),
     wmo: (path) => ipcRenderer.invoke(IpcChannel.worldWmo, path),
     texture: (request) => ipcRenderer.invoke(IpcChannel.worldTexture, request),
+    terrainTextures: () => ipcRenderer.invoke(IpcChannel.worldTerrainTextures),
+    modelFiles: () => ipcRenderer.invoke(IpcChannel.worldModelFiles),
+    newUniqueIds: (mapId: number, count: number) => ipcRenderer.invoke(IpcChannel.worldNewUniqueIds, mapId, count),
+    newMapInfo: () => ipcRenderer.invoke(IpcChannel.worldNewMapInfo),
+    minimapInfo: (mapId) => ipcRenderer.invoke(IpcChannel.worldMinimapInfo, mapId),
+    saveMinimap: (mapId, tiles) => ipcRenderer.invoke(IpcChannel.worldSaveMinimap, mapId, tiles),
+    createMap: (options) => ipcRenderer.invoke(IpcChannel.worldCreateMap, options),
+    addTiles: (mapId, tiles, height, texture) =>
+      ipcRenderer.invoke(IpcChannel.worldAddTiles, mapId, tiles, height, texture),
     liquid: (pattern) => ipcRenderer.invoke(IpcChannel.worldLiquid, pattern),
     objects: (mapId) => ipcRenderer.invoke(IpcChannel.worldObjects, mapId),
     objectDetails: (kind, guid) => ipcRenderer.invoke(IpcChannel.worldObjectDetails, kind, guid),
@@ -64,6 +74,9 @@ const api: Api = {
     templateList: (kind, query, descending, offset, limit) =>
       ipcRenderer.invoke(IpcChannel.worldTemplateList, kind, query, descending, offset, limit),
     saveEdits: (edits) => ipcRenderer.invoke(IpcChannel.worldSaveEdits, edits),
+    saveTerrain: (mapId, tiles) => ipcRenderer.invoke(IpcChannel.worldSaveTerrain, mapId, tiles),
+    mapLights: (mapId) => ipcRenderer.invoke(IpcChannel.worldMapLights, mapId),
+    saveLights: (mapId, edit) => ipcRenderer.invoke(IpcChannel.worldSaveLights, mapId, edit),
     deleteImpact: (deleted) => ipcRenderer.invoke(IpcChannel.worldDeleteImpact, deleted)
   },
   serverData: {
@@ -76,7 +89,9 @@ const api: Api = {
   },
   exportFolders: () => ipcRenderer.invoke(IpcChannel.exportFolders),
   dialog: {
-    pickFolder: (title, defaultPath) => ipcRenderer.invoke(IpcChannel.pickFolder, title, defaultPath)
+    pickFolder: (title, defaultPath) => ipcRenderer.invoke(IpcChannel.pickFolder, title, defaultPath),
+    saveImage: (title, defaultName, image) => ipcRenderer.invoke(IpcChannel.saveImage, title, defaultName, image),
+    openImage: (title) => ipcRenderer.invoke(IpcChannel.openImage, title)
   },
   ...records,
   lookups: {

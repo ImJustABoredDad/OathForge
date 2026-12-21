@@ -1,5 +1,8 @@
 import { BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import { mkdirSync } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
+import { basename } from 'node:path'
+import { decodeGrayPng, encodeGrayPng } from './client/png'
 import { exportFolders } from './exports'
 import { recorder } from './database/recorder'
 import type { GameObjectRepository } from './database/gameobjects'
@@ -34,7 +37,7 @@ import type { ServerData } from './server-data'
 import type { NavMode } from '@shared/server-data'
 import type { MapObjectRepository } from './world/objects'
 import type { ModelRef, WorldTextureRequest } from '@shared/world'
-import type { WorldEdits } from '@shared/world-edit'
+import type { GrayImage, MapLightsEdit, MinimapTile, NewMapOptions, TerrainEdit, WorldEdits } from '@shared/world-edit'
 import type { SettingsStore } from './settings/store'
 import type { CoreBackends } from './core-backends'
 import type { VersionService } from './versions'
@@ -130,6 +133,32 @@ export function registerIpc({
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
 
+  ipcMain.handle(IpcChannel.saveImage, async (e, title: string, defaultName: string, image: GrayImage) => {
+    const window = BrowserWindow.fromWebContents(e.sender)
+    const png = encodeGrayPng({ ...image, data: Uint16Array.from(image.data) })
+    const options = {
+      title: String(title),
+      defaultPath: basename(String(defaultName || 'picture.png')),
+      filters: [{ name: 'PNG picture', extensions: ['png'] }]
+    }
+    const result = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options)
+    if (result.canceled || !result.filePath) return null
+    await writeFile(result.filePath, png)
+    return result.filePath
+  })
+  ipcMain.handle(IpcChannel.openImage, async (e, title: string) => {
+    const window = BrowserWindow.fromWebContents(e.sender)
+    const options = {
+      title: String(title),
+      properties: ['openFile' as const],
+      filters: [{ name: 'PNG picture', extensions: ['png'] }]
+    }
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+    const path = result.canceled ? null : result.filePaths[0]
+    if (!path) return null
+    return { ...decodeGrayPng(await readFile(path)), name: basename(path) }
+  })
+
   // Every record editor's channels: list, load, save, create, delete, nextEntry…
   const records = {
     creatures,
@@ -174,6 +203,7 @@ export function registerIpc({
   ipcMain.handle(IpcChannel.modelCreature, (_e, displayId: number, equipment: number[]) =>
     models.creatureScene(displayId, equipment)
   )
+  ipcMain.handle(IpcChannel.modelFile, (_e, path: string) => models.fileScene(String(path)))
   ipcMain.handle(IpcChannel.modelItem, (_e, displayId: number, inventoryType: number, options: ItemSceneOptions) =>
     models.itemScene(displayId, inventoryType, options)
   )
@@ -237,9 +267,30 @@ export function registerIpc({
       mapObjects.templateList(kind, query, descending, offset, limit)
   )
   ipcMain.handle(IpcChannel.worldSaveEdits, (_e, edits: WorldEdits) => mapObjects.save(edits))
+  ipcMain.handle(IpcChannel.worldSaveTerrain, (_e, mapId: number, tiles: TerrainEdit[]) =>
+    world.saveTerrain(mapId, tiles)
+  )
+  ipcMain.handle(IpcChannel.worldMapLights, (_e, mapId: number) => world.mapLights(Number(mapId)))
+  ipcMain.handle(IpcChannel.worldSaveLights, (_e, mapId: number, edit: MapLightsEdit) =>
+    world.saveLights(Number(mapId), edit)
+  )
   ipcMain.handle(IpcChannel.worldDeleteImpact, (_e, deleted: WorldEdits['deleted']) => mapObjects.deleteImpact(deleted))
   ipcMain.handle(IpcChannel.worldWmo, (_e, path: string) => world.wmo(path))
   ipcMain.handle(IpcChannel.worldTexture, (_e, request: WorldTextureRequest) => world.texture(request))
+  ipcMain.handle(IpcChannel.worldTerrainTextures, () => world.terrainTextures())
+  ipcMain.handle(IpcChannel.worldModelFiles, () => world.modelFiles())
+  ipcMain.handle(IpcChannel.worldNewMapInfo, () => world.newMapInfo())
+  ipcMain.handle(IpcChannel.worldCreateMap, (_e, options: NewMapOptions) => world.createMap(options))
+  ipcMain.handle(IpcChannel.worldAddTiles, (_e, mapId: number, tiles: number[], height: number, texture: string) =>
+    world.addTiles(Number(mapId), tiles, Number(height), String(texture))
+  )
+  ipcMain.handle(IpcChannel.worldMinimapInfo, (_e, mapId: number) => world.minimapInfo(Number(mapId)))
+  ipcMain.handle(IpcChannel.worldSaveMinimap, (_e, mapId: number, tiles: MinimapTile[]) =>
+    world.saveMinimap(Number(mapId), tiles)
+  )
+  ipcMain.handle(IpcChannel.worldNewUniqueIds, (_e, mapId: number, count: number) =>
+    world.newUniqueIds(Number(mapId), Number(count))
+  )
   ipcMain.handle(IpcChannel.worldLiquid, (_e, pattern: string) => world.liquidFrames(pattern))
 
   ipcMain.handle(IpcChannel.serverDataStatus, (_e, mapId: number | null) => serverData.status(mapId))
