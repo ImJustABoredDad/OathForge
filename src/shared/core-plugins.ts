@@ -5,7 +5,10 @@
  */
 export interface CorePluginMeta {
   name: string
-  /** A statement belongs to the plugin whose prefix its name starts with ("creature.list" → creatures). */
+  /**
+   * A statement belongs to the plugin whose prefix its name starts with ("creature.list" → creatures). None: the
+   * plugin runs no SQL, so it has no query set.
+   */
   prefixes: string[]
   /**
    * Statements it runs but doesn't own: they follow its query set when it runs them (the generic table
@@ -20,6 +23,7 @@ export const CORE_PLUGIN_META: Record<string, CorePluginMeta> = {
   spells: { name: 'Spells', prefixes: ['spell.'], shared: ['table.'] },
   skills: { name: 'Skills', prefixes: ['profession.'] },
   'client-noteworthy': { name: 'Client Noteworthy', prefixes: ['item_set.', 'extended_cost.'], shared: ['table.'] },
+  maps: { name: 'Maps', prefixes: [] },
   titles: { name: 'Titles', prefixes: ['title.'], shared: ['table.'] },
   items: { name: 'Items', prefixes: ['item.'], shared: ['table.'] },
   creatures: { name: 'Creatures', prefixes: ['creature.', 'giver.'], shared: ['quest.insert_row'] },

@@ -22,6 +22,11 @@ export interface AssetListOptions {
   dragType?: string
   /** Double-click (place it, use it…). */
   open?(path: string): void
+  /** The rows' height in px (the usual one when left out; the CSS of `rowClass` must agree) and a class for them. */
+  rowHeight?: number
+  rowClass?: string
+  /** A row's tooltip (its path when left out). */
+  title?(path: string): string
 }
 
 export interface AssetList {
@@ -34,6 +39,7 @@ export interface AssetList {
 }
 
 export function createAssetList(options: AssetListOptions): AssetList {
+  const rowHeight = options.rowHeight ?? ASSET_ROW
   const spacer = h('div', { class: 'list-spacer' })
   const el = h('div', { class: 'asset-list' }, spacer)
   let items: string[] = []
@@ -45,7 +51,12 @@ export function createAssetList(options: AssetListOptions): AssetList {
     const badge = options.badge?.(path)
     const row = h(
       'button',
-      { type: 'button', class: 'list-row asset-row', title: path, tabindex: '-1' },
+      {
+        type: 'button',
+        class: `list-row asset-row ${options.rowClass ?? ''}`.trim(),
+        title: options.title?.(path) ?? path,
+        tabindex: '-1'
+      },
       slot,
       h(
         'span',
@@ -59,7 +70,7 @@ export function createAssetList(options: AssetListOptions): AssetList {
         h('span', { class: 'list-sub' }, options.sub(path))
       )
     )
-    row.style.top = `${i * ASSET_ROW}px`
+    row.style.top = `${i * rowHeight}px`
     row.dataset.path = path
     row.classList.toggle('active', options.active(path))
     row.addEventListener('click', () => options.pick(path))
@@ -82,8 +93,8 @@ export function createAssetList(options: AssetListOptions): AssetList {
 
   function draw(): void {
     const height = el.clientHeight || 400
-    const first = Math.max(0, Math.floor(el.scrollTop / ASSET_ROW) - 3)
-    const last = Math.min(items.length, Math.ceil((el.scrollTop + height) / ASSET_ROW) + 3)
+    const first = Math.max(0, Math.floor(el.scrollTop / rowHeight) - 3)
+    const last = Math.min(items.length, Math.ceil((el.scrollTop + height) / rowHeight) + 3)
     for (const [i, row] of rows)
       if (i < first || i >= last) {
         row.remove()
@@ -106,7 +117,7 @@ export function createAssetList(options: AssetListOptions): AssetList {
       items = paths
       for (const row of rows.values()) row.remove()
       rows.clear()
-      spacer.style.height = `${items.length * ASSET_ROW}px`
+      spacer.style.height = `${items.length * rowHeight}px`
       el.scrollTop = 0
       draw()
     },
@@ -116,9 +127,9 @@ export function createAssetList(options: AssetListOptions): AssetList {
     reveal() {
       const i = items.findIndex((p) => options.active(p))
       if (i < 0) return
-      const top = i * ASSET_ROW
-      if (top < el.scrollTop || top + ASSET_ROW > el.scrollTop + el.clientHeight)
-        el.scrollTop = top - el.clientHeight / 2 + ASSET_ROW / 2
+      const top = i * rowHeight
+      if (top < el.scrollTop || top + rowHeight > el.scrollTop + el.clientHeight)
+        el.scrollTop = top - el.clientHeight / 2 + rowHeight / 2
     }
   }
 }

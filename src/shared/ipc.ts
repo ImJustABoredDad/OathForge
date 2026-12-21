@@ -53,6 +53,7 @@ import type {
   MapObjects,
   ObjectDetails,
   ModelRef,
+  GroundEffect,
   TerrainTile,
   WorldMapInfo,
   WorldTextureRequest,
@@ -69,6 +70,7 @@ import type {
   MinimapTile,
   NewMapInfo,
   NewMapOptions,
+  MapDbcResult,
   NewMapResult,
   SpawnTemplate,
   TemplateListItem,
@@ -76,6 +78,8 @@ import type {
   TerrainSaveResult,
   MapLightsData,
   MapLightsEdit,
+  SkyModel,
+  LightPreset,
   WorldEditResult,
   WorldEdits,
   GrayImage
@@ -180,10 +184,17 @@ export const IpcChannel = {
   worldTexture: 'world:texture',
   worldTerrainTextures: 'world:terrain-textures',
   worldModelFiles: 'world:model-files',
+  worldGroundEffects: 'world:ground-effects',
+  worldSkyModels: 'world:sky-models',
+  worldLightPresets: 'world:light-presets',
   worldNewUniqueIds: 'world:new-unique-ids',
   worldNewMapInfo: 'world:new-map-info',
   worldCreateMap: 'world:create-map',
   worldAddTiles: 'world:add-tiles',
+  worldDeletedMaps: 'world:deleted-maps',
+  worldRenameMap: 'world:rename-map',
+  worldDeleteMap: 'world:delete-map',
+  worldRestoreMap: 'world:restore-map',
   worldMinimapInfo: 'world:minimap-info',
   worldSaveMinimap: 'world:save-minimap',
   worldLiquid: 'world:liquid',
@@ -319,6 +330,12 @@ export interface Api {
     terrainTextures(): Promise<string[]>
     /** The models (.m2) and WMOs (root files) under World\\ in the client's archives, for edit mode's object tool; empty without a file list. */
     modelFiles(): Promise<string[]>
+    /** The ground effects of GroundEffectTexture.dbc that scatter something (rows that scatter the same are one entry). */
+    groundEffects(): Promise<GroundEffect[]>
+    /** The client's sky models: LightSkybox.dbc's (records with the same model and flags once) and those in Environments\\Stars it doesn't list. */
+    skyModels(): Promise<SkyModel[]>
+    /** The Lights tool's presets: Blizzard's own zone lights (shared/light-presets.ts) as the client ships them; ones it hasn't got are left out. */
+    lightPresets(): Promise<LightPreset[]>
     /** uniqueIds for new placed models or WMOs of an opened map: above every one in its ADTs and every one handed out before (0: only reads the map's, so later calls are quick). */
     newUniqueIds(mapId: number, count: number): Promise<number[]>
     /** What the new-map wizard starts from: the next free map id, the folder names in use and where the files go. */
@@ -327,6 +344,14 @@ export interface Api {
     createMap(options: NewMapOptions): Promise<NewMapResult>
     /** Adds flat tiles (y * 64 + x) to an opened map: new ADTs, and copies of its WDT and WDL, in the Maps export folder. */
     addTiles(mapId: number, tiles: number[], height: number, texture: string): Promise<NewMapResult>
+    /** Maps deleted from the exported Map.dbc that the DBC folder or the client still has (restoreMap brings them back). */
+    deletedMaps(): Promise<MapListItem[]>
+    /** Gives any map another name, in Map.dbc in the DBC export folder. `writeDbcFolder`: needed when that is the DBC folder (NewMapInfo.dbcIsSource). */
+    renameMap(id: number, name: string, writeDbcFolder?: boolean): Promise<MapDbcResult>
+    /** Deletes any map: its row from Map.dbc in the DBC export folder, and its files in the Maps export folder (to the Recycle Bin). The client's files and the world database stay as they are. Asks nothing: ask the user first. */
+    deleteMap(id: number, writeDbcFolder?: boolean): Promise<MapDbcResult>
+    /** Puts a deleted map's row back, as the DBC folder or the client has it. */
+    restoreMap(id: number, writeDbcFolder?: boolean): Promise<MapDbcResult>
     /** An opened map's tiles and the ones with an edited copy in the Maps export folder, for the minimap tool. */
     minimapInfo(mapId: number): Promise<MinimapInfo>
     /** Writes minimap pictures (256 × 256 RGBA, north up) as the client's BLPs, and md5translate.trs, to the Maps export folder. */
@@ -360,7 +385,8 @@ export interface Api {
     /** Edit mode's light editor: a map's Light.dbc records and the colour bands they use (export copies first). */
     mapLights(mapId: number): Promise<MapLightsData>
     /**
-     * Writes a map's lights to Light.dbc and the given bands to LightIntBand.dbc in the DBC export folder (never
+     * Writes a map's lights to Light.dbc and the given bands to LightIntBand.dbc (and changed skies to
+     * LightParams.dbc and LightSkybox.dbc) in the DBC export folder (never
      * the DBC folder unless the export folder is it and writeDbcFolder is set). ids: each light's id, in order.
      */
     saveLights(mapId: number, edit: MapLightsEdit): Promise<{ files: string[]; ids: number[] }>

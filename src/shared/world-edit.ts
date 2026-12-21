@@ -1,5 +1,6 @@
 import type { Reaction } from './model'
-import type { AdtObjects, ChunkLiquid, ModelRef } from './world'
+import type { LightPresetInfo } from './light-presets'
+import type { AdtObjects, ChunkLiquid, LightParamsData, ModelRef } from './world'
 
 /**
  * Map page editing: zones and areas to jump to, and the spawn and waypoint changes the
@@ -135,6 +136,10 @@ export interface ChunkTextureEdit {
   effects: number[]
   /** Alpha maps of layers 1…n−1, 64 × 64 bytes each (rows along the ADT's Y), 0 = layer below only. */
   alpha: Uint8Array
+  /** Which layer's ground effect grows in each of the 8 × 8 cells (left out: the layer that shows most there). */
+  cells?: Uint8Array
+  /** 1 in the cells where no ground effect grows (left out: as the file has them). */
+  noEffect?: Uint8Array
 }
 
 /** A tile's edited texture layers: its whole texture list (the old one first, new ones after) and the chunks painted. */
@@ -236,6 +241,14 @@ export interface NewMapResult {
   dbcPath?: string
 }
 
+/** What renaming, deleting or restoring a map wrote. */
+export interface MapDbcResult {
+  /** The Map.dbc written (in the DBC export folder). */
+  dbcPath: string
+  /** Deleting: the map's folder in the Maps export folder, now in the Recycle Bin. */
+  removed?: string
+}
+
 /** What the minimap tool offers for an opened map (worldMinimapInfo). */
 export interface MinimapInfo {
   /** Every tile of the map (y * 64 + x). */
@@ -289,11 +302,37 @@ export interface LightColorBand {
   colors: number[]
 }
 
+/** A sky model a light can have (LightSkybox.dbc): an M2 dome drawn around the camera. */
+export interface SkyModel {
+  /** Its LightSkybox.dbc id; 0: the client has the model but no record for it (Save adds one). */
+  id: number
+  /** The .m2 in the client's archives. */
+  path: string
+  /** LightSkybox.dbc's flags: 1 the model changes over the day, 2 drawn over the normal sky (sun, stars, clouds). */
+  flags: number
+}
+
+/** One of the Lights tool's presets (LIGHT_PRESETS) with what its Light.dbc record uses, as the client ships it. */
+export interface LightPreset extends LightPresetInfo {
+  /** The record's 8 LightParams ids. */
+  params: number[]
+  /** Its clear-weather LightParams: the colours over the day, and the water alphas. */
+  look: LightParamsData
+  /** LightParams id → its sky model (null: none), for the clear-weather and storm ones. */
+  skies: Record<number, SkyModel | null>
+}
+
 /** A map's lights and the colour bands (18 per LightParams id) of the params they use in clear weather. */
 export interface MapLightsData {
   lights: LightRecord[]
   /** LightParams id → its 18 bands (0 diffuse, 1 ambient, 2–6 sky top to horizon, 7 fog, 14–17 water…). */
   bands: Record<number, LightColorBand[]>
+  /** LightParams id → its sky model (null: none), for the clear-weather and storm params of the lights. */
+  skies: Record<number, SkyModel | null>
+  /** The LightParams ids other maps' lights use too: changing one changes those maps. */
+  usedElsewhere: number[]
+  /** The light the client uses on a map without a global one (Light.dbc 1), its bands and sky among the others; null: none. */
+  fallback: LightRecord | null
   /** Where Light.dbc and LightIntBand.dbc are saved (the DBC export folder), and whether that is the DBC folder. */
   dbcFolder: string
   dbcIsSource: boolean
@@ -310,6 +349,8 @@ export interface MapLightsEdit {
    * its LightFloatBand rows (fog distances…) to the new id, so the client has the whole set.
    */
   copies?: Record<number, number>
+  /** LightParams id → the sky model it gets (null: none); LightParams.dbc and, for a new model, LightSkybox.dbc are written. */
+  skies?: Record<number, SkyModel | null>
   /** Write into the DBC folder when the export folder is it (confirmed by the user). */
   writeDbcFolder?: boolean
 }

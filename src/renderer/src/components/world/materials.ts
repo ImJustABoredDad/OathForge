@@ -39,7 +39,7 @@ const VERTEX = /* glsl */ `
 #include <batching_pars_vertex>
 uniform bool uSky;
 // Per vertex, from the batch it belongs to: (texture array layer or -1, flags: 1 unlit,
-// 2 clamp U, 4 clamp V). Parts of a model with different textures are drawn together.
+// 2 clamp U, 4 clamp V, 8 both sides lit alike). Parts of a model with different textures are drawn together.
 in vec2 batchInfo;
 flat out vec2 vBatch;
 out vec2 vUv;
@@ -170,7 +170,8 @@ void main() {
   vec4 tex = vBatch.x >= 0.0 ? texture(uMaps, vec3(uv, vBatch.x)) : vec4(0.6, 0.6, 0.6, 1.0);
   if (tex.a < uAlphaRef) discard;
   vec3 color = tex.rgb * uTint;
-  vec3 normal = gl_FrontFacing ? vNormal : -vNormal;
+  // Flag 8 (ground clutter): both sides are lit alike.
+  vec3 normal = gl_FrontFacing || (flags & 8) != 0 ? vNormal : -vNormal;
 #ifdef USE_VERTEX_COLOR
   // Paint: 127 is neutral and the client doubles it. Indoors the paint is the light; outdoors
   // the sun lights the surface as usual (paint there is only shading, and darkens too much).

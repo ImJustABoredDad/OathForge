@@ -54,7 +54,7 @@ import { overridableEnums, overridableTables, overrideEnum, overrideTable } from
 import { provider, PROVIDER_NAMES, replaceProvider, type ProviderName } from './providers'
 import { indexOf, INDEX_NAMES, type IndexName } from '../data/indexes'
 import { pageHeader } from '../components/page-header'
-import { addTilesDialog, newMapDialog } from '../components/map-editor/new-map-dialog'
+import { addTilesDialog, createNewMapForm, newMapDialog } from '../components/map-editor/new-map-dialog'
 import { minimapDialog } from '../components/map-editor/minimap-tool'
 import { openMultiPicker, openPicker } from '../components/picker'
 import { addScrollTop } from '../components/scroll-top'
@@ -529,6 +529,7 @@ export function createPluginApi(ctx: ApiContext): PluginApi {
       (editor, actions) =>
         provider('terrainPanel')(editor as never, actions) as unknown as import('@shared/plugin-api').TerrainPanel
     ),
+    newMapForm: data('core.ui.newMapForm', () => createNewMapForm()),
     newMapDialog: data('core.ui.newMapDialog', () => newMapDialog()),
     addTilesDialog: data('core.ui.addTilesDialog', (map) => addTilesDialog(map)),
     minimapDialog: data('core.ui.minimapDialog', (view, mapId, mapName) =>

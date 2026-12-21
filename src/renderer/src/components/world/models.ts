@@ -79,6 +79,9 @@ export interface WmoAsset extends ModelAsset {
 
 export type ModelVariant = 'doodad' | 'sky'
 
+/** A batch flag of the app's own (above the file's 16 bits): lit the same from both sides. */
+const BOTH_SIDES_ALIKE = 0x10000
+
 /** Loads and shares M2 and WMO geometry; frees it (and its textures) when the last user lets go. */
 export class ModelAssets {
   private readonly m2s = new Map<string, AssetEntry<ModelAsset>>()
@@ -96,6 +99,11 @@ export class ModelAssets {
     const ref = toRef(model)
     return this.acquire(this.m2s, keyOf(ref, variant), ref.path, async (entry) => {
       const loaded = await this.queue.run(priority, () => window.api.world.model(ref))
+      // Ground clutter is lit as the ground it stands on is, not as its flat cards (half would be dark).
+      if (/^world\\nodxt\\detail\\/i.test(ref.path)) {
+        for (let i = 0; i < loaded.normals.length; i++) loaded.normals[i] = i % 3 === 2 ? 1 : 0
+        for (const b of loaded.batches) b.flags |= BOTH_SIDES_ALIKE
+      }
       return this.build(loaded, entry, priority, variant === 'sky')
     })
   }
@@ -205,13 +213,17 @@ export class ModelAssets {
       })
     )
 
-    // What each batch's vertices carry: its layer and flags (1 unlit, 2/4 clamp U/V), and a
+    // What each batch's vertices carry: its layer and flags (1 unlit, 2/4 clamp U/V, 8 both sides lit alike), and a
     // number for that pair (with the page) to tell when a vertex is needed twice.
     const info = batches.map(({ b }, i) => {
       const tex = b.texture >= 0 ? model.textures[b.texture] : undefined
       const slot = slots[i]
       const layer = slot ? slot.layer : -1
-      const flags = (b.flags & 0x1) | (tex && !(tex.flags & 1) ? 2 : 0) | (tex && !(tex.flags & 2) ? 4 : 0)
+      const flags =
+        (b.flags & 0x1) |
+        (tex && !(tex.flags & 1) ? 2 : 0) |
+        (tex && !(tex.flags & 2) ? 4 : 0) |
+        (b.flags & BOTH_SIDES_ALIKE ? 8 : 0)
       const page = slot?.page ?? null
       const moving = animates(model, b)
       const look = staticLook(model, b)
@@ -221,7 +233,7 @@ export class ModelAssets {
         page,
         moving,
         look,
-        sig: ((page ? page.id + 1 : 0) * 1024 + layer + 1) * 8 + flags
+        sig: ((page ? page.id + 1 : 0) * 1024 + layer + 1) * 16 + flags
       }
     })
     /** What a still batch's material is: batches with the same key are drawn together. */

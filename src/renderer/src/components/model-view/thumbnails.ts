@@ -2,8 +2,8 @@ import type { SceneResult } from '@shared/model'
 import { ModelViewer } from './viewer'
 import { h } from '../../lib/dom'
 
-/** 'file': a model or WMO by its path in the client's archives (edit mode's object list). */
-export type ThumbKind = 'creature' | 'gameobject' | 'item' | 'wmo' | 'file'
+/** 'file': a model or WMO by its path in the client's archives (edit mode's object list); 'sky': a sky dome by its path, from inside. */
+export type ThumbKind = 'creature' | 'gameobject' | 'item' | 'wmo' | 'file' | 'sky'
 type Kind = ThumbKind
 
 interface Job {
@@ -92,12 +92,13 @@ export class Thumbnails {
   private async draw(kind: Kind, displayId: number | string): Promise<string | null> {
     try {
       const result: SceneResult =
-        kind === 'file'
+        kind === 'file' || kind === 'sky'
           ? await window.api.client.fileScene(String(displayId))
           : kind === 'creature'
             ? await window.api.client.creatureScene(Number(displayId), [])
             : await window.api.displays.scene(kind, Number(displayId), { race: 1, gender: 0 })
       if ('unavailable' in result || this.disposed) return null
+      this.host.classList.toggle('wide', kind === 'sky')
       if (!this.host.isConnected) document.body.append(this.host)
       if (!this.viewer) {
         this.viewer = new ModelViewer()
@@ -105,6 +106,7 @@ export class Thumbnails {
         this.host.append(this.viewer.el)
       }
       await this.viewer.show(result)
+      if (kind === 'sky') this.viewer.lookAround()
       return this.viewer.snapshot()
     } catch {
       return null

@@ -1,3 +1,4 @@
+import type { PageArgs } from '../../lib/navigation'
 import {
   faArrowPointer,
   faArrowRotateLeft,
@@ -31,6 +32,7 @@ import {
   faSun,
   faTag,
   faCalendarDays,
+  faSeedling,
   faTree,
   faUpRightAndDownLeftFromCenter,
   faWater,
@@ -43,8 +45,9 @@ import {
 } from '@fortawesome/free-solid-svg-icons'
 import { defaultSettings, type MapViewSettings } from '@shared/settings'
 import { CHUNK_SIZE, TILE_SIZE, ZEROPOINT, type MapListItem, type MapObject, type WorldMapInfo } from '@shared/world'
-import type { MapAreas, MapZone } from '@shared/world-edit'
+import type { LightRecord, MapAreas, MapZone } from '@shared/world-edit'
 import { confirmModal, unsavedChangesModal } from '../../components/modal'
+import { saveLights } from '../../components/map-editor/light-panel'
 import { ALL_PHASES, type WorldViewStatus } from '../../components/world/world-view'
 import { debounce, errorMessage, h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
@@ -124,6 +127,7 @@ type Toggle =
   | 'showSlopes'
   | 'showAreas'
   | 'showImpass'
+  | 'showGroundEffects'
 
 const GAME_EVENTS_TITLE =
   'Game events (holidays, Darkmoon Faire…): spawns of the events running now only, as in game. ' +
@@ -137,6 +141,11 @@ const LAYERS: { key: Toggle; icon: typeof faMap; title: string }[] = [
   { key: 'showNames', icon: faTag, title: 'Names over the nearest creatures (and the game object under the cursor)' },
   { key: 'gameEvents', icon: faCalendarDays, title: GAME_EVENTS_TITLE },
   { key: 'showModels', icon: faTree, title: 'Models placed by the map: trees, rocks, lamps…' },
+  {
+    key: 'showGroundEffects',
+    icon: faSeedling,
+    title: 'Ground effects: the grass, flowers and stones the client scatters over the ground near you'
+  },
   { key: 'showWmos', icon: faBuilding, title: 'WMOs: buildings, caves, cities' },
   {
     key: 'showWmoDoodads',
@@ -184,7 +193,8 @@ const LAYERS: { key: Toggle; icon: typeof faMap; title: string }[] = [
 /** Layers that tint the chunks: only one at a time. */
 const TINT_LAYERS: Toggle[] = ['showAreas', 'showImpass']
 
-export async function renderMap(root: HTMLElement): Promise<PageInstance> {
+/** `args.map`: the map to open (the Maps page's Open in Editor), else the last one. */
+export async function renderMap(root: HTMLElement, args?: PageArgs): Promise<PageInstance> {
   // Over the defaults: a setting that isn't there yet must read as its default, not undefined.
   let settings: MapViewSettings = { ...defaultSettings.mapView, ...(await window.api.settings.get()).mapView }
   let maps: MapListItem[] = []
@@ -307,7 +317,8 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     showContours: settings.showContours,
     showSlopes: settings.showSlopes,
     showAreas: settings.showAreas,
-    showImpass: settings.showImpass
+    showImpass: settings.showImpass,
+    showGroundEffects: settings.showGroundEffects
   })
 
   const position = h('div', { class: 'map-status-line' })
@@ -739,9 +750,9 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
       { class: 'map-layerbar panel' },
       ...buttons.slice(0, 5),
       h('div', { class: 'map-layerbar-sep' }),
-      ...buttons.slice(5, 12),
+      ...buttons.slice(5, 13),
       h('div', { class: 'map-layerbar-sep' }),
-      ...buttons.slice(12),
+      ...buttons.slice(13),
       h('div', { class: 'map-layerbar-sep' }),
       timeBtn,
       distance,
@@ -826,7 +837,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     timeText.textContent = clockText(minutes)
     phaseText.textContent = phase(minutes)
     view.setOptions({ timeOfDay: minutes })
-    if (editMode && terrain.tool === 'light') terrainPanel?.refresh()
+    if (editMode && (terrain.tool === 'light' || terrain.tool === 'sky')) terrainPanel?.refresh()
     if (persist) {
       settings = { ...settings, timeOfDay: minutes }
       save()
@@ -937,7 +948,16 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
     settings = { ...settings, moveSpeed: view.camera.speed, invertMouse: view.camera.mouseDirection < 0 }
     save()
   }
-  view.onStatus = showStatus
+  // The Lights and Skybox tools say whose light the camera sees: again when it flies into or out of a light's circle.
+  let skyHere: LightRecord | null = null
+  view.onStatus = (status) => {
+    showStatus(status)
+    if (!editMode || (terrain.tool !== 'sky' && terrain.tool !== 'light')) return
+    const here = terrain.lights.strongestHere()
+    if (here === skyHere) return
+    skyHere = here
+    terrainPanel?.refresh()
+  }
   view.onNotice = (text) => showMessage(text)
   view.onSelect = (o) => {
     info.show(o)
@@ -1071,6 +1091,12 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
       if (choice === 'cancel') return false
       if (choice === 'save' && !(await saveTerrain())) return false
       if (choice === 'discard') terrain.discard()
+    }
+    if (terrain.lights.dirty) {
+      const choice = await unsavedChangesModal('The lighting')
+      if (choice === 'cancel') return false
+      if (choice === 'save' && !(await saveLights(terrain))) return false
+      if (choice === 'discard') terrain.lights.drop()
     }
     if (!editor.isDirty()) return true
     const choice = await unsavedChangesModal('The map')
@@ -1389,6 +1415,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
       save()
       findInput.value = ''
       view.openMap(mapInfo, settings.cameras[String(id)] ?? null)
+      if (editMode) terrainPanel?.refresh()
       if (!mapInfo.tileCount && !mapInfo.wmo) showMessage(`${mapInfo.name} has no terrain and no WMO to show.`)
       setStatus('')
       view.el.querySelector('canvas')?.focus()
@@ -1468,7 +1495,11 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
   // Map list, then the last map opened (or map 1).
   try {
     if (await loadMaps()) {
-      const start = maps.find((m) => m.id === settings.mapId) ?? maps.find((m) => m.id === DEFAULT_MAP) ?? maps[0]!
+      const start =
+        maps.find((m) => m.id === args?.map) ??
+        maps.find((m) => m.id === settings.mapId) ??
+        maps.find((m) => m.id === DEFAULT_MAP) ??
+        maps[0]!
       void open(start.id)
     }
   } catch (err) {
@@ -1479,7 +1510,7 @@ export async function renderMap(root: HTMLElement): Promise<PageInstance> {
   editorChanged()
 
   return {
-    isDirty: () => editor.isDirty() || terrain.changeCount > 0,
+    isDirty: () => editor.isDirty() || terrain.changeCount > 0 || terrain.lights.dirty,
     canLeave,
     dispose() {
       cancelAnimationFrame(cursorFrame)

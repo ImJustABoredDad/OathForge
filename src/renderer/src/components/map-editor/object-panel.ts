@@ -20,7 +20,13 @@ type Kind = 'all' | 'm2' | 'wmo' | 'recent'
 const recent: string[] = []
 
 /** A model's or WMO's picture into a slot (drawn by the shared thumbnail viewer, one at a time). */
-export function modelThumb(path: string, slot: HTMLElement, shown: () => boolean): void {
+export function modelThumb(
+  path: string,
+  slot: HTMLElement,
+  shown: () => boolean,
+  /** 'sky': a sky dome, seen from inside. */
+  kind: 'file' | 'sky' = 'file'
+): void {
   const thumbs = sharedThumbnails()
   const fill = (url: string | null): void => {
     slot.replaceChildren(
@@ -29,10 +35,10 @@ export function modelThumb(path: string, slot: HTMLElement, shown: () => boolean
         : h('span', { class: 'list-thumb-none', title: 'No picture: the model couldn’t be read' }, '–')
     )
   }
-  const cached = thumbs.cached('file', path)
+  const cached = thumbs.cached(kind, path)
   if (cached !== undefined) return fill(cached)
   const ask = (): void => {
-    void thumbs.get('file', path, shown).then((url) => {
+    void thumbs.get(kind, path, shown).then((url) => {
       if (url === undefined) {
         // Scrolled away while it waited: asked again if it comes back.
         if (shown()) ask()

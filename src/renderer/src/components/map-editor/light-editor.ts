@@ -1,6 +1,6 @@
 import { BufferGeometry, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, LineSegments } from 'three'
-import type { LightBand, MapLight } from '@shared/world'
-import type { LightColorBand, LightRecord, MapLightsData } from '@shared/world-edit'
+import type { LightBand, LightParamsData, MapLight } from '@shared/world'
+import type { LightColorBand, LightPreset, LightRecord, MapLightsData, SkyModel } from '@shared/world-edit'
 import { errorMessage } from '../../lib/dom'
 import type { WorldView } from '../world/world-view'
 
@@ -65,6 +65,12 @@ const SEGMENTS = 64
 const COLOR = 0xfff0a0
 const SELECTED = 0xffb454
 
+/** The params slots of a light that its sky is set on: clear weather and storms. */
+const SKY_SLOTS = [0, 2]
+
+const sameSky = (a: SkyModel | null | undefined, b: SkyModel | null | undefined): boolean =>
+  a && b ? a.path.toLowerCase() === b.path.toLowerCase() && a.flags === b.flags : !a === !b
+
 export interface LightEditorOptions {
   view: WorldView
   changed: () => void
@@ -76,6 +82,10 @@ export class LightEditor {
   lights: LightRecord[] = []
   /** LightParams id → its 18 bands, as edited. */
   bands: Record<number, LightColorBand[]> = {}
+  /** LightParams id → its sky model (null: none), as edited. */
+  skies: Record<number, SkyModel | null> = {}
+  /** The skies as the files have them: Save writes only the ones that changed. */
+  private savedSkies: Record<number, SkyModel | null> = {}
   selected = -1
   /** Unsaved changes. */
   dirty = false
@@ -84,6 +94,8 @@ export class LightEditor {
   placing: 'add' | 'move' | null = null
   /** Colour sets made here (new LightParams id → the one copied); written with the lights by save(). */
   copies: Record<number, number> = {}
+  /** The presets' LightParams the copies come from: the map's own data hasn't got them. */
+  private presetSets: Record<number, LightParamsData> = {}
   private nextParams = 1
   private past: string[] = []
   private future: string[] = []
@@ -92,6 +104,10 @@ export class LightEditor {
   private info: MapLightsData | null = null
   private readonly group = new Group()
   private on = false
+  /** The view shows changes that were dropped: load() puts the files' lights back. */
+  private stale = false
+  /** The camera's pitch before lookUp(). */
+  private pitchBefore: number | null = null
 
   constructor(private readonly options: LightEditorOptions) {
     this.group.name = 'light editor'
@@ -135,6 +151,8 @@ export class LightEditor {
         .map((l) => ({ ...l, position: [...l.position] as [number, number, number], params: [...l.params] }))
         .sort((a, b) => Number(b.global) - Number(a.global) || a.id - b.id)
       this.bands = structuredClone(info.bands)
+      this.skies = structuredClone(info.skies)
+      this.savedSkies = structuredClone(info.skies)
       this.selected = this.lights.length ? 0 : -1
       this.past = []
       this.future = []
@@ -142,8 +160,8 @@ export class LightEditor {
       this.copies = {}
       this.nextParams = info.nextParams
       // The view still shows the dropped changes: put the lights as read back.
-      if (this.dirty) this.preview()
-      this.dirty = false
+      if (this.dirty || this.stale) this.preview()
+      this.dirty = this.stale = false
       this.draw()
     } catch (err) {
       this.options.setStatus(`Couldn’t read the lights: ${errorMessage(err)}`, 'error')
@@ -153,17 +171,20 @@ export class LightEditor {
     }
   }
 
-  /** A click in the view: selects the light nearest it (within its outer radius); Shift moves the selected one there. */
-  down(e: PointerEvent): boolean {
+  /**
+   * A click in the view: selects the light nearest it (within its outer radius); Shift moves the selected one there
+   * (not with `selectOnly`, the Skybox tool's).
+   */
+  down(e: PointerEvent, selectOnly = false): boolean {
     const at = this.options.view.groundPoint(e.clientX, e.clientY)
     if (!at) return true
     const light = this.lights[this.selected]
-    if (this.placing === 'add') {
+    if (!selectOnly && this.placing === 'add') {
       this.placing = null
       this.add(at)
       return true
     }
-    if (this.placing === 'move' || e.shiftKey) {
+    if (!selectOnly && (this.placing === 'move' || e.shiftKey)) {
       this.placing = null
       if (!light || light.global) {
         this.options.setStatus('Select a local light to move it (the global light has no place).', 'error')
@@ -232,18 +253,26 @@ export class LightEditor {
   }
 
   private snapshot(): string {
-    return JSON.stringify({ lights: this.lights, bands: this.bands, selected: this.selected, copies: this.copies })
+    return JSON.stringify({
+      lights: this.lights,
+      bands: this.bands,
+      skies: this.skies,
+      selected: this.selected,
+      copies: this.copies
+    })
   }
 
   private restore(state: string): void {
     const s = JSON.parse(state) as {
       lights: LightRecord[]
       bands: Record<number, LightColorBand[]>
+      skies: Record<number, SkyModel | null>
       selected: number
       copies: Record<number, number>
     }
     this.lights = s.lights
     this.bands = s.bands
+    this.skies = s.skies
     this.copies = s.copies
     this.selected = Math.min(s.selected, this.lights.length - 1)
     this.lastChange = 0
@@ -316,23 +345,195 @@ export class LightEditor {
     if (!l || !from) return
     this.change(() => {
       const id = this.nextParams++
-      this.bands[id] = structuredClone(this.bands[from] ?? [])
-      this.copies[id] = this.copies[from] ?? from
+      this.copySet(from, id)
       l.params[0] = id
     })
   }
 
+  /** A colour set as a new one: its bands and sky, and what Save copies the rest from. */
+  private copySet(from: number, to: number): void {
+    if (this.bands[from]) this.bands[to] = structuredClone(this.bands[from]!)
+    this.skies[to] = this.skies[from] ?? null
+    this.copies[to] = this.copies[from] ?? from
+  }
+
+  // ── Skies (the Skybox tool) ───────────────────────────────────────
+
+  /** The sky model of the selected light, or of the whole map when none is (null: none). */
+  get sky(): SkyModel | null {
+    const light = this.lights[this.selected] ?? this.lights.find((l) => l.global) ?? this.info?.fallback
+    return (light && this.skies[light.params[0]!]) ?? null
+  }
+
+  /** Every sky the map's lights have in clear weather, each once. */
+  get mapSkies(): SkyModel[] {
+    const lights =
+      this.lights.some((l) => l.global) || !this.info?.fallback ? this.lights : [...this.lights, this.info.fallback]
+    const out: SkyModel[] = []
+    for (const l of lights) {
+      const sky = this.skies[l.params[0]!]
+      if (sky && !out.some((s) => sameSky(s, sky))) out.push(sky)
+    }
+    return out
+  }
+
+  /**
+   * Gives the selected light (none selected: the whole map) a sky model, in clear weather and storms, or takes it
+   * away. A map with no global light gets one, a copy of the one the client uses for it. A colour set some other
+   * light uses too, on any map, is copied first, so nothing else's sky changes.
+   */
+  setSky(sky: SkyModel | null): void {
+    if (this.loading || !this.info || sameSky(sky, this.sky)) return
+    if (!this.lights[this.selected] && !this.lights.some((l) => l.global) && !this.info.fallback)
+      return this.options.setStatus(
+        'This map has no global light, and Light.dbc has no light 1 to make one from.',
+        'error'
+      )
+    this.change(() => this.putSky(this.target(), sky))
+  }
+
+  /** The light a sky or preset goes on: the selected one, else the global one (made when the map has none). */
+  private target(): LightRecord {
+    let light = this.lights[this.selected] ?? this.lights.find((l) => l.global)
+    if (!light) {
+      light = structuredClone(this.info!.fallback!)
+      this.lights.unshift(light)
+    }
+    this.selected = this.lights.indexOf(light)
+    return light
+  }
+
+  private putSky(light: LightRecord, sky: SkyModel | null): void {
+    const elsewhere = new Set(this.info!.usedElsewhere)
+    const made = new Map<number, number>()
+    for (const slot of SKY_SLOTS) {
+      const from = light.params[slot]!
+      if (!from || (!made.has(from) && sameSky(this.skies[from], sky))) continue
+      const shared =
+        elsewhere.has(from) ||
+        this.lights.some((l) => l.params.some((p, i) => p === from && !(l === light && SKY_SLOTS.includes(i))))
+      let id = made.get(from) ?? from
+      if (shared && id === from) {
+        id = this.nextParams++
+        this.copySet(from, id)
+      }
+      made.set(from, id)
+      light.params[slot] = id
+      this.skies[id] = sky
+    }
+  }
+
+  // ── Presets ───────────────────────────────────────────────────────
+
+  /**
+   * Gives the selected light (none selected: the whole map) a preset's lighting: its colours as a set of this light's
+   * own, its weather and underwater sets, and its sky (`withSky` off: the light keeps the one it has).
+   */
+  applyPreset(preset: LightPreset, withSky = true): void {
+    if (this.loading || !this.info) return
+    if (!this.lights[this.selected] && !this.lights.some((l) => l.global) && !this.info.fallback)
+      return this.options.setStatus(
+        'This map has no global light, and Light.dbc has no light 1 to make one from.',
+        'error'
+      )
+    // Each preset is a step of its own, however quickly they are tried.
+    this.lastChange = 0
+    this.change(() => {
+      const kept = this.sky
+      const light = this.target()
+      const from = preset.params[0]!
+      // Trying one preset after another uses the same new set.
+      const mine = light.params[0]!
+      const id = mine in this.copies && this.sharedBy === 1 ? mine : this.nextParams++
+      light.params = preset.params.map((p) => (p === from ? id : p))
+      this.bands[id] = preset.look.bands.map((b) => ({ times: [...b.times], colors: [...b.values] }))
+      this.copies[id] = from
+      this.presetSets[from] = preset.look
+      this.skies[id] = preset.skies[from] ?? null
+      for (const slot of SKY_SLOTS) {
+        const set = preset.params[slot]!
+        if (!set || set === from || set in this.skies) continue
+        this.skies[set] = this.savedSkies[set] = preset.skies[set] ?? null
+      }
+      if (!withSky) this.putSky(light, kept)
+    })
+    this.lastChange = 0
+  }
+
+  /** The selected light (none: the whole map's) has exactly a preset's colours. */
+  hasPreset(preset: LightPreset): boolean {
+    const light = this.lights[this.selected] ?? this.lights.find((l) => l.global)
+    const bands = light && this.bands[light.params[0]!]
+    return (
+      !!bands &&
+      preset.look.bands.every(
+        (b, i) =>
+          bands[i]?.times.length === b.times.length &&
+          b.times.every((t, k) => bands[i]!.times[k] === t && bands[i]!.colors[k] === b.values[k])
+      )
+    )
+  }
+
+  /** The local light whose sky shows at the camera (as LightField blends them); null: the global light's. */
+  strongestHere(): LightRecord | null {
+    const p = this.options.view.camera.position
+    let left = 1
+    let best: LightRecord | null = null
+    let most = 0
+    for (const l of this.lights.filter((o) => !o.global && o.params[0]).sort((a, b) => a.outer - b.outer)) {
+      const d = Math.hypot(p.x - l.position[0], p.y - l.position[1], p.z - l.position[2])
+      if (d >= l.outer || left <= 0) continue
+      const weight = Math.min(left, d <= l.inner ? 1 : (l.outer - d) / Math.max(1e-6, l.outer - l.inner))
+      left -= weight
+      if (weight > most) {
+        most = weight
+        best = l
+      }
+    }
+    return left > most ? null : best
+  }
+
+  /** Why a change to the selected light (none: the whole map) doesn't show where the camera is; empty: it does. */
+  get outOfView(): string {
+    if (this.loading) return ''
+    const light = this.lights[this.selected]
+    const here = this.strongestHere()
+    if (here === (light && !light.global ? light : null)) return ''
+    return here
+      ? `The camera is inside ${here.id ? `light ${here.id}` : 'the new light'}’s circle, so you see its light and sky here, not this one’s.`
+      : 'The camera is outside this light’s circle, so you see the whole map’s light and sky here. Double-click the light to go there.'
+  }
+
+  /** Turns the camera up to the sky; when it looks up already, back to where it looked. */
+  lookUp(): void {
+    const view = this.options.view
+    const [x, y, z, yaw] = view.cameraState()
+    const up = view.camera.pitch < 0
+    const pitch = up ? (this.pitchBefore ?? 15) : -25
+    this.pitchBefore = up ? null : view.camera.pitch
+    view.restoreCamera([x!, y!, z!, yaw!, pitch])
+  }
+
+  /** Lets unsaved changes go; the lights are read again when a tool shows them next. */
+  drop(): void {
+    this.stale = this.stale || this.dirty
+    this.dirty = false
+    this.loadedMap = null
+    this.past = []
+    this.future = []
+    this.options.changed()
+  }
+
   /** A new local light at a render position, with the global light's params (or the selected light's). */
   add(at: { x: number; y: number; z: number }): void {
-    const like = this.lights[this.selected] ?? this.lights.find((l) => l.global)
+    const like = this.lights[this.selected] ?? this.lights.find((l) => l.global) ?? this.info?.fallback
     this.change(() => {
       const params = like ? [...like.params] : [12, 0, 0, 0, 0, 0, 0, 0]
       // Its own colours from the start (a copy), so changing them doesn't change the light it was made from.
       const from = params[0]!
       if (from && this.bands[from]) {
         const id = this.nextParams++
-        this.bands[id] = structuredClone(this.bands[from])
-        this.copies[id] = this.copies[from] ?? from
+        this.copySet(from, id)
         params[0] = id
       }
       this.lights.push({ id: 0, global: false, position: [at.x, at.y + 10, at.z], inner: 60, outer: 120, params })
@@ -361,20 +562,29 @@ export class LightEditor {
     this.options.changed()
   }
 
-  /** Writes Light.dbc and LightIntBand.dbc to the DBC export folder. */
+  /** Writes Light.dbc and LightIntBand.dbc to the DBC export folder, and the files new colour sets and skies need. */
   async save(writeDbcFolder = false): Promise<string[] | null> {
     const mapId = this.loadedMap
     if (mapId === null) return null
     const used = new Set(this.lights.map((l) => l.params[0]!).filter(Boolean))
     const bands: Record<number, LightColorBand[]> = {}
     for (const id of used) if (this.bands[id]) bands[id] = this.bands[id]!
+    const inUse = new Set(this.lights.flatMap((l) => SKY_SLOTS.map((slot) => l.params[slot]!)))
+    const skies: Record<number, SkyModel | null> = {}
+    for (const id of inUse) {
+      const from = this.copies[id] ?? id
+      if (!(id in this.skies)) continue
+      if (!(from in this.savedSkies) || !sameSky(this.skies[id], this.savedSkies[from])) skies[id] = this.skies[id]!
+    }
     const result = await window.api.world.saveLights(mapId, {
       lights: this.lights,
       bands,
       copies: this.copies,
+      skies,
       writeDbcFolder
     })
     this.copies = {}
+    this.savedSkies = structuredClone(this.skies)
     this.lights.forEach((l, i) => (l.id = result.ids[i] ?? l.id))
     this.dirty = false
     this.options.changed()
@@ -390,7 +600,9 @@ export class LightEditor {
       .filter((l) => !l.global && l.params[0])
       .map((l) => ({ position: l.position, inner: l.inner, outer: l.outer, params: l.params[0]! }))
     const global = this.lights.find((l) => l.global)?.params[0] ?? 0
-    this.options.view.previewLights(local, global, bands, this.copies)
+    const skies: Record<number, string | null> = {}
+    for (const [id, sky] of Object.entries(this.skies)) skies[Number(id)] = sky?.path ?? null
+    this.options.view.previewLights(local, global, bands, this.copies, skies, this.presetSets)
   }
 
   /** The circles of every local light (inner and outer radius) and a post from the ground to it. */

@@ -170,6 +170,8 @@ export interface MapViewSettings {
   showAreas: boolean
   /** Chunks marked impassable tinted. */
   showImpass: boolean
+  /** The ground effects near the camera: the grass, flowers and stones the client scatters over the ground. */
+  showGroundEffects: boolean
   /** Saved camera spots per map id: a name and [x, y, z, yaw, pitch] (the bookmarks menu). */
   bookmarks: Record<string, { name: string; camera: number[] }[]>
 }
@@ -412,6 +414,7 @@ export const defaultSettings: Settings = {
     showSlopes: false,
     showAreas: false,
     showImpass: false,
+    showGroundEffects: false,
     bookmarks: {}
   },
   plugins: {

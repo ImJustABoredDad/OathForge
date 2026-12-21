@@ -279,10 +279,23 @@ export function registerIpc({
   ipcMain.handle(IpcChannel.worldTexture, (_e, request: WorldTextureRequest) => world.texture(request))
   ipcMain.handle(IpcChannel.worldTerrainTextures, () => world.terrainTextures())
   ipcMain.handle(IpcChannel.worldModelFiles, () => world.modelFiles())
+  ipcMain.handle(IpcChannel.worldGroundEffects, () => world.groundEffects())
+  ipcMain.handle(IpcChannel.worldSkyModels, () => world.skyModels())
+  ipcMain.handle(IpcChannel.worldLightPresets, () => world.lightPresets())
   ipcMain.handle(IpcChannel.worldNewMapInfo, () => world.newMapInfo())
   ipcMain.handle(IpcChannel.worldCreateMap, (_e, options: NewMapOptions) => world.createMap(options))
   ipcMain.handle(IpcChannel.worldAddTiles, (_e, mapId: number, tiles: number[], height: number, texture: string) =>
     world.addTiles(Number(mapId), tiles, Number(height), String(texture))
+  )
+  ipcMain.handle(IpcChannel.worldDeletedMaps, () => world.deletedMaps())
+  ipcMain.handle(IpcChannel.worldRenameMap, (_e, id: number, name: string, writeDbcFolder?: boolean) =>
+    world.renameMap(Number(id), String(name), writeDbcFolder === true)
+  )
+  ipcMain.handle(IpcChannel.worldDeleteMap, (_e, id: number, writeDbcFolder?: boolean) =>
+    world.deleteMap(Number(id), writeDbcFolder === true)
+  )
+  ipcMain.handle(IpcChannel.worldRestoreMap, (_e, id: number, writeDbcFolder?: boolean) =>
+    world.restoreMap(Number(id), writeDbcFolder === true)
   )
   ipcMain.handle(IpcChannel.worldMinimapInfo, (_e, mapId: number) => world.minimapInfo(Number(mapId)))
   ipcMain.handle(IpcChannel.worldSaveMinimap, (_e, mapId: number, tiles: MinimapTile[]) =>

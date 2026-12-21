@@ -2,29 +2,35 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type { M2Model, TextureData } from '@shared/model'
+import { errorText } from '@shared/text'
 import { CHUNK_SIZE, TILE_SIZE, ZEROPOINT } from '@shared/world'
 import type {
   LightColorBand,
   LightRecord,
   MapArea,
   MapAreas,
+  LightPreset,
   MapLightsData,
   MapLightsEdit,
+  SkyModel,
   MapZone,
   MinimapInfo,
   MinimapTile,
   NewMapInfo,
   NewMapOptions,
+  MapDbcResult,
   NewMapResult,
   TerrainEdit,
   TerrainSaveResult
 } from '@shared/world-edit'
 import { encodeBlpDxt1 } from '../client/blp-write'
+import { matteSpecular, specularPath } from '../client/blp-specular'
 import { minimapKey, parseTrs } from '../client/minimap-trs'
-import { definitionForFile } from '../dbc/definitions'
+import { definitionForFile, type DbcDefinition } from '../dbc/definitions'
 import { buildDbc, parseDbc, type DbcRow } from '../dbc/codec'
 import { DbcFile } from '../dbc/reader'
 import { readAdt } from './adt'
+import { readChunks } from './chunks'
 import {
   addWdtTiles,
   buildFlatAdt,
@@ -44,16 +50,21 @@ import type {
   MapLight,
   ModelRef,
   MapListItem,
+  GroundEffect,
   TerrainTile,
   WorldMapInfo,
   WorldTextureRequest,
   WorldWmo
 } from '@shared/world'
+import { LIGHT_PRESETS } from '@shared/light-presets'
 import { ClientFilesUnavailable } from '../client/client-files'
 import type { ClientFilesLike } from '../engine'
 import type { ModelService } from '../client/models'
 import { readWdt, withWdtFlags, WDT_BIG_ALPHA, WDT_VERTEX_COLORS, WDT_WMO_ONLY } from './wdt'
 import type { WorldWorkers } from './workers'
+
+/** Where the client keeps the models of the ground effects. */
+const DETAIL_FOLDER = 'World\\NoDXT\\Detail\\'
 
 /**
  * The Map page's calls: the list of maps, a map's WDT, lighting and names (main process,
@@ -107,7 +118,14 @@ const samePath = (a: string, b: string): boolean => resolve(a).toLowerCase() ===
 const AREA_BATCH = 24
 
 /** The light editor's files. */
-type LightFile = 'Light.dbc' | 'LightIntBand.dbc' | 'LightParams.dbc' | 'LightFloatBand.dbc'
+type LightFile = 'Light.dbc' | 'LightIntBand.dbc' | 'LightParams.dbc' | 'LightFloatBand.dbc' | 'LightSkybox.dbc'
+
+/** Where the client keeps its sky models. */
+const SKY_FOLDER = 'Environments\\Stars\\'
+/** A sky model's name as an .m2 path (LightSkybox.dbc has them as .mdx). */
+const skyFile = (name: string): string => name.replace(/\.(mdx|mdl)$/i, '.m2')
+/** Light.dbc's params slots a map's sky is read from: clear weather and storms (the others are underwater, death…). */
+const SKY_SLOTS = [0, 2]
 
 export class WorldService {
   private open = new Map<number, { directory: string; bigAlpha: boolean; tiles: Uint8Array }>()
@@ -122,15 +140,17 @@ export class WorldService {
     /** The Maps export folder: edited ADTs are written here, and read from here first. */
     private readonly workFolder: () => string = () => '',
     /** The DBC export folder: the new-map wizard writes Map.dbc here, and maps listed only there are shown too. */
-    private readonly dbcExportFolder: () => string = () => ''
+    private readonly dbcExportFolder: () => string = () => '',
+    /** Takes a deleted map's exported files away (the app sends them to the Recycle Bin). */
+    private readonly discard: (path: string) => Promise<void> = async (path) => rmSync(path, { recursive: true })
   ) {}
 
   /** The exported Map.dbc (the new-map wizard's), kept while the file stays the same. */
   private exportedMaps: { path: string; time: number; dbc: DbcFile } | null = null
 
   /**
-   * Map.dbc's records by id: the DBC folder's (or the client's), and the ones only the exported Map.dbc has (maps
-   * made with the new-map wizard, before that file is put in the DBC folder).
+   * Map.dbc's records by id: the exported Map.dbc's when there is one (maps made, renamed and deleted here are
+   * written there), else the DBC folder's (or the client's).
    */
   private mapRows(): Map<number, { directory: string; instanceType: number; name: string }> {
     const rows = new Map<number, { directory: string; instanceType: number; name: string }>()
@@ -142,9 +162,7 @@ export class WorldService {
         rows.set(id, { directory, instanceType: dbc.uint(r, 2), name: dbc.localized(r, 5) || directory })
       }
     }
-    add(this.models.dbc('Map.dbc'))
-    const exported = this.exportedMapDbc()
-    if (exported) add(exported)
+    add(this.exportedMapDbc() ?? this.models.dbc('Map.dbc'))
     return rows
   }
 
@@ -162,11 +180,24 @@ export class WorldService {
     }
   }
 
+  /** Whether the Maps export folder has any file of a map. */
+  private hasExports(directory: string): boolean {
+    const folder = this.workFolder()
+    try {
+      return !!folder && readdirSync(join(folder, 'World', 'Maps', directory)).length > 0
+    } catch {
+      return false
+    }
+  }
+
+  private hasExportedWdt(directory: string): boolean {
+    const folder = this.workFolder()
+    return !!folder && existsSync(join(folder, 'World', 'Maps', directory, `${directory}.wdt`))
+  }
+
   /** Whether a map's WDT is in the client or the Maps export folder. */
   private hasWdt(directory: string): boolean {
-    const folder = this.workFolder()
-    if (folder && existsSync(join(folder, 'World', 'Maps', directory, `${directory}.wdt`))) return true
-    return this.files.has(`World\\Maps\\${directory}\\${directory}.wdt`)
+    return this.hasExportedWdt(directory) || this.files.has(`World\\Maps\\${directory}\\${directory}.wdt`)
   }
 
   /** Map.dbc records with a WDT in the archives, by id. */
@@ -174,10 +205,46 @@ export class WorldService {
     return this.guard(() => {
       const out: MapListItem[] = []
       for (const [id, row] of this.mapRows()) {
-        if (row.directory && this.hasWdt(row.directory)) out.push({ id, ...row })
+        if (row.directory && this.hasWdt(row.directory))
+          out.push({ id, ...row, exported: this.hasExports(row.directory) })
       }
       return out.sort((a, b) => a.id - b.id)
     })
+  }
+
+  /**
+   * Maps that Map.dbc no longer has (deleted here) but the DBC folder's or the client's own Map.dbc does: the ones
+   * restoreMap can bring back.
+   */
+  deletedMaps(): MapListItem[] {
+    const def = definitionForFile('Map.dbc')
+    if (!def) return []
+    const rows = this.mapRows()
+    const [id, directory, type, name] = ['id', 'directory', 'instance_type', 'name_enus'].map((c) =>
+      def.columns.findIndex((x) => x.name === c)
+    ) as [number, number, number, number]
+    return [...this.originalMapRows()]
+      .filter(([key, r]) => !rows.has(key) && this.hasWdt(String(r[directory])))
+      .map(([, r]) => ({
+        id: Number(r[id]),
+        directory: String(r[directory]),
+        instanceType: Number(r[type]),
+        name: String(r[name]) || String(r[directory]),
+        exported: this.hasExports(String(r[directory]))
+      }))
+      .sort((a, b) => a.id - b.id)
+  }
+
+  /** Map.dbc's rows by id as they were before this app wrote one: the DBC folder's, and the client's for the rest. */
+  private originalMapRows(): Map<number, DbcRow> {
+    const def = definitionForFile('Map.dbc')!
+    const idCol = def.columns.findIndex((c) => c.name === 'id')
+    const out = new Map<number, DbcRow>()
+    for (const data of [this.models.dbcData('Map.dbc'), this.files.read('DBFilesClient\\Map.dbc')]) {
+      if (!data) continue
+      for (const row of parseDbc(data, def).rows) if (!out.has(Number(row[idCol]))) out.set(Number(row[idCol]), row)
+    }
+    return out
   }
 
   /** A map's WDT (which tiles exist), lights (as bands over the day), area names and liquid kinds. */
@@ -407,6 +474,7 @@ export class WorldService {
           shown: `World\\Maps\\${map.directory}\\${wdlName}`
         })
     }
+    written.push(...this.missingSpecular(written))
     // Everything is patched before anything is written: a bad tile stops the save with nothing changed.
     writeAll(written)
     return { folder, files: written.map((f) => f.shown) }
@@ -507,12 +575,83 @@ export class WorldService {
       data: buildWdl(tiles, options.height),
       shown: `World\\Maps\\${directory}\\${directory}.wdl`
     })
+    files.push(...this.missingSpecular(files))
     const dbcPath = join(dbcFolder, 'Map.dbc')
     const mapDbc = this.mapDbcWith({ ...options, id, directory, name })
     writeAll(files)
     writeAll([{ path: dbcPath, data: mapDbc }])
     if (info.dbcIsSource) this.models.forgetDbc('Map.dbc')
     return { id, files: [...files.map((f) => f.shown), 'DBFilesClient\\Map.dbc'], folder, dbcPath }
+  }
+
+  /** Gives a map (any map) another name: the one players see, in Map.dbc in the DBC export folder. */
+  renameMap(id: number, name: string, writeDbcFolder = false): MapDbcResult {
+    const text = String(name).trim()
+    if (!text || text.length > 100) throw new Error('The map needs a name (up to 100 characters).')
+    return this.changeMapDbc(writeDbcFolder, (rows, col) => {
+      const row = rows.find((r) => r[col('id')] === id)
+      if (!row) throw new Error(`Map ${id} is not in Map.dbc.`)
+      this.nameMapRow(row, row, text)
+      return rows
+    })
+  }
+
+  /**
+   * Deletes a map (any map): its row goes from Map.dbc in the DBC export folder, and its files in the Maps export
+   * folder go to the Recycle Bin (kept when another map uses the same folder). The client's files and the world
+   * database are left alone. A map the DBC folder or the client has can be brought back with restoreMap.
+   */
+  async deleteMap(id: number, writeDbcFolder = false): Promise<MapDbcResult> {
+    const maps = this.mapRows()
+    const map = maps.get(id)
+    if (!map) throw new Error(`Map ${id} is not in Map.dbc.`)
+    if (maps.size === 1) throw new Error('This is the only map left: Map.dbc needs one.')
+    const result = this.changeMapDbc(writeDbcFolder, (rows, col) => rows.filter((r) => r[col('id')] !== id))
+    this.open.delete(id)
+    for (const key of [...this.areaCache.keys()]) if (key.startsWith(`${id}|`)) this.areaCache.delete(key)
+    const shared = [...maps].some(
+      ([other, m]) => other !== id && m.directory.toLowerCase() === map.directory.toLowerCase()
+    )
+    // The folder comes from a file: only a plain name inside the export folder is ever removed.
+    const plain = /^[^\\/:*?"<>|]+$/.test(map.directory) && !/^\.+$/.test(map.directory.trim())
+    if (!shared && plain && this.hasExports(map.directory)) {
+      const dir = join(this.workFolder(), 'World', 'Maps', map.directory)
+      try {
+        await this.discard(dir)
+      } catch (err) {
+        throw new Error(`The map is out of Map.dbc, but its files couldn’t be removed from ${dir}: ${errorText(err)}`)
+      }
+      result.removed = dir
+    }
+    return result
+  }
+
+  /** Puts a deleted map's row back in Map.dbc in the DBC export folder, as the DBC folder or the client has it. */
+  restoreMap(id: number, writeDbcFolder = false): MapDbcResult {
+    const original = this.originalMapRows().get(id)
+    if (!original) throw new Error(`Neither the DBC folder nor the client has map ${id}.`)
+    return this.changeMapDbc(writeDbcFolder, (rows, col) => {
+      if (rows.some((r) => r[col('id')] === id)) throw new Error(`Map ${id} is already in Map.dbc.`)
+      return [...rows, original].sort((a, b) => Number(a[col('id')]) - Number(b[col('id')]))
+    })
+  }
+
+  /** Writes Map.dbc in the DBC export folder with `change` made to its rows (see mapDbcRows for what it starts from). */
+  private changeMapDbc(
+    writeDbcFolder: boolean,
+    change: (rows: DbcRow[], col: (name: string) => number) => DbcRow[]
+  ): MapDbcResult {
+    const folder = this.dbcExportFolder()
+    if (!folder) throw new Error('There is no DBC export folder.')
+    const source = this.models.dbcPathKey()
+    const isSource = !!source && samePath(source, folder)
+    if (isSource && !writeDbcFolder)
+      throw new Error(`The DBC export folder is the DBC folder (${folder}): confirm writing Map.dbc there.`)
+    const { def, rows, col } = this.mapDbcRows()
+    const dbcPath = join(folder, 'Map.dbc')
+    writeAll([{ path: dbcPath, data: buildDbc(def, change(rows, col)) }])
+    if (isSource) this.models.forgetDbc('Map.dbc')
+    return { dbcPath }
   }
 
   /**
@@ -558,6 +697,7 @@ export class WorldService {
       data: buildWdl(tiles, height, oldWdl),
       shown: `World\\Maps\\${map.directory}\\${wdlName}`
     })
+    files.push(...this.missingSpecular(files))
     writeAll(files)
     for (const t of tiles) map.tiles[t] = 1
     for (const key of [...this.areaCache.keys()]) if (key.startsWith(`${mapId}|`)) this.areaCache.delete(key)
@@ -651,6 +791,31 @@ export class WorldService {
     return [...set].sort((a, b) => a - b)
   }
 
+  /**
+   * The specular companions (<texture>_s.blp) the textures of these ADTs lack: the client shows ground painted with
+   * such a texture bright green when specular lighting is on (blp-specular.ts). Ones made earlier are kept.
+   */
+  private missingSpecular(files: { path: string; data: Buffer }[]): { path: string; data: Buffer; shown: string }[] {
+    const textures = new Map<string, string>()
+    for (const file of files) {
+      if (!/\.adt$/i.test(file.path)) continue
+      const mtex = readChunks(file.data).find((c) => c.id === 'MTEX')
+      if (!mtex) continue
+      for (const name of file.data.toString('latin1', mtex.start, mtex.start + mtex.size).split('\0'))
+        if (/^tileset\\/i.test(name) && !name.split('\\').includes('..')) textures.set(name.toLowerCase(), name)
+    }
+    const out: { path: string; data: Buffer; shown: string }[] = []
+    for (const name of textures.values()) {
+      const shown = specularPath(name)
+      if (!shown || this.files.has(shown)) continue
+      const path = join(this.workFolder(), ...shown.split('\\'))
+      const texture = existsSync(path) ? null : this.files.read(name)
+      const data = texture && matteSpecular(texture)
+      if (data) out.push({ path, data, shown })
+    }
+    return out
+  }
+
   private checkTexture(texture: string): void {
     if (!/^tileset\\.+\.blp$/i.test(texture.trim()))
       throw new Error('The ground texture must be a Tileset\\…\\*.blp file.')
@@ -663,17 +828,7 @@ export class WorldService {
    * (zone, descriptions, corpse spot) cleared.
    */
   private mapDbcWith(o: { id: number; directory: string; name: string; instanceType: number }): Buffer {
-    const def = definitionForFile('Map.dbc')
-    if (!def) throw new Error('There is no Map.dbc layout.')
-    const exported = join(this.dbcExportFolder(), 'Map.dbc')
-    const source = existsSync(exported) ? readFileSync(exported) : this.models.dbcData('Map.dbc')
-    if (!source) throw new Error('Map.dbc was found neither in the DBC folder nor in the client’s archives.')
-    const rows = parseDbc(source, def).rows
-    const col = (name: string): number => {
-      const i = def.columns.findIndex((c) => c.name === name)
-      if (i < 0) throw new Error(`Map.dbc has no ${name} column.`)
-      return i
-    }
+    const { def, rows, col } = this.mapDbcRows()
     const idCol = col('id')
     const typeCol = col('instance_type')
     const template =
@@ -686,10 +841,9 @@ export class WorldService {
     row[col('directory')] = o.directory
     row[typeCol] = o.instanceType
     def.columns.forEach((c, i) => {
-      if (c.type !== 'string') return
-      if (c.name.startsWith('name_')) row[i] = c.name === 'name_enus' || template[i] ? o.name : ''
-      else if (c.name.startsWith('desc_')) row[i] = ''
+      if (c.type === 'string' && c.name.startsWith('desc_')) row[i] = ''
     })
+    this.nameMapRow(row, template, o.name)
     row[col('area_table_id')] = 0
     row[col('pvp')] = 0
     row[col('corpse_map_id')] = -1
@@ -699,6 +853,28 @@ export class WorldService {
     if (o.instanceType === 0) row[col('max_players')] = 0
     const out = [...rows.filter((r) => r[idCol] !== o.id), row].sort((a, b) => Number(a[idCol]) - Number(b[idCol]))
     return buildDbc(def, out)
+  }
+
+  /** Writes a map's name into a Map.dbc row, in English and every language `filled` has a name in. */
+  private nameMapRow(row: DbcRow, filled: DbcRow, name: string): void {
+    definitionForFile('Map.dbc')!.columns.forEach((c, i) => {
+      if (c.type === 'string' && c.name.startsWith('name_')) row[i] = c.name === 'name_enus' || filled[i] ? name : ''
+    })
+  }
+
+  /** The rows a changed Map.dbc starts from: the exported copy's, else the DBC folder's, else the client's. */
+  private mapDbcRows(): { def: DbcDefinition; rows: DbcRow[]; col: (name: string) => number } {
+    const def = definitionForFile('Map.dbc')
+    if (!def) throw new Error('There is no Map.dbc layout.')
+    const exported = join(this.dbcExportFolder(), 'Map.dbc')
+    const source = existsSync(exported) ? readFileSync(exported) : this.models.dbcData('Map.dbc')
+    if (!source) throw new Error('Map.dbc was found neither in the DBC folder nor in the client’s archives.')
+    const col = (name: string): number => {
+      const i = def.columns.findIndex((c) => c.name === name)
+      if (i < 0) throw new Error(`Map.dbc has no ${name} column.`)
+      return i
+    }
+    return { def, rows: parseDbc(source, def).rows, col }
   }
 
   async model(ref: ModelRef): Promise<M2Model> {
@@ -722,6 +898,53 @@ export class WorldService {
       if (err instanceof ClientFilesUnavailable) return []
       throw err
     }
+  }
+
+  /**
+   * The ground effects the client can scatter (GroundEffectTexture.dbc, its models from GroundEffectDoodad.dbc). Most
+   * rows of the original file have no models at all and many are copies of another, so the empty ones are left out and
+   * the ones that scatter the same are one entry. Models the client hasn't got are left out too.
+   */
+  groundEffects(): GroundEffect[] {
+    let files: string[] = []
+    try {
+      files = this.files.list?.(DETAIL_FOLDER) ?? []
+    } catch (err) {
+      if (!(err instanceof ClientFilesUnavailable)) throw err
+    }
+    const have = new Set(files.map((f) => f.toLowerCase()))
+    const models = new Map<number, string>()
+    const doodads = this.models.dbc('GroundEffectDoodad.dbc')
+    for (let r = 0; r < doodads.records; r++) {
+      const name = doodads.string(r, 1).replace(/\.(mdl|mdx|m2)$/i, '')
+      const path = `${DETAIL_FOLDER}${name}.m2`
+      if (name && (!have.size || have.has(path.toLowerCase()))) models.set(doodads.uint(r, 0), path)
+    }
+    const found = new Map<string, GroundEffect>()
+    const table = this.models.dbc('GroundEffectTexture.dbc')
+    for (let r = 0; r < table.records; r++) {
+      const effect: GroundEffect = {
+        id: table.uint(r, 0),
+        ids: [table.uint(r, 0)],
+        doodads: [],
+        density: table.uint(r, 9),
+        sound: table.uint(r, 10)
+      }
+      for (let i = 0; i < 4; i++) {
+        const path = models.get(table.uint(r, 1 + i))
+        const weight = table.uint(r, 5 + i)
+        if (!path || !weight) continue
+        const same = effect.doodads.find((d) => d.path === path)
+        if (same) same.weight += weight
+        else effect.doodads.push({ path, weight })
+      }
+      if (!effect.density || !effect.doodads.length) continue
+      const key = JSON.stringify([effect.doodads, effect.density, effect.sound])
+      const same = found.get(key)
+      if (same) same.ids.push(effect.id)
+      else found.set(key, effect)
+    }
+    return [...found.values()]
   }
 
   async texture(request: WorldTextureRequest): Promise<TextureData | null> {
@@ -771,7 +994,8 @@ export class WorldService {
         liquidNames[id] = dbc.string(r, 1)
         const pattern = dbc.string(r, 15)
         if (pattern) liquidTextures[id] = pattern
-        // Ocean is stored as depths only in the client's own tiles (whatever its material says); the rest as their
+        // Ocean at sea level (0) is stored as depths only in the client's own tiles, whatever its material says (at
+        // any other height it is written with heights: liquid.ts, withHeights); the rest as their
         // material says (water heights and depths, magma and slime heights and texture coordinates).
         liquidFormats[id] = kind === 1 ? 2 : (materials.get(dbc.uint(r, 14)) ?? 0)
       }
@@ -843,13 +1067,69 @@ export class WorldService {
   /** The model of a LightSkybox.dbc record (its name, as .m2), or null. */
   private skyboxPath(id: number): string | null {
     try {
-      const row = this.models.row('LightSkybox.dbc', id)
-      if (row === undefined) return null
-      const name = this.models.dbc('LightSkybox.dbc').string(row, 1)
-      return name ? name.replace(/.(mdx|mdl)$/i, '.m2') : null
+      return this.skyModel(id)?.path ?? null
     } catch {
       return null
     }
+  }
+
+  /** A LightSkybox.dbc record (the light editor's copy first), or null. */
+  private skyModel(id: number, original = false): SkyModel | null {
+    if (!id) return null
+    const { dbc, row } = this.lightTable('LightSkybox.dbc', original)
+    const r = row(id)
+    const name = r === undefined ? '' : dbc.string(r, 1)
+    return name ? { id, path: skyFile(name), flags: dbc.uint(r!, 2) } : null
+  }
+
+  /**
+   * The sky models a light can have: LightSkybox.dbc's, those with the same model and flags as one entry (the id
+   * lights use most), and the client's own in Environments\\Stars that have no record. Models the client hasn't got
+   * are left out.
+   */
+  skyModels(): SkyModel[] {
+    const uses = new Map<number, number>()
+    const params = this.lightTable('LightParams.dbc').dbc
+    for (let r = 0; r < params.records; r++) uses.set(params.uint(r, 2), (uses.get(params.uint(r, 2)) ?? 0) + 1)
+    const found = new Map<string, SkyModel>()
+    const listed = new Set<string>()
+    const table = this.lightTable('LightSkybox.dbc').dbc
+    for (let r = 0; r < table.records; r++) {
+      const sky = this.skyModel(table.uint(r, 0))
+      if (!sky || !this.files.has(sky.path)) continue
+      listed.add(sky.path.toLowerCase())
+      const key = `${sky.path.toLowerCase()}|${sky.flags}`
+      const same = found.get(key)
+      if (!same || (uses.get(sky.id) ?? 0) > (uses.get(same.id) ?? 0)) found.set(key, sky)
+    }
+    for (const path of this.files.list?.(SKY_FOLDER) ?? [])
+      if (/\.m2$/i.test(path) && !listed.has(path.toLowerCase()))
+        found.set(path.toLowerCase(), { id: 0, path, flags: 0 })
+    const name = (s: SkyModel): string => s.path.split('\\').pop()!
+    return [...found.values()].sort(
+      (a, b) => name(a).localeCompare(name(b), undefined, { sensitivity: 'base' }) || a.flags - b.flags
+    )
+  }
+
+  /** The Lights tool's presets, read from the app's own files (never the light editor's exported copies). */
+  lightPresets(): LightPreset[] {
+    const { dbc, row } = this.lightTable('Light.dbc', true)
+    const sets = this.lightTable('LightParams.dbc', true)
+    const out: LightPreset[] = []
+    for (const preset of LIGHT_PRESETS) {
+      const r = row(preset.light)
+      if (r === undefined) continue
+      const params = Array.from({ length: 8 }, (_, i) => dbc.uint(r, 7 + i))
+      const look = this.lightParams(params[0]!, true)
+      if (!look) continue
+      const skies: Record<number, SkyModel | null> = {}
+      for (const slot of SKY_SLOTS) {
+        const set = sets.row(params[slot]!)
+        if (set !== undefined) skies[params[slot]!] = this.skyModel(sets.dbc.uint(set, 2), true)
+      }
+      out.push({ ...preset, params, look, skies })
+    }
+    return out
   }
 
   /** Every frame of an animated liquid texture (see LiquidType.dbc's texture pattern). */
@@ -903,8 +1183,8 @@ export class WorldService {
   }
 
   /** One LightParams record: its 18 LightIntBand rows (the fallback's where a band is missing) and water alphas. */
-  private lightParams(params: number): LightParamsData | null {
-    const table = this.lightTable('LightIntBand.dbc')
+  private lightParams(params: number, original = false): LightParamsData | null {
+    const table = this.lightTable('LightIntBand.dbc', original)
     const ints = table.dbc
     if (table.row(params * 18 - 17) === undefined) return null
     const bands = Array.from({ length: 18 }, (_, band): LightBand => {
@@ -923,7 +1203,7 @@ export class WorldService {
       }
       return { times, values }
     })
-    const lpTable = this.lightTable('LightParams.dbc')
+    const lpTable = this.lightTable('LightParams.dbc', original)
     const lp = lpTable.row(params)
     const lpDbc = lpTable.dbc
     const alpha = (field: number, def: number): number => (lp === undefined ? def : lpDbc.float(lp, field))
@@ -943,12 +1223,15 @@ export class WorldService {
   /** Exported light tables (the light editor's), kept while the file stays the same. */
   private readonly exportedLights = new Map<string, { time: number; dbc: DbcFile; rows: Map<number, number> }>()
 
-  /** Light.dbc or LightIntBand.dbc: the DBC export folder's copy when there is one (the light editor's), else the app's. */
-  private lightTable(file: LightFile): {
+  /** Light.dbc or LightIntBand.dbc: the DBC export folder's copy when there is one (the light editor's), else (or for `original`) the app's. */
+  private lightTable(
+    file: LightFile,
+    original = false
+  ): {
     dbc: DbcFile
     row: (id: number) => number | undefined
   } {
-    const folder = this.dbcExportFolder()
+    const folder = original ? '' : this.dbcExportFolder()
     const path = folder ? join(folder, file) : ''
     try {
       if (path && existsSync(path)) {
@@ -988,21 +1271,39 @@ export class WorldService {
     const { rows } = this.lightRows('Light.dbc')
     const lights: LightRecord[] = []
     const used = new Set<number>()
-    for (const r of rows) {
-      if (Number(r[1]) !== mapId) continue
+    const elsewhere = new Set<number>()
+    const record = (r: DbcRow): LightRecord => {
       const [x, y, z] = [Number(r[2]), Number(r[3]), Number(r[4])]
       const global = x === 0 && y === 0 && z === 0
-      const params = Array.from({ length: 8 }, (_, i) => Number(r[7 + i]) || 0)
-      if (params[0]) used.add(params[0])
-      lights.push({
+      return {
         id: Number(r[0]),
         global,
         position: global ? [0, 0, 0] : [x / 36 - ZEROPOINT, y / 36, z / 36 - ZEROPOINT],
         inner: Number(r[5]) / 36,
         outer: Number(r[6]) / 36,
-        params
-      })
+        params: Array.from({ length: 8 }, (_, i) => Number(r[7 + i]) || 0)
+      }
     }
+    for (const r of rows) {
+      const light = record(r)
+      if (Number(r[1]) === mapId) lights.push(light)
+      else for (const id of light.params) if (id) elsewhere.add(id)
+    }
+    const first = rows.find((r) => Number(r[0]) === DEFAULT_LIGHT)
+    const fallback = first
+      ? { ...record(first), id: 0, global: true, position: [0, 0, 0] as [number, number, number] }
+      : null
+    const shown = fallback ? [...lights, fallback] : lights
+    for (const l of shown) if (l.params[0]) used.add(l.params[0])
+    const skies: Record<number, SkyModel | null> = {}
+    const paramsTable = this.lightTable('LightParams.dbc')
+    for (const l of shown)
+      for (const slot of SKY_SLOTS) {
+        const id = l.params[slot]!
+        if (!id || id in skies) continue
+        const r = paramsTable.row(id)
+        skies[id] = r === undefined ? null : this.skyModel(paramsTable.dbc.uint(r, 2))
+      }
     const bands: Record<number, LightColorBand[]> = {}
     const ints = this.lightRows('LightIntBand.dbc').rows
     const byId = new Map(ints.map((r) => [Number(r[0]), r]))
@@ -1029,6 +1330,9 @@ export class WorldService {
     return {
       lights,
       bands,
+      skies,
+      usedElsewhere: [...elsewhere],
+      fallback,
       dbcFolder,
       dbcIsSource: !!source && !!dbcFolder && samePath(source, dbcFolder),
       nextParams
@@ -1107,6 +1411,17 @@ export class WorldService {
         byId.set(id, row)
       })
     }
+    // Lights given their own colours: copies of the LightParams record they had (and its bands, below).
+    const used = new Set(edit.lights.flatMap((l) => l.params.map((p) => Math.round(Number(p) || 0))))
+    const copies = Object.entries(edit.copies ?? {})
+      .map(([to, from]) => [Number(to), Number(from)] as const)
+      .filter(([to, from]) => Number.isInteger(to) && to > 0 && Number.isInteger(from) && from > 0 && used.has(to))
+    for (const [to, from] of copies)
+      for (let b = 0; b < 18; b++) {
+        const was = byId.get(from * 18 - 17 + b)
+        const id = to * 18 - 17 + b
+        if (was && !byId.has(id)) byId.set(id, [id, ...was.slice(1)])
+      }
     const bandFile = buildDbc(
       ints.def,
       [...byId.values()].sort((a, b) => Number(a[0]) - Number(b[0]))
@@ -1115,16 +1430,15 @@ export class WorldService {
       { path: join(dbcFolder, 'Light.dbc'), data: lightFile, name: 'Light.dbc' },
       { path: join(dbcFolder, 'LightIntBand.dbc'), data: bandFile, name: 'LightIntBand.dbc' }
     ]
-    // Lights given their own colours: copy the LightParams record and its six LightFloatBand rows to the new id.
-    const used = new Set(edit.lights.map((l) => Math.round(Number(l.params[0]) || 0)))
-    const copies = Object.entries(edit.copies ?? {})
-      .map(([to, from]) => [Number(to), Number(from)] as const)
-      .filter(([to, from]) => Number.isInteger(to) && to > 0 && Number.isInteger(from) && from > 0 && used.has(to))
-    if (copies.length) {
+    const skies = Object.entries(edit.skies ?? {})
+      .map(([id, sky]) => [Number(id), sky] as const)
+      .filter(([id]) => used.has(id) && id > 0)
+    if (copies.length || skies.length) {
+      // The copied LightParams records with their six LightFloatBand rows, and the skies the records are given.
       const params = this.lightRows('LightParams.dbc')
-      const floats = this.lightRows('LightFloatBand.dbc')
+      const floats = copies.length ? this.lightRows('LightFloatBand.dbc') : null
       const paramsById = new Map(params.rows.map((r) => [Number(r[0]), r]))
-      const floatsById = new Map(floats.rows.map((r) => [Number(r[0]), r]))
+      const floatsById = new Map(floats?.rows.map((r) => [Number(r[0]), r]))
       for (const [to, from] of copies) {
         if (paramsById.has(to)) continue
         const source = paramsById.get(from)
@@ -1133,28 +1447,57 @@ export class WorldService {
         paramsById.set(to, row)
         for (let b = 0; b < 6; b++) {
           const was = floatsById.get(from * 6 - 5 + b)
-          const copy: DbcRow = was?.slice() ?? Array.from({ length: floats.def.columns.length }, () => 0)
+          const copy: DbcRow = was?.slice() ?? Array.from({ length: floats!.def.columns.length }, () => 0)
           copy[0] = to * 6 - 5 + b
           floatsById.set(to * 6 - 5 + b, copy)
         }
       }
+      const table = this.lightRows('LightSkybox.dbc')
+      const added: DbcRow[] = []
+      for (const [id, sky] of skies) {
+        const row = paramsById.get(id)?.slice()
+        if (!row) throw new Error(`LightParams.dbc has no record ${id} to give a sky to.`)
+        row[2] = sky ? this.skyRecord(sky, table.rows, added) : 0
+        paramsById.set(id, row)
+      }
+      if (added.length)
+        files.push({
+          path: join(dbcFolder, 'LightSkybox.dbc'),
+          data: buildDbc(table.def, [...table.rows, ...added]),
+          name: 'LightSkybox.dbc'
+        })
       const sorted = (m: Map<number, DbcRow>): DbcRow[] => [...m.values()].sort((a, b) => Number(a[0]) - Number(b[0]))
-      files.push(
-        {
-          path: join(dbcFolder, 'LightParams.dbc'),
-          data: buildDbc(params.def, sorted(paramsById)),
-          name: 'LightParams.dbc'
-        },
-        {
+      files.push({
+        path: join(dbcFolder, 'LightParams.dbc'),
+        data: buildDbc(params.def, sorted(paramsById)),
+        name: 'LightParams.dbc'
+      })
+      if (floats)
+        files.push({
           path: join(dbcFolder, 'LightFloatBand.dbc'),
           data: buildDbc(floats.def, sorted(floatsById)),
           name: 'LightFloatBand.dbc'
-        }
-      )
+        })
     }
     writeAll(files.map(({ path, data }) => ({ path, data })))
     if (info.dbcIsSource) for (const f of files) this.models.forgetDbc(f.name)
     return { files: files.map((f) => `DBFilesClient\\${f.name}`), ids }
+  }
+
+  /** The LightSkybox.dbc id of a sky model: its record, one with the same model and flags, or a new one (put in `added`). */
+  private skyRecord(sky: SkyModel, rows: DbcRow[], added: DbcRow[]): number {
+    const path = String(sky.path)
+    const flags = Math.max(0, Math.round(Number(sky.flags) || 0))
+    const same = [...rows, ...added].filter(
+      (r) => skyFile(String(r[1])).toLowerCase() === path.toLowerCase() && Number(r[2]) === flags
+    )
+    const row = same.find((r) => Number(r[0]) === sky.id) ?? same[0]
+    if (row) return Number(row[0])
+    if (!/\.m2$/i.test(path) || !this.files.has(path))
+      throw new Error(`${path} is not a model in the client’s archives.`)
+    const id = Math.max(0, ...[...rows, ...added].map((r) => Number(r[0]))) + 1
+    added.push([id, path.replace(/\.m2$/i, '.mdx'), flags])
+    return id
   }
 
   private guard<T>(build: () => T | Unavailable): T | Unavailable {

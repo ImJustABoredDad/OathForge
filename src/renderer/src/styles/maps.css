@@ -1,0 +1,58 @@
+/* The Maps page (pages/maps): the list of maps, and the picked map or the new-map form next to it. */
+.maps-list .asset-tabs {
+  margin: 6px 8px;
+}
+
+.maps-list .asset-list {
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+}
+
+.asset-list .map-row {
+  height: 40px;
+}
+
+.maps-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.maps-facts {
+  flex: 1 1 300px;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 16px;
+  margin: 0;
+}
+
+.maps-facts dt {
+  color: var(--text-muted);
+}
+
+.maps-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.list-thumb.maps-wmo {
+  width: 256px;
+  height: 256px;
+}
+
+.maps-delete-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.maps-new {
+  max-width: 960px;
+}

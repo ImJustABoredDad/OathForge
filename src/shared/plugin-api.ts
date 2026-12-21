@@ -38,11 +38,22 @@ import type { AppearanceSettings } from './settings'
 import type { LootTableId } from './loot/tables'
 import type { LookupKind, LookupResult } from './lookups'
 import type { ModelScene } from './model'
-import type { AdtDoodad, AdtObjects, AdtWmo, ChunkLiquid, MapObject, ObjectDetails, WorldMapInfo } from './world'
+import type {
+  AdtDoodad,
+  AdtObjects,
+  AdtWmo,
+  ChunkLiquid,
+  GroundEffect,
+  MapObject,
+  ObjectDetails,
+  WorldMapInfo
+} from './world'
 import type {
   GrayImage,
   LightColorBand,
   LightRecord,
+  SkyModel,
+  LightPreset,
   NewMapResult,
   SpawnEdit,
   SpawnTemplate,
@@ -533,6 +544,8 @@ export interface WorldViewOptions {
   showAreas: boolean
   /** Impassable chunks tinted (showAreas wins when both are on). */
   showImpass: boolean
+  /** The ground effects near the camera: the grass, flowers and stones the client scatters over the ground. */
+  showGroundEffects: boolean
 }
 
 /** What the world view reports a few times a second (render coordinates: x = −server Y, y = height, z = −server X). */
@@ -687,8 +700,17 @@ export interface WorldView {
   pinTile(x: number, y: number, pinned: boolean): void
   /** Shows (or hides) a colour per area id over the terrain's chunks (the area tool). */
   setAreaTint(on: boolean): void
-  /** Lays a colour over the chunks: one per area id ('area'), red over impassable chunks ('impass'), or none. */
-  setChunkTint(mode: 'area' | 'impass' | null): void
+  /**
+   * Lays a colour over the ground: one per area id ('area'), red over impassable chunks ('impass'), over the cells
+   * ground effects grow in ('effects': green where one of the ids `effects` grows, blue where another does), or none.
+   */
+  setChunkTint(mode: 'area' | 'impass' | 'effects' | null, effects?: Iterable<number>): void
+  /** Shows the ground effects near the camera whatever the layer (showGroundEffects) says: edit mode's tool for them. */
+  showToolEffects(on: boolean): void
+  /** The ground effects near the camera are grown again where a tile's layers, effectCells, noEffect or heights changed. */
+  refreshGroundEffects(): void
+  /** The GroundEffectTexture ids the texture layers of the tiles on screen have. */
+  groundEffectIds(): Set<number>
   /**
    * Edit mode's minimap tool: a picture of one tile from straight above (north up), size × size RGBA, top row first
    * (default 256). Moves the camera over the tile so everything on it loads; put it back with restoreCamera.
@@ -741,7 +763,7 @@ export interface TerrainEditor {
   /**
    * The brush: raise / lower, smooth, flatten, stamp (presses `stampShape` in; Shift digs), holes (cut; Shift fills),
    * area (paints `areaId`), impass (MCNK flag 0x2; Shift clears), paint (lays down
-   * `paintTexture`; Shift takes it away), shade (vertex colours toward `shadeColor`; Shift back to neutral), shadow
+   * `paintTexture`; Shift takes it away), effects (grows `groundEffect`; Shift erases), shade (vertex colours toward `shadeColor`; Shift back to neutral), shadow
    * (baked MCSH shadow by `shadowMode`; Shift lights), water (fills with `liquidType` at `waterLevel`; Shift dries),
    * objects, select (adds vertices to the selection; Shift takes them away), copy (Ctrl+click copies the ground under
    * the brush, a click pastes it).
@@ -755,14 +777,16 @@ export interface TerrainEditor {
     | 'area'
     | 'impass'
     | 'paint'
+    | 'effects'
     | 'shade'
     | 'shadow'
     | 'water'
     | 'objects'
     | 'light'
+    | 'sky'
     | 'select'
     | 'copy'
-  /** The Lights tool (tool 'light'): the map's Light.dbc lights and their LightIntBand colours. */
+  /** The Lights and Skybox tools (tool 'light', 'sky'): the map's Light.dbc lights, their LightIntBand colours and skies. */
   readonly lights: TerrainLightEditor
   /** The object tool (tool 'objects'): select, move, turn, add and delete placed models and WMOs. */
   readonly objects: TerrainObjectEditor
@@ -802,6 +826,21 @@ export interface TerrainEditor {
   readonly paintNotice: string
   /** Chooses the texture the paint brush lays down. */
   pickTexture(path: string): void
+  /** The ground effect the effects brush grows (from core.services.world.groundEffects()); null: none picked. */
+  readonly groundEffect: GroundEffect | null
+  pickGroundEffect(effect: GroundEffect | null): void
+  /** A chunk that grows four effects gives up its rarest for the picked one (else such chunks are left alone). */
+  effectReplace: boolean
+  /** An effects stroke keeps to the texture it starts on. */
+  effectOnTexture: boolean
+  /** Colours the cells ground effects grow in while the tool is picked. */
+  effectCellsShown: boolean
+  /** What the last effects stroke couldn't do (chunks that grow four other effects); '' when all of it. */
+  readonly effectNotice: string
+  /** The GroundEffectTexture ids the tiles on screen use. */
+  readonly mapEffectIds: Set<number>
+  /** Grows the picked effect on the whole tile (clear: takes them all off), or only where `texture` shows most. */
+  fillTileEffects(clear?: boolean, texture?: string | null): boolean
   /** The terrain textures of the tiles on screen. */
   readonly mapTextures: string[]
   /** The area id the area brush paints (AreaTable). */
@@ -952,6 +991,29 @@ export interface TerrainLightEditor {
   lights: LightRecord[]
   /** LightParams id → its 18 bands, as edited. */
   bands: Record<number, LightColorBand[]>
+  /** LightParams id → its sky model (null: none), as edited. */
+  skies: Record<number, SkyModel | null>
+  /** The selected light's sky model; with none selected, the whole map's (null: none). */
+  readonly sky: SkyModel | null
+  /** Every sky the map's lights have. */
+  readonly mapSkies: SkyModel[]
+  /** Gives the selected light (none: the whole map) a sky (core.services.world.skyModels()) or takes it away. */
+  setSky(sky: SkyModel | null): void
+  /**
+   * Gives the selected light (none: the whole map) a preset's colours (core.services.world.lightPresets()) as a colour
+   * set of its own, and its sky unless withSky is false.
+   */
+  applyPreset(preset: LightPreset, withSky?: boolean): void
+  /** The selected light has exactly this preset's colours. */
+  hasPreset(preset: LightPreset): boolean
+  /** The local light whose sky shows where the camera is; null: the global light's. */
+  strongestHere(): LightRecord | null
+  /** Why a change to the selected light doesn't show where the camera is; empty: it does. */
+  readonly outOfView: string
+  /** Turns the camera to the sky, or back. */
+  lookUp(): void
+  /** Lets unsaved changes go; the lights are read again when they are shown next. */
+  drop(): void
   /** The selected light's index in `lights` (−1: none). */
   selected: number
   readonly dirty: boolean
@@ -1162,6 +1224,8 @@ export interface UiApi {
   minimapDialog(view: WorldView, mapId: number, mapName: string): Promise<void>
   /** The map creation wizard (the Editor's New map button): resolves once the files are written, or null when cancelled. */
   newMapDialog(): Promise<NewMapResult | null>
+  /** The new-map form on its own (the Maps page shows it): put `el` in a page; `create()` writes the map's files. */
+  newMapForm(): Promise<{ el: HTMLElement; create(): Promise<NewMapResult> }>
   /** Edit mode's Add tiles dialog for an opened map (its id, name, WDT tile flags and the ground texture to start with). */
   addTilesDialog(map: { id: number; name: string; tiles: Uint8Array; texture?: string }): Promise<NewMapResult | null>
   /** The Editor's info panel for the selected object. */

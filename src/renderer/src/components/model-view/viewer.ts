@@ -190,6 +190,7 @@ export class ModelViewer {
     this.pose(0, 0)
     this.root.matrix.copy(scene.upright ? TURN_RIGHT.clone().multiply(this.uprightMatrix()) : WOW_TO_VIEW)
     this.root.matrixWorldNeedsUpdate = true
+    this.scene.background = null
     if (!keepCamera) this.frameCamera()
   }
 
@@ -225,6 +226,18 @@ export class ModelViewer {
     this.controls.update()
     this.renderer.render(this.scene, this.camera)
     return this.renderer.domElement.toDataURL('image/webp', 0.85)
+  }
+
+  /** Puts the camera inside the model (a sky dome) looking at the horizon and up, over a plain night blue. */
+  lookAround(): void {
+    this.camera.fov = 60
+    this.camera.near = 0.01
+    this.camera.updateProjectionMatrix()
+    this.camera.position.set(0, 0, 0)
+    this.controls.minDistance = 0
+    this.controls.target.set(0, 0.0035, -0.01)
+    this.controls.update()
+    this.scene.background = new Color(0x1c2b45)
   }
 
   resetCamera(): void {
@@ -601,6 +614,7 @@ export class ModelViewer {
   }
 
   private frameCamera(): void {
+    this.camera.fov = 35
     // Only the vertices that are drawn: character models also hold hidden capes, robes…
     const box = new Box3()
     const point = new Vector3()

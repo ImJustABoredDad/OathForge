@@ -6,6 +6,7 @@ import {
   faBorderNone,
   faBullseye,
   faClone,
+  faCloudSun,
   faCubes,
   faObjectGroup,
   faDrawPolygon,
@@ -17,6 +18,7 @@ import {
   faPalette,
   faRotateLeft,
   faRulerHorizontal,
+  faSeedling,
   faStamp,
   faWater,
   faPlus,
@@ -31,8 +33,10 @@ import { areaColor } from '../world/world-view'
 import { STAMP_SHAPES, type StampShape } from '../world/terrain-stamp'
 import { createTexturePicker } from './terrain-textures'
 import { createObjectBox } from './object-panel'
+import { createEffectBox } from './effect-panel'
 import { createToolBoxes } from './terrain-panel-tools'
 import { createLightBox, type LightTime } from './light-panel'
+import { createSkyBox } from './sky-panel'
 import { TOOL_KEYS, type TerrainEditor, type TerrainTool } from './terrain-editor'
 
 /**
@@ -46,10 +50,10 @@ import { TOOL_KEYS, type TerrainEditor, type TerrainTool } from './terrain-edito
 const GROUPS: TerrainTool[][] = [
   ['raise', 'smooth', 'flatten', 'stamp'],
   ['select', 'copy'],
-  ['paint', 'shade', 'shadow'],
+  ['paint', 'effects', 'shade', 'shadow'],
   ['holes', 'area', 'impass'],
   ['water'],
-  ['objects', 'light']
+  ['objects', 'light', 'sky']
 ]
 
 /** Each tool's mouse and keys, shown under its name: [input, what it does]. */
@@ -148,6 +152,17 @@ const TOOLS: { id: TerrainTool; label: string; icon: IconDefinition; hint: [stri
     ]
   },
   {
+    id: 'effects',
+    label: 'Ground effects',
+    icon: faSeedling,
+    hint: [
+      ['Drag', 'Grow the picked grass, flowers or stones'],
+      ['Shift+drag', 'Erase what grows there'],
+      ['Ctrl+click', 'Pick the one under the cursor'],
+      ['Note', 'A chunk can grow four different ones']
+    ]
+  },
+  {
     id: 'shade',
     label: 'Shading',
     icon: faPalette,
@@ -197,6 +212,15 @@ const TOOLS: { id: TerrainTool; label: string; icon: IconDefinition; hint: [stri
       ['Click', 'Select the light whose circle it is in'],
       ['Shift+click', 'Move the selected light there'],
       ['Colours', 'On the right, at the time of day shown']
+    ]
+  },
+  {
+    id: 'sky',
+    label: 'Skybox',
+    icon: faCloudSun,
+    hint: [
+      ['On the right', 'Click a sky to put it up'],
+      ['Click the map', 'Pick the light there, for a sky over that area only']
     ]
   }
 ]
@@ -375,6 +399,7 @@ export function createTerrainPanel(
   )
   const picker = createTexturePicker(editor)
   const objectBox = createObjectBox(editor, slider)
+  const effectBox = createEffectBox(editor, (text, kind) => setStatus(text, kind))
   const paintNotice = h('div', { class: 'terrain-status', 'data-kind': 'error' })
   const paintBox = h('div', { class: 'terrain-group' }, picker.chosen, replaceRow)
   const lightBox = createLightBox(
@@ -382,6 +407,7 @@ export function createTerrainPanel(
     slider,
     actions.time ?? { get: () => editor.timeOfDay, set: (m) => (editor.timeOfDay = m) }
   )
+  const skyBox = createSkyBox(editor)
   const boxes = createToolBoxes(editor, (text, kind) => setStatus(text, kind), slider)
 
   const hardness = slider(
@@ -836,8 +862,10 @@ export function createTerrainPanel(
     shadowBox,
     waterBox,
     boxes.waterSlope,
+    effectBox.el,
     objectBox.el,
     lightBox.el,
+    skyBox.el,
     paintNotice,
     status
   )
@@ -847,8 +875,11 @@ export function createTerrainPanel(
     picker.browser,
     areaBrowser,
     boxes.textures,
+    effectBox.browser,
+    effectBox.tile,
     objectBox.browser,
     lightBox.colours,
+    skyBox.browser,
     boxes.heights,
     boxes.chunks,
     boxes.water
@@ -874,7 +905,11 @@ export function createTerrainPanel(
     }
     if (hint.dataset.tool !== current.id) {
       hint.dataset.tool = current.id
-      const brush: [string, string][] = editor.brushTool ? [['Wheel', 'Brush size (Shift: strength) · [ ] too']] : []
+      const brush: [string, string][] = !editor.brushTool
+        ? []
+        : editor.tool === 'effects'
+          ? [['Wheel', 'Brush size · [ ] too']]
+          : [['Wheel', 'Brush size (Shift: strength) · [ ] too']]
       hint.replaceChildren(
         ...[...current.hint, ...brush].flatMap(([key, text]) => [h('dt', {}, key), h('dd', {}, text)])
       )
@@ -899,7 +934,10 @@ export function createTerrainPanel(
       replace.checked = editor.paintReplace
       paintNotice.textContent = editor.paintNotice
       paintNotice.hidden = !editor.paintNotice
-    }
+    } else paintNotice.hidden = true
+    const growing = editor.tool === 'effects'
+    effectBox.el.hidden = effectBox.browser.hidden = effectBox.tile.hidden = !growing
+    if (growing) effectBox.refresh()
     shadeBox.hidden = editor.tool !== 'shade'
     shadowBox.hidden = editor.tool !== 'shadow'
     waterBox.hidden = editor.tool !== 'water'
@@ -912,7 +950,9 @@ export function createTerrainPanel(
     flattenDirection.hidden = editor.flattenAngle === 0
     boxes.refresh()
     objectBox.el.hidden = editor.tool !== 'objects'
-    brushBox.hidden = editor.tool === 'objects' || editor.tool === 'light'
+    brushBox.hidden = !editor.brushTool
+    skyBox.el.hidden = skyBox.browser.hidden = editor.tool !== 'sky'
+    if (editor.tool === 'sky') skyBox.refresh()
     lightBox.el.hidden = editor.tool !== 'light'
     lightBox.colours.hidden = editor.tool !== 'light'
     objectBox.browser.hidden = editor.tool !== 'objects'
@@ -946,6 +986,7 @@ export function createTerrainPanel(
     hardness.hidden = falloffRow.hidden || editor.tool === 'copy'
     if (editor.tool === 'select') speed.hidden = falloffRow.hidden = hardness.hidden = true
     if (editor.tool === 'copy') speed.hidden = true
+    if (growing) speed.hidden = falloffRow.hidden = hardness.hidden = true
     areaBrowser.hidden = editor.tool !== 'area'
     if (editor.tool === 'area') {
       drawAreas()

@@ -31,6 +31,8 @@ export interface MapListItem {
   directory: string
   /** 0 world, 1 dungeon, 2 raid, 3 battleground, 4 arena. */
   instanceType: number
+  /** The Maps export folder has files of it: a map made here, or one edited. */
+  exported: boolean
 }
 
 /** Lighting at one time of day, from a LightParams record's bands (see LightParamsData). RGB 0–1. */
@@ -271,6 +273,13 @@ export interface TerrainTile {
   /** The layers' MCLY flags (animation, overbright…) and effect ids, same indices. */
   layerFlags: Uint32Array
   layerEffects: Uint32Array
+  /**
+   * Which layer's ground effect grows in each cell (MCNK 0x40, 2 bits a cell in the file): 64 per chunk, 8 × 8 cells
+   * row by row along the ADT's Y (index chunk * 64 + row * 8 + column).
+   */
+  effectCells: Uint8Array
+  /** 1 in the cells where nothing grows whatever their layer (MCNK 0x50, a bit a cell); same indices. */
+  noEffect: Uint8Array
   /** The triangles (see buildTerrainIndices): none in holes. */
   indices: Uint32Array
   /** MCNK holes per chunk: bit (row * 4 + column) cuts the 2 × 2 cells of that part of the chunk (16 parts). */
@@ -295,6 +304,22 @@ export interface TerrainTile {
   chunkFlags: Uint32Array
   /** The placements as the file has them (`doodads` and `wmos` above are made from these). */
   objects: AdtObjects
+}
+
+/**
+ * A ground effect (GroundEffectTexture.dbc): the grass, flowers and stones the client scatters over the terrain cells
+ * that name it. Rows that scatter exactly the same are one entry.
+ */
+export interface GroundEffect {
+  /** The lowest id of its rows (what edit mode paints with). */
+  id: number
+  /** Every row that is this effect, `id` first. */
+  ids: number[]
+  /** Its models (World\\NoDXT\\Detail\\….m2) and how often each is picked against the others. */
+  doodads: { path: string; weight: number }[]
+  density: number
+  /** The terrain type whose footstep sounds it has (GroundEffectTexture's sound field). */
+  sound: number
 }
 
 /** A WMO for the world view: merged geometry plus every doodad set. */

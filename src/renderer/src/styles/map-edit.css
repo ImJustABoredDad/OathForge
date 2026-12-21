@@ -585,6 +585,12 @@
   pointer-events: none;
 }
 
+/* A sky's picture is a wide one. */
+.map-thumb-host.wide {
+  width: 336px;
+  height: 112px;
+}
+
 .map-thumb-host .model-view {
   width: 100%;
   height: 100%;

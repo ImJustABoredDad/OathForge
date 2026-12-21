@@ -15,5 +15,6 @@
 @import './map-info.css';
 @import './map-edit.css';
 @import './terrain-edit.css';
+@import './maps.css';
 @import './plugins.css';
 @import '../core-plugins/smart-ai/style.css';

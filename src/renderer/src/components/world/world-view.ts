@@ -36,6 +36,7 @@ import {
   type MapObjects,
   type GameEvent,
   type LightBand,
+  type LightParamsData,
   type MapLight,
   type TerrainTile,
   type WaypointPath,
@@ -57,6 +58,8 @@ import {
 } from './lighting'
 import { createModelMaterial, ModelTextures } from './materials'
 import { ModelTextureArrays } from './texture-arrays'
+import { GROUND_EFFECT_REACH, GroundEffectLayer } from './ground-effects'
+import { cellEffect } from './terrain-paint'
 import { DoodadLayer, ModelAssets, WmoLayer, type ModelAsset, type ViewCone } from './models'
 import { RequestQueue } from './queue'
 import { TerrainMesh, TerrainTextures, terrainHeight } from './terrain'
@@ -70,6 +73,11 @@ import { NavmeshLayer } from './navmesh'
 
 /** Creatures are drawn out to this far (yards) at most: beyond it they are too small to make out. */
 const CREATURE_REACH = 300
+/** How far ground effects are drawn while edit mode's tool for them is picked (more than in the game: it works from above). */
+const TOOL_EFFECT_REACH = 140
+/** Over the cells the picked ground effect grows in, and the ones another does (RGBA). */
+const EFFECT_TINT: [number, number, number, number] = [110, 200, 120, 95]
+const OTHER_EFFECT_TINT: [number, number, number, number] = [110, 150, 200, 60]
 /**
  * How far a creature or game object a yard across is drawn; bigger ones farther (see models.ts,
  * doodadReach). The server shows units within 100 yards on continents (Visibility.Distance.Continents),
@@ -190,6 +198,8 @@ export interface WorldViewOptions {
   /** Each area id's colour over its chunks, and impassable chunks in red (edit mode's tools show theirs anyway). */
   showAreas: boolean
   showImpass: boolean
+  /** The ground effects near the camera (grass, flowers, stones; edit mode's tool for them shows them anyway). */
+  showGroundEffects: boolean
   /** The phases shown (a phaseMask): only spawns in one of them are drawn. 1 = phase 1; ALL_PHASES = every spawn. */
   phaseMask: number
   /**
@@ -438,6 +448,9 @@ export class WorldView {
   private readonly doodads: DoodadLayer
   private readonly creatures: DoodadLayer
   private readonly gameObjects: DoodadLayer
+  /** The ground effects near the camera: their models, and what grows where. */
+  private readonly clutter: DoodadLayer
+  private readonly groundEffects: GroundEffectLayer
   private readonly movers: MoverLayer
   private readonly selectRing = makeRing(RING_COLORS.neutral, 1)
   private readonly hoverRing = makeRing(0xffffff, 0.45)
@@ -510,6 +523,7 @@ export class WorldView {
     showSlopes: false,
     showAreas: false,
     showImpass: false,
+    showGroundEffects: false,
     phaseMask: 1,
     gameEvents: true
   }
@@ -547,6 +561,18 @@ export class WorldView {
     this.doodads = new DoodadLayer(this.assets, this.view, () => this.invalidate())
     this.creatures = new DoodadLayer(this.assets, this.view, () => this.invalidate(), CREATURE_NEAR)
     this.gameObjects = new DoodadLayer(this.assets, this.view, () => this.invalidate(), OBJECT_NEAR)
+    this.clutter = new DoodadLayer(this.assets, this.view, () => this.invalidate(), GROUND_EFFECT_REACH)
+    this.clutter.root.name = 'ground effects'
+    this.clutter.root.visible = false
+    this.groundEffects = new GroundEffectLayer(
+      this.clutter,
+      (x, y) => this.terrainOf(x, y)?.tile,
+      () => this.invalidate(),
+      () => {
+        // Which cells grow something is known now.
+        if (this.areaTint === 'effects') for (const mesh of this.terrainTiles()) this.tintTile(mesh)
+      }
+    )
     this.creatures.root.name = 'creatures'
     this.gameObjects.root.name = 'game objects'
     const serverGround = this.serverGround
@@ -591,6 +617,7 @@ export class WorldView {
       this.doodads.root,
       this.creatures.root,
       this.gameObjects.root,
+      this.clutter.root,
       this.movers.root,
       this.selectRing,
       this.hoverRing,
@@ -606,6 +633,7 @@ export class WorldView {
       this.doodads.root,
       this.creatures.root,
       this.gameObjects.root,
+      this.clutter.root,
       this.movers.root
     ]) {
       o.matrixAutoUpdate = false
@@ -747,6 +775,7 @@ export class WorldView {
     this.terrainGroup.visible = this.options.showTerrain
     for (const t of this.terrainTiles()) t.setWireframe(this.options.wireframe)
     this.applyChunkTint()
+    this.applyGroundEffects()
     if (this.options.showPaths !== !!this.allPaths) this.rebuildPaths()
     this.lastLabelPick = 0
     this.pointerDirty = true
@@ -846,6 +875,7 @@ export class WorldView {
     this.builds = []
     this.wmos.clear()
     this.doodads.clear()
+    this.groundEffects.clear()
     this.selectObject(null)
     this.setHovered(null, 0, 0)
     this.movers.clear()
@@ -1777,6 +1807,7 @@ export class WorldView {
     if (this.options.wireframe) tile.terrain.setWireframe(true)
     if (this.areaTint) this.tintTile(tile.terrain)
     this.terrainGroup.add(tile.terrain.mesh)
+    this.groundEffects.refresh()
     if (data.liquid) {
       const at = new Matrix4().makeTranslation(data.origin[0], 0, data.origin[2])
       tile.water = createLiquidMeshes(data.liquid, at, (type) => this.liquid.forType(type))
@@ -1795,6 +1826,7 @@ export class WorldView {
   private unloadTile(tile: TileState): void {
     tile.cancelled = true
     if (tile.terrain) {
+      this.groundEffects.refresh()
       this.terrainGroup.remove(tile.terrain.mesh)
       tile.terrain.dispose()
       this.terrainTextures.release(tile.textures)
@@ -1939,21 +1971,29 @@ export class WorldView {
 
   /**
    * The light editor's preview: the map's local lights and global light as given, with these LightParams' colour
-   * bands (an empty band keeps the one the map had). Nothing is saved.
+   * bands (an empty band keeps the one the map had) and sky models (null: none). `sets`: LightParams the map didn't
+   * come with, for the copies made from them. Nothing is saved.
    */
   previewLights(
     lights: MapLight[],
     globalLight: number,
     bands: Record<number, LightBand[]>,
-    copies: Record<number, number> = {}
+    copies: Record<number, number> = {},
+    skies: Record<number, string | null> = {},
+    sets: Record<number, LightParamsData> = {}
   ): void {
     const map = this.map
     if (!map) return
     for (const [key, list] of Object.entries(bands)) {
       const id = Number(key)
       // A new set copied from another takes that one's water and sky until it is saved.
-      const base = map.lightParams[id] ?? map.lightParams[copies[id] ?? 0] ?? map.lightParams[0]!
-      map.lightParams[id] = { ...base, bands: base.bands.map((b, i) => (list[i]?.times.length ? list[i]! : b)) }
+      const from = copies[id] ?? id
+      const base = map.lightParams[from] ?? sets[from] ?? map.lightParams[id] ?? map.lightParams[0]!
+      map.lightParams[id] = {
+        ...base,
+        bands: base.bands.map((b, i) => (list[i]?.times.length ? list[i]! : b)),
+        skybox: id in skies ? skies[id]! : base.skybox
+      }
     }
     map.lights = lights
     map.globalLight = map.lightParams[globalLight] ? globalLight : map.globalLight
@@ -2322,6 +2362,7 @@ export class WorldView {
       this.sky.mesh,
       this.creatures.root,
       this.gameObjects.root,
+      this.clutter.root,
       this.movers.root,
       this.navmesh.root,
       this.overlay,
@@ -2386,8 +2427,10 @@ export class WorldView {
   }
 
   /** The chunk colours shown: the edit tool's (area or impass), else the Areas or Impassable layer's. */
-  private areaTint: 'area' | 'impass' | null = null
-  private toolTint: 'area' | 'impass' | null = null
+  private areaTint: 'area' | 'impass' | 'effects' | null = null
+  private toolTint: 'area' | 'impass' | 'effects' | null = null
+  /** The ground effect ids setChunkTint('effects') shows in green (the picked effect's). */
+  private tintedEffects: ReadonlySet<number> = new Set()
 
   /** Shows (or hides) a colour per area id over every chunk of the terrain: edit mode's area tool. */
   setAreaTint(on: boolean): void {
@@ -2395,12 +2438,45 @@ export class WorldView {
   }
 
   /**
-   * Lays a colour over every chunk of the terrain: one per area id ('area'), red over impassable chunks ('impass'),
-   * or none (null).
+   * Lays a colour over the terrain: one per area id ('area'), red over impassable chunks ('impass'), over the cells
+   * ground effects grow in ('effects': green where one of `effects` grows, blue where another does), or none (null).
    */
-  setChunkTint(mode: 'area' | 'impass' | null): void {
+  setChunkTint(mode: 'area' | 'impass' | 'effects' | null, effects: Iterable<number> = []): void {
     this.toolTint = mode
+    if (mode === 'effects') {
+      const next = new Set(effects)
+      const same = next.size === this.tintedEffects.size && [...next].every((id) => this.tintedEffects.has(id))
+      if (!same) this.areaTint = null
+      this.tintedEffects = next
+    }
     this.applyChunkTint()
+  }
+
+  /** Edit mode's ground effect tool is picked: they show whatever the layer says. */
+  private toolEffects = false
+
+  /** Shows the ground effects near the camera while edit mode's tool for them is picked. */
+  showToolEffects(on: boolean): void {
+    this.toolEffects = on
+    this.applyGroundEffects()
+  }
+
+  private applyGroundEffects(): void {
+    this.groundEffects.reach = this.toolEffects ? TOOL_EFFECT_REACH : GROUND_EFFECT_REACH
+    this.groundEffects.setShown((this.options.showGroundEffects || this.toolEffects) && this.options.showTerrain)
+    this.invalidate()
+  }
+
+  /** The terrain changed (layers, cells, heights, holes): the ground effects near the camera are grown again where it did. */
+  refreshGroundEffects(): void {
+    this.groundEffects.refresh()
+  }
+
+  /** The ground effect ids the layers of the tiles on screen have. */
+  groundEffectIds(): Set<number> {
+    const out = new Set<number>()
+    for (const { tile } of this.terrainTiles()) for (const id of tile.layerEffects) if (id) out.add(id)
+    return out
   }
 
   private applyChunkTint(): void {
@@ -2424,6 +2500,17 @@ export class WorldView {
   }
 
   private tintTile(mesh: TerrainMesh): void {
+    if (this.areaTint === 'effects') {
+      mesh.setCellTint((chunk, cell) => {
+        const id = cellEffect(mesh.tile, chunk, cell)
+        return !id || !this.groundEffects.scatters(id)
+          ? null
+          : this.tintedEffects.has(id)
+            ? EFFECT_TINT
+            : OTHER_EFFECT_TINT
+      })
+      return
+    }
     if (this.areaTint === 'impass') {
       const flags = mesh.tile.chunkFlags
       mesh.setTint((chunk) => ((flags[chunk] ?? 0) & 0x2 ? [230, 40, 40] : null))
@@ -2486,6 +2573,8 @@ export class WorldView {
     this.creatures.update(this.camera.position, Math.min(this.options.viewDistance, CREATURE_REACH), this.cone)
     this.gameObjects.update(this.camera.position, this.options.viewDistance, this.cone)
     this.wmos.update(modelReach)
+    this.groundEffects.update(this.camera.position)
+    this.clutter.update(this.camera.position, this.groundEffects.reach, this.cone)
     this.updateLighting()
     this.navmesh.update(this.camera.position, this.options.showNavmesh)
     // Every layer animates (each within its own budget); a moving one redraws the view.

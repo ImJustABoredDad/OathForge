@@ -11,8 +11,11 @@ import { BUILT_IN_QUERIES, BUILT_IN_SET } from './queries/trinitycore-335'
 export const DEFAULT_SET_ID = BUILT_IN_SET.id
 export const DEFAULT_SET_NAME = BUILT_IN_SET.name
 
-/** Every folder of the queries folder: the app, then each core plugin. */
-export const QUERY_OWNERS: string[] = [APP_QUERY_OWNER, ...Object.keys(CORE_PLUGIN_META)]
+/** Every folder of the queries folder: the app, then each core plugin that runs SQL. */
+export const QUERY_OWNERS: string[] = [
+  APP_QUERY_OWNER,
+  ...Object.keys(CORE_PLUGIN_META).filter((id) => CORE_PLUGIN_META[id]!.prefixes.length)
+]
 
 /** Whether the statement is one of the app's own (the connection test, name lookups, schema read, recorder). */
 export function isAppStatement(name: string): boolean {

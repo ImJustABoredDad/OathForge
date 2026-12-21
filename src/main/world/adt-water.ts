@@ -1,5 +1,5 @@
 import type { ChunkLiquid } from '@shared/world'
-import { vertexDataSize } from '@shared/liquid'
+import { vertexDataSize, withHeights } from '@shared/liquid'
 import { AdtWriteError } from './adt-write-error'
 
 /**
@@ -27,7 +27,8 @@ export function writeWater(water: readonly (ChunkLiquid | null)[], label: string
     headers.writeUInt32LE(headers.length + layer * 24, index * 12)
     headers.writeUInt32LE(chunk.layers.length, index * 12 + 4)
     if (chunk.attributes) headers.writeUInt32LE(put(chunk.attributes.subarray(0, 16)), index * 12 + 8)
-    for (const l of chunk.layers) {
+    for (const stored of chunk.layers) {
+      const l = withHeights(stored)
       if (!l.width || !l.height || l.x + l.width > 8 || l.y + l.height > 8)
         throw new AdtWriteError(`${label}: chunk ${index} has a liquid outside the chunk.`)
       const o = layer++ * 24

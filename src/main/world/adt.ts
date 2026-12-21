@@ -68,6 +68,8 @@ export function readAdt(data: Buffer, x: number, y: number, options: AdtOptions)
   const chunkLayers = new Uint8Array(256 * 4).fill(255)
   const layerFlags = new Uint32Array(256 * 4)
   const layerEffects = new Uint32Array(256 * 4)
+  const effectCells = new Uint8Array(256 * 64)
+  const noEffect = new Uint8Array(256 * 64)
   const heights = new Float32Array(vertexCount)
   const alpha = new Uint8Array(ALPHA_ATLAS_SIZE * ALPHA_ATLAS_SIZE * 4)
   const areaIds = new Uint32Array(256)
@@ -97,6 +99,15 @@ export function readAdt(data: Buffer, x: number, y: number, options: AdtOptions)
     holeBits[chunk] = data.readUInt16LE(h + 0x3c)
     areaIds[chunk] = data.readUInt32LE(h + 0x34)
     chunkFlags[chunk] = flags
+    // Ground effects: the layer whose effect grows in each cell (2 bits) and the cells where none does (1 bit).
+    for (let row = 0; row < 8; row++) {
+      const layerBits = data.readUInt16LE(h + 0x40 + row * 2)
+      const offBits = data[h + 0x50 + row]!
+      for (let col = 0; col < 8; col++) {
+        effectCells[chunk * 64 + row * 8 + col] = (layerBits >> (col * 2)) & 3
+        noEffect[chunk * 64 + row * 8 + col] = (offBits >> col) & 1
+      }
+    }
     // Position: (world X, world Y, height) → render (−Y, height, −X).
     const cx = -data.readFloatLE(h + 0x6c) // world Y
     const cz = -data.readFloatLE(h + 0x68)
@@ -209,6 +220,8 @@ export function readAdt(data: Buffer, x: number, y: number, options: AdtOptions)
     chunkLayers,
     layerFlags,
     layerEffects,
+    effectCells,
+    noEffect,
     indices: buildTerrainIndices(holeBits),
     holes: holeBits,
     alpha,

@@ -4,6 +4,7 @@ import {
   faCrown,
   faDragon,
   faDungeon,
+  faEarthEurope,
   faEye,
   faHammer,
   faMap,
@@ -24,6 +25,7 @@ import { renderGameObjects } from '../pages/gameobjects/index'
 import { renderItems } from '../pages/items'
 import { renderLoot } from '../pages/loot'
 import { renderMap } from '../pages/map/index'
+import { renderMaps } from '../pages/maps/index'
 import { renderOther } from '../pages/other/index'
 import { renderProfessions } from '../pages/professions/index'
 import { renderQuests } from '../pages/quests/index'
@@ -60,33 +62,49 @@ const PLUGINS: Omit<CorePlugin, 'name'>[] = [
     id: 'editor',
     description:
       'The 3D map editor: terrain, models, water and lights from the client files, with the creatures and game objects of the world database placed, moved and given waypoint paths. Turn it off to build your own editor with a plugin.',
-    pages: [{ id: 'map', title: 'Editor', icon: faMap, render: renderMap, group: 'Tools' }],
+    pages: [{ id: 'map', title: 'Editor', icon: faMap, render: renderMap, group: 'Tools' }]
   },
   {
     id: 'dbc',
     description:
       'Imports the client’s DBC files into MySQL and exports them back, and fixes the red “?” icon of custom items.',
-    pages: [{ id: 'dbc', title: 'DBC', icon: faTable, render: renderDbc, group: 'Client' }],
+    pages: [{ id: 'dbc', title: 'DBC', icon: faTable, render: renderDbc, group: 'Client' }]
   },
   {
     id: 'spells',
     description: 'Edits Spell.dbc through its table in the DBC database.',
-    pages: [{ id: 'spells', title: 'Spells', icon: faWandMagicSparkles, render: renderSpells, group: 'Client' }],
+    pages: [{ id: 'spells', title: 'Spells', icon: faWandMagicSparkles, render: renderSpells, group: 'Client' }]
   },
   {
     id: 'skills',
-    description: 'Edits skills, their abilities (recipes) and who can learn them: SkillLine, SkillLineAbility and SkillRaceClassInfo.',
-    pages: [{ id: 'professions', title: 'Skills', icon: faHammer, render: renderProfessions, group: 'Client' }],
+    description:
+      'Edits skills, their abilities (recipes) and who can learn them: SkillLine, SkillLineAbility and SkillRaceClassInfo.',
+    pages: [{ id: 'professions', title: 'Skills', icon: faHammer, render: renderProfessions, group: 'Client' }]
   },
   {
     id: 'titles',
     description: 'Edits CharTitles.dbc through its table in the DBC database.',
-    pages: [{ id: 'titles', title: 'Titles', icon: faCrown, render: renderTitles, group: 'Client' }],
+    pages: [{ id: 'titles', title: 'Titles', icon: faCrown, render: renderTitles, group: 'Client' }]
+  },
+  {
+    id: 'maps',
+    description:
+      'Lists every map of the client and makes new ones: flat terrain with a ground texture, or a single building. Writes to the export folders.',
+    pages: [{ id: 'maps', title: 'Maps', icon: faEarthEurope, render: renderMaps, group: 'Client' }]
   },
   {
     id: 'client-noteworthy',
-    description: 'Edits ItemSet.dbc (set pieces and bonuses) and ItemExtendedCost.dbc (vendor prices) through their tables in the DBC database.',
-    pages: [{ id: 'client-noteworthy', title: 'Noteworthy', icon: faBookmark, render: renderClientNoteworthy, group: 'Client' }],
+    description:
+      'Edits ItemSet.dbc (set pieces and bonuses) and ItemExtendedCost.dbc (vendor prices) through their tables in the DBC database.',
+    pages: [
+      {
+        id: 'client-noteworthy',
+        title: 'Noteworthy',
+        icon: faBookmark,
+        render: renderClientNoteworthy,
+        group: 'Client'
+      }
+    ]
   },
   {
     id: 'creatures',
@@ -97,23 +115,24 @@ const PLUGINS: Omit<CorePlugin, 'name'>[] = [
   {
     id: 'gameobjects',
     description: 'Edits gameobject_template and gameobject_template_addon.',
-    pages: [{ id: 'gameobjects', title: 'Game Objects', icon: faDungeon, render: renderGameObjects, group: 'Database' }],
+    pages: [{ id: 'gameobjects', title: 'Game Objects', icon: faDungeon, render: renderGameObjects, group: 'Database' }]
   },
   {
     id: 'smart-ai',
-    description: 'Edits and checks SmartAI scripts (smart_scripts) of creatures, game objects, area triggers and timed action lists.',
+    description:
+      'Edits and checks SmartAI scripts (smart_scripts) of creatures, game objects, area triggers and timed action lists.',
     pages: [{ id: 'smart-ai.scripts', title: 'Smart AI', icon: faBolt, render: renderSmartAi, group: 'Database' }],
-    activate: activateSmartAi,
+    activate: activateSmartAi
   },
   {
     id: 'loot',
     description: 'Edits the twelve *_loot_template tables.',
-    pages: [{ id: 'loot', title: 'Loot', icon: faSackDollar, render: renderLoot, group: 'Database' }],
+    pages: [{ id: 'loot', title: 'Loot', icon: faSackDollar, render: renderLoot, group: 'Database' }]
   },
   {
     id: 'quests',
     description: 'Edits a quest and every table around it in one transaction.',
-    pages: [{ id: 'quests', title: 'Quests', icon: faScroll, render: renderQuests, group: 'Database' }],
+    pages: [{ id: 'quests', title: 'Quests', icon: faScroll, render: renderQuests, group: 'Database' }]
   },
   {
     id: 'items',
@@ -124,12 +143,12 @@ const PLUGINS: Omit<CorePlugin, 'name'>[] = [
   {
     id: 'noteworthy',
     description: 'Tables that need no page of their own: NPC text and vendors.',
-    pages: [{ id: 'other', title: 'Noteworthy', icon: faBookmark, render: renderOther, group: 'Database' }],
+    pages: [{ id: 'other', title: 'Noteworthy', icon: faBookmark, render: renderOther, group: 'Database' }]
   },
   {
     id: 'display-ids',
     description: 'Preview creatures, items, armor sets, game objects and spell visuals, and copy their display IDs.',
-    pages: [{ id: 'displays', title: 'Viewer', icon: faEye, render: renderDisplays, group: 'Tools' }],
+    pages: [{ id: 'displays', title: 'Viewer', icon: faEye, render: renderDisplays, group: 'Tools' }]
   }
 ]
 

@@ -13,8 +13,10 @@ export const LAYER_USE_ALPHA = 0x100
 export const LAYER_ALPHA_COMPRESSED = 0x200
 /** MCNK flag: the last row and column of a 4-bit alpha map are stored, not copied from the row and column before. */
 const DO_NOT_FIX_ALPHA = 0x8000
-/** MCNK header: the "really low quality texture map" (2 bits per cell of an 8 × 8 grid: the layer on top). */
+/** MCNK header: the layer whose ground effect grows in each cell of an 8 × 8 grid (2 bits a cell). */
 const LOW_QUALITY_MAP = 0x40
+/** MCNK header: the cells where no ground effect grows (a bit a cell, a byte a row). */
+const NO_EFFECT_MAP = 0x50
 
 /**
  * How the alpha maps are stored. The tile's own way is kept so the client is never given a kind of map it hasn't
@@ -47,7 +49,9 @@ export function textureChanges(
         // before) unless the chunk says not to: painted maps keep every pixel they have.
         if (format === 'packed') header.writeUInt32LE((header.readUInt32LE(0) | DO_NOT_FIX_ALPHA) >>> 0, 0)
         header.writeUInt32LE(mcal.length, 0x28) // sizeAlpha counts the chunk's own header
-        lowQualityMap(header, edit)
+        if (edit.cells) cellMap(header, edit.cells, n)
+        else lowQualityMap(header, edit)
+        if (edit.noEffect) noEffectMap(header, edit.noEffect)
       }
     })
   }
@@ -132,7 +136,27 @@ export function compressAlpha(map: Uint8Array): Buffer {
   return Buffer.from(out)
 }
 
-/** Which layer is on top in each of the 8 × 8 cells of the chunk (the client draws far chunks from this). */
+/** The cells' ground effect layers as given (a cell of a layer the chunk hasn't got takes the base layer's). */
+function cellMap(header: Buffer, cells: Uint8Array, n: number): void {
+  for (let row = 0; row < 8; row++) {
+    let bits = 0
+    for (let col = 0; col < 8; col++) {
+      const layer = cells[row * 8 + col] ?? 0
+      bits |= (layer < n ? layer : 0) << (col * 2)
+    }
+    header.writeUInt16LE(bits, LOW_QUALITY_MAP + row * 2)
+  }
+}
+
+function noEffectMap(header: Buffer, off: Uint8Array): void {
+  for (let row = 0; row < 8; row++) {
+    let bits = 0
+    for (let col = 0; col < 8; col++) if (off[row * 8 + col]) bits |= 1 << col
+    header.writeUInt8(bits, NO_EFFECT_MAP + row)
+  }
+}
+
+/** Which layer is on top in each of the 8 × 8 cells of the chunk (its ground effect is the one that grows there). */
 function lowQualityMap(header: Buffer, edit: ChunkTextureEdit): void {
   const n = edit.textures.length
   for (let row = 0; row < 8; row++) {

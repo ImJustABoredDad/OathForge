@@ -19,6 +19,9 @@ export interface PaintTile {
   chunkLayers: Uint8Array
   layerFlags: Uint32Array
   layerEffects: Uint32Array
+  /** Per chunk 8 × 8 cells (chunk * 64 + row * 8 + column): the layer whose ground effect grows there, and 1 where none does. */
+  effectCells: Uint8Array
+  noEffect: Uint8Array
   /** 1024 × 1024 RGBA: layers 1–3 of every chunk in R, G and B (a chunk's 64 × 64 block), shadows in A. */
   alpha: Uint8Array
 }
@@ -29,6 +32,9 @@ export interface ChunkLayers {
   flags: Uint32Array
   effects: Uint32Array
   alpha: Uint8Array
+  /** The 8 × 8 cells' ground effect layers, and the ones where nothing grows. */
+  cells: Uint8Array
+  noEffect: Uint8Array
 }
 
 export interface PaintEdit {
@@ -45,6 +51,24 @@ export interface PaintStroke {
   full: Set<number>
   /** Chunks that gave up their faintest texture to make room for the new one. */
   replaced: Set<number>
+  /** The stroke paints ground effects: its cells stay as painted (a texture stroke works them out again). */
+  effects?: boolean
+}
+
+export interface EffectBrush {
+  /** Yards; the cell under the cursor is always painted. */
+  radius: number
+  /** Every id of the effect (rows that scatter the same): a layer with any of them is used as it is. */
+  same?: readonly number[]
+  /**
+   * What an effect id scatters, as one id for all that scatter the same and 0 for the ones that scatter nothing (most
+   * rows of GroundEffectTexture.dbc). A full chunk can give up such a layer's effect. Left out: every id is its own.
+   */
+  scatters?: (id: number) => number
+  /** A chunk that grows four others gives up the one fewest cells grow: those cells grow its commonest one instead. */
+  replaceRarest?: boolean
+  /** Only the cells where this texture shows most. */
+  onlyTexture?: string | null
 }
 
 export interface PaintBrush {
@@ -67,6 +91,12 @@ export const LAYER_ANIMATION_MASK = 0x7f
 
 const NONE = 255
 const PIXELS = 64 * 64
+/** A cell that has to be worked out again: its layer was taken off the chunk. */
+const LOST = 255
+/** An MCLY effect id that means none (0 does too). */
+const NO_EFFECT_ID = 0xffffffff
+/** One ground effect cell's side. */
+const CELL_SIZE = CHUNK_SIZE / 8
 /** A full chunk gives up its least shown texture for a new one when that texture covers at most this much of it. */
 const REPLACEABLE = 0.1
 
@@ -181,6 +211,155 @@ export class TexturePainter {
     return touched
   }
 
+  // ── Ground effects (the grass, flowers and stones the client scatters) ──
+
+  /** The ground effect that grows at a render position (its GroundEffectTexture id; 0: none). */
+  effectAt(x: number, z: number): number {
+    const at = this.locate(x, z)
+    if (!at) return 0
+    const col = Math.floor((x + ZEROPOINT) / CELL_SIZE) & 7
+    const row = Math.floor((z + ZEROPOINT) / CELL_SIZE) & 7
+    return cellEffect(at.tile, at.chunk, row * 8 + col)
+  }
+
+  /**
+   * Makes a ground effect grow in the cells under the brush, or (effect null) nothing. A cell can only grow the
+   * effect of one of its chunk's texture layers, so the chunk needs a layer with the effect: one that has it already,
+   * one no other cell grows from, or else a layer nobody can see is added for it. What grows in the other cells never
+   * changes (their footstep sounds can: a full chunk may give up the id of an effect that only has those). Chunks with four layers that all grow something else are counted in `stroke.full` and left alone
+   * (or, with `replaceRarest`, give up their rarest one and are counted in `stroke.replaced`).
+   * Returns the tiles that changed.
+   */
+  paintEffect(stroke: PaintStroke, x: number, z: number, brush: EffectBrush, effect: number | null): Set<PaintTile> {
+    const touched = new Set<PaintTile>()
+    const gx = (x + ZEROPOINT) / CHUNK_SIZE
+    const gz = (z + ZEROPOINT) / CHUNK_SIZE
+    const reach = brush.radius / CHUNK_SIZE
+    for (let row = Math.floor(gz - reach); row <= Math.floor(gz + reach); row++)
+      for (let col = Math.floor(gx - reach); col <= Math.floor(gx + reach); col++) {
+        const tile = this.tileAt(col >> 4, row >> 4)
+        if (!tile) continue
+        const cells: number[] = []
+        for (let c = 0; c < 64; c++) {
+          const dx = (col + ((c & 7) + 0.5) / 8 - gx) * CHUNK_SIZE
+          const dz = (row + ((c >> 3) + 0.5) / 8 - gz) * CHUNK_SIZE
+          const under = Math.abs(dx) <= CELL_SIZE / 2 && Math.abs(dz) <= CELL_SIZE / 2
+          if (under || Math.hypot(dx, dz) <= brush.radius) cells.push(c)
+        }
+        const chunk = (row & 15) * 16 + (col & 15)
+        if (cells.length && this.paintCells(stroke, tile, chunk, cells, effect, brush)) touched.add(tile)
+      }
+    return touched
+  }
+
+  /** The same for every cell of a tile (or those where `onlyTexture` shows most). True when something changed. */
+  fillEffect(
+    stroke: PaintStroke,
+    tile: PaintTile,
+    effect: number | null,
+    brush: Omit<EffectBrush, 'radius'> = {}
+  ): boolean {
+    const every = Array.from({ length: 64 }, (_, c) => c)
+    let changed = false
+    for (let chunk = 0; chunk < 256; chunk++)
+      if (this.paintCells(stroke, tile, chunk, every, effect, brush)) changed = true
+    return changed
+  }
+
+  private paintCells(
+    stroke: PaintStroke,
+    tile: PaintTile,
+    chunk: number,
+    wanted: number[],
+    effect: number | null,
+    brush: Omit<EffectBrush, 'radius'>
+  ): boolean {
+    stroke.effects = true
+    const ids = layerIds(tile, chunk)
+    if (!ids.length) return false
+    const same = new Set([...(brush.same ?? []), ...(effect === null ? [] : [effect])])
+    let cells = wanted.filter((c) =>
+      effect === null ? !tile.noEffect[chunk * 64 + c] : !same.has(cellEffect(tile, chunk, c))
+    )
+    if (!cells.length) return false
+    if (brush.onlyTexture) {
+      const texture = brush.onlyTexture.toLowerCase()
+      const shown = shownLayers(ids.length, (l, p) => tile.alpha[atlasIndex(chunk, l, p)]!)
+      cells = cells.filter((c) => tile.textures[ids[shown[c]!]!]?.toLowerCase() === texture)
+      if (!cells.length) return false
+    }
+    const key = (tile.y * 64 + tile.x) * 256 + chunk
+    if (effect === null) {
+      this.remember(stroke, tile, chunk)
+      for (const c of cells) tile.noEffect[chunk * 64 + c] = 1
+      return true
+    }
+    const under = new Set(cells)
+    const effectOf = (l: number): number => tile.layerEffects[chunk * 4 + l]!
+    // The cells outside the brush that name a layer and aren't cleared: they keep what they grow.
+    const others = ids.map(() => [] as number[])
+    for (let c = 0; c < 64; c++)
+      if (!under.has(c) && !tile.noEffect[chunk * 64 + c]) others[tile.effectCells[chunk * 64 + c]!]?.push(c)
+    let layer = ids.findIndex((_, l) => same.has(effectOf(l)))
+    const free = (l: number): boolean => !others[l]!.length
+    if (layer < 0) layer = ids.findIndex((_, l) => free(l) && isNone(effectOf(l)))
+    if (layer < 0) layer = ids.findIndex((_, l) => free(l))
+    // A layer without an effect can have this one when the other cells of it are marked as growing nothing.
+    if (layer < 0) layer = ids.findIndex((_, l) => isNone(effectOf(l)))
+    const add = layer < 0
+    const kind = (l: number): number => {
+      const id = effectOf(l)
+      return isNone(id) ? 0 : (brush.scatters?.(id) ?? id)
+    }
+    let merge = false
+    const replacedCells: [cell: number, layer: number][] = []
+    if (add && ids.length >= 4) {
+      // A layer whose effect scatters nothing, the one fewest cells name.
+      for (let l = 0; l < ids.length; l++)
+        if (!kind(l) && (layer < 0 || others[l]!.length < others[layer]!.length)) layer = l
+    }
+    if (add && ids.length >= 4 && layer < 0) {
+      // Two layers with the same effect: the cells of one can grow it from the other, which frees the first.
+      layer = ids.findIndex((_, l) => ids.some((_, k) => k < l && kind(k) === kind(l)))
+      merge = layer >= 0
+      if (layer < 0 && !brush.replaceRarest) {
+        stroke.full.add(key)
+        return false
+      }
+      if (layer < 0) {
+        const byUse = ids.map((_, l) => l).sort((a, b) => others[a]!.length - others[b]!.length)
+        layer = byUse[0]!
+        for (const c of others[layer]!) replacedCells.push([c, byUse[3]!])
+        stroke.replaced.add(key)
+      }
+    }
+    this.remember(stroke, tile, chunk)
+    for (const [c, into] of replacedCells) tile.effectCells[chunk * 64 + c] = into
+    if (replacedCells.length) others[layer] = []
+    if (merge) {
+      const into = ids.findIndex((_, k) => kind(k) === kind(layer))
+      for (const c of others[layer]!) tile.effectCells[chunk * 64 + c] = into
+      others[layer] = []
+    }
+    const fresh = add && ids.length < 4
+    if (fresh) {
+      layer = ids.length
+      tile.chunkLayers[chunk * 4 + layer] = ids[0]!
+      tile.layerFlags[chunk * 4 + layer] = 0
+      clearPlane(tile, chunk, layer)
+      // Cells that named a layer the chunk hadn't got grew nothing.
+      for (let i = chunk * 64; i < chunk * 64 + 64; i++) if (tile.effectCells[i] === layer) tile.noEffect[i] = 1
+    } else if (!same.has(effectOf(layer))) {
+      for (const c of others[layer]!) tile.noEffect[chunk * 64 + c] = 1
+    }
+    if (fresh || !same.has(effectOf(layer))) tile.layerEffects[chunk * 4 + layer] = effect
+    for (const c of cells) {
+      tile.effectCells[chunk * 64 + c] = layer
+      tile.noEffect[chunk * 64 + c] = 0
+    }
+    return true
+  }
+
   /**
    * Ends a stroke: takes layers nobody can see any more off the chunks painted, and gives back the undo step
    * (null when nothing changed) with the tiles whose layers changed.
@@ -191,6 +370,7 @@ export class TexturePainter {
     for (const e of stroke.edits.values()) {
       const tile = this.tileAt(e.tile % 64, Math.floor(e.tile / 64))
       if (!tile) continue
+      if (!stroke.effects) settleCells(tile, e.chunk, e.before)
       dropHiddenLayers(tile, e.chunk)
       const after = snapshotOf(tile, e.chunk)
       if (same(e.before, after)) continue
@@ -264,6 +444,7 @@ export class TexturePainter {
         tile.layerEffects[chunk * 4 + l] = 0
         if (l >= 1) clearPlane(tile, chunk, l)
       }
+      tile.effectCells.fill(LOST, chunk * 64, chunk * 64 + 64)
     }
   }
 
@@ -378,7 +559,9 @@ export class TexturePainter {
       textures: ids.slice(),
       flags: ids.map((_, l) => tile.layerFlags[chunk * 4 + l]!),
       effects: ids.map((_, l) => tile.layerEffects[chunk * 4 + l]!),
-      alpha
+      alpha,
+      cells: tile.effectCells.slice(chunk * 64, chunk * 64 + 64),
+      noEffect: tile.noEffect.slice(chunk * 64, chunk * 64 + 64)
     }
   }
 
@@ -401,6 +584,54 @@ function layerIds(tile: PaintTile, chunk: number): number[] {
     ids.push(id)
   }
   return ids
+}
+
+const isNone = (effect: number): boolean => effect === 0 || effect === NO_EFFECT_ID
+
+/** The ground effect that grows in a cell (0–63) of a chunk; 0: none. */
+export function cellEffect(
+  tile: Pick<PaintTile, 'effectCells' | 'noEffect' | 'chunkLayers' | 'layerEffects'>,
+  chunk: number,
+  cell: number
+): number {
+  const i = chunk * 64 + cell
+  const layer = tile.effectCells[i]!
+  if (tile.noEffect[i] || layer > 3 || tile.chunkLayers[chunk * 4 + layer] === NONE) return 0
+  const effect = tile.layerEffects[chunk * 4 + layer]!
+  return isNone(effect) ? 0 : effect
+}
+
+/** The layer that shows most in each of a chunk's 8 × 8 cells: what the client's own files have in MCNK 0x40. */
+function shownLayers(n: number, alphaAt: (layer: number, pixel: number) => number): Uint8Array {
+  const out = new Uint8Array(64)
+  if (n < 2) return out
+  const total = new Float64Array(64 * 4)
+  for (let p = 0; p < PIXELS; p++) {
+    const cell = (p >> 9) * 8 + ((p & 63) >> 3)
+    let below = 1
+    for (let l = n - 1; l >= 1; l--) {
+      const a = alphaAt(l, p) / 255
+      total[cell * 4 + l]! += a * below
+      below *= 1 - a
+    }
+    total[cell * 4]! += below
+  }
+  for (let c = 0; c < 64; c++) for (let l = 1; l < n; l++) if (total[c * 4 + l]! > total[c * 4 + out[c]!]!) out[c] = l
+  return out
+}
+
+/**
+ * After textures were painted: the cells that grew from the layer showing most there (as the client's files have
+ * them) follow the textures as they are now, and so do cells whose layer is gone; cells painted by hand keep theirs.
+ */
+function settleCells(tile: PaintTile, chunk: number, before: ChunkLayers): void {
+  const had = before.ids.findIndex((id) => id === NONE)
+  const was = shownLayers(had < 0 ? 4 : had, (l, p) => before.alpha[(l - 1) * PIXELS + p]!)
+  const now = shownLayers(layerIds(tile, chunk).length, (l, p) => tile.alpha[atlasIndex(chunk, l, p)]!)
+  for (let c = 0; c < 64; c++) {
+    const i = chunk * 64 + c
+    if (before.cells[c] === was[c] || tile.effectCells[i] === LOST) tile.effectCells[i] = now[c]!
+  }
 }
 
 const clampPixel = (v: number): number => Math.max(0, Math.min(63, Math.round(v)))
@@ -520,9 +751,17 @@ function leastShown(tile: PaintTile, chunk: number, n: number): { layer: number;
   return { layer, share: total[layer]! / PIXELS }
 }
 
-/** Takes layers that no pixel shows off a chunk: ones with no alpha, or covered everywhere by one above. */
+/**
+ * Takes layers that no pixel shows off a chunk: ones with no alpha, or covered everywhere by one above. A layer some
+ * cell's ground effect grows from stays.
+ */
 function dropHiddenLayers(tile: PaintTile, chunk: number): void {
   let n = layerIds(tile, chunk).length
+  const grows = (l: number): boolean => {
+    if (isNone(tile.layerEffects[chunk * 4 + l]!)) return false
+    for (let i = chunk * 64; i < chunk * 64 + 64; i++) if (tile.effectCells[i] === l && !tile.noEffect[i]) return true
+    return false
+  }
   for (let l = n - 1; l >= 0 && n > 1; l--) {
     let seen = false
     for (let p = 0; p < PIXELS && !seen; p++) {
@@ -531,9 +770,19 @@ function dropHiddenLayers(tile: PaintTile, chunk: number): void {
       if (covered) continue
       seen = l === 0 || tile.alpha[atlasIndex(chunk, l, p)]! > 0
     }
-    if (seen) continue
+    if (seen || grows(l)) continue
     removeLayer(tile, chunk, l, n)
     n--
+  }
+  // Cells of a layer that went (nothing grew there): the layer that shows most.
+  const cells = tile.effectCells.subarray(chunk * 64, chunk * 64 + 64)
+  if (!cells.includes(LOST)) return
+  const now = shownLayers(n, (l, p) => tile.alpha[atlasIndex(chunk, l, p)]!)
+  for (let c = 0; c < 64; c++) {
+    if (cells[c] !== LOST) continue
+    cells[c] = now[c]!
+    // It grew nothing, so it doesn't start to now.
+    if (!isNone(tile.layerEffects[chunk * 4 + now[c]!]!)) tile.noEffect[chunk * 64 + c] = 1
   }
 }
 
@@ -551,6 +800,11 @@ function removeLayer(tile: PaintTile, chunk: number, l: number, n: number): void
   tile.layerFlags[chunk * 4 + n - 1] = 0
   tile.layerEffects[chunk * 4 + n - 1] = 0
   if (n - 1 >= 1) clearPlane(tile, chunk, n - 1)
+  for (let i = chunk * 64; i < chunk * 64 + 64; i++) {
+    const layer = tile.effectCells[i]!
+    if (layer === l) tile.effectCells[i] = LOST
+    else if (layer > l && layer !== LOST) tile.effectCells[i] = layer - 1
+  }
 }
 
 // ── Undo ───────────────────────────────────────────────────────────
@@ -562,7 +816,9 @@ function snapshotOf(tile: PaintTile, chunk: number): ChunkLayers {
     ids: tile.chunkLayers.slice(chunk * 4, chunk * 4 + 4),
     flags: tile.layerFlags.slice(chunk * 4, chunk * 4 + 4),
     effects: tile.layerEffects.slice(chunk * 4, chunk * 4 + 4),
-    alpha
+    alpha,
+    cells: tile.effectCells.slice(chunk * 64, chunk * 64 + 64),
+    noEffect: tile.noEffect.slice(chunk * 64, chunk * 64 + 64)
   }
 }
 
@@ -570,6 +826,8 @@ function applySnapshot(tile: PaintTile, chunk: number, s: ChunkLayers): void {
   tile.chunkLayers.set(s.ids, chunk * 4)
   tile.layerFlags.set(s.flags, chunk * 4)
   tile.layerEffects.set(s.effects, chunk * 4)
+  tile.effectCells.set(s.cells, chunk * 64)
+  tile.noEffect.set(s.noEffect, chunk * 64)
   for (let l = 1; l < 4; l++) {
     const plane = s.alpha.subarray((l - 1) * PIXELS, l * PIXELS)
     for (let p = 0; p < PIXELS; p++) tile.alpha[atlasIndex(chunk, l, p)] = plane[p]!
@@ -579,5 +837,6 @@ function applySnapshot(tile: PaintTile, chunk: number, s: ChunkLayers): void {
 function same(a: ChunkLayers, b: ChunkLayers): boolean {
   if (a.ids.some((v, i) => v !== b.ids[i])) return false
   if (a.flags.some((v, i) => v !== b.flags[i]) || a.effects.some((v, i) => v !== b.effects[i])) return false
+  if (a.cells.some((v, i) => v !== b.cells[i]) || a.noEffect.some((v, i) => v !== b.noEffect[i])) return false
   return a.alpha.every((v, i) => v === b.alpha[i])
 }

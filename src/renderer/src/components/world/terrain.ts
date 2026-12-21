@@ -367,8 +367,8 @@ export class TerrainMesh {
     this.alpha.generateMipmaps = false
     this.alpha.needsUpdate = true
 
-    // One texel per chunk (index chunkY * 16 + chunkX): the colour edit mode lays over it, alpha 0 = none.
-    this.tint = new DataTexture(new Uint8Array(256 * 4), 16, 16, RGBAFormat)
+    // One texel per cell (8 × 8 a chunk): the colour laid over it, alpha 0 = none.
+    this.tint = new DataTexture(new Uint8Array(128 * 128 * 4), 128, 128, RGBAFormat)
     this.tint.wrapS = this.tint.wrapT = ClampToEdgeWrapping
     this.tint.minFilter = this.tint.magFilter = NearestFilter
     this.tint.generateMipmaps = false
@@ -498,15 +498,31 @@ export class TerrainMesh {
    * (colorOf null). Used by edit mode to show the area ids.
    */
   setTint(colorOf: ((chunk: number) => [number, number, number] | null) | null): void {
-    const data = this.tint.image.data as Uint8Array
     if (colorOf) {
-      for (let chunk = 0; chunk < 256; chunk++) {
-        const c = colorOf(chunk)
-        data.set(c ? [c[0], c[1], c[2], 150] : [0, 0, 0, 0], chunk * 4)
+      let of = -1
+      let color: [number, number, number, number] | null = null
+      this.setCellTint((chunk) => {
+        if (chunk !== of) {
+          of = chunk
+          const c = colorOf(chunk)
+          color = c && [c[0], c[1], c[2], 150]
+        }
+        return color
+      })
+    } else this.material.uniforms.uTintOn!.value = 0
+  }
+
+  /** Lays a colour (RGBA 0–255) over each of the chunks' 8 × 8 cells (cell: row * 8 + column); null: none. */
+  setCellTint(colorOf: (chunk: number, cell: number) => [number, number, number, number] | null): void {
+    const data = this.tint.image.data as Uint8Array
+    for (let chunk = 0; chunk < 256; chunk++)
+      for (let cell = 0; cell < 64; cell++) {
+        const at = (((chunk >> 4) * 8 + (cell >> 3)) * 128 + (chunk & 15) * 8 + (cell & 7)) * 4
+        const c = colorOf(chunk, cell)
+        for (let k = 0; k < 4; k++) data[at + k] = c ? c[k]! : 0
       }
-      this.tint.needsUpdate = true
-    }
-    this.material.uniforms.uTintOn!.value = colorOf ? 1 : 0
+    this.tint.needsUpdate = true
+    this.material.uniforms.uTintOn!.value = 1
   }
 
   /** Ground height at a render position inside this tile, or null outside it. */

@@ -27,7 +27,10 @@ export interface Modal {
   setError(message: string | null): void
 }
 
-/** Shows a modal dialog. Escape cancels; Enter inside an input clicks the primary button. */
+/**
+ * Shows a modal dialog. Escape cancels; Enter inside an input clicks the primary button (not in one with
+ * `data-own-enter`, like the search over a list in it).
+ */
 export function openModal(options: ModalOptions): Modal {
   const error = h('div', { class: 'modal-error' })
   error.hidden = true
@@ -88,10 +91,17 @@ export function openModal(options: ModalOptions): Modal {
   }
 
   function onKey(e: KeyboardEvent): void {
+    // A dialog opened from this one (an info icon's) has the keys until it closes.
+    if (overlay !== [...document.querySelectorAll('.modal-overlay')].at(-1)) return
     if (e.key === 'Escape') {
       e.preventDefault()
       cancel()
-    } else if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.type !== 'checkbox') {
+    } else if (
+      e.key === 'Enter' &&
+      e.target instanceof HTMLInputElement &&
+      e.target.type !== 'checkbox' &&
+      e.target.dataset.ownEnter === undefined
+    ) {
       const primary = buttons.find((b) => b.def.kind === 'primary' || b.def.kind === 'danger')
       if (primary && !primary.el.disabled) {
         e.preventDefault()

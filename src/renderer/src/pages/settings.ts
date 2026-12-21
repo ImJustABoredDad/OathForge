@@ -29,6 +29,7 @@ import {
   type PluginSettingValues
 } from '@shared/settings'
 import type { PluginQuerySetGroup } from '@shared/queries'
+import { CORE_PLUGIN_META } from '@shared/core-plugins'
 import { CORE_PLUGINS } from '../core-plugins'
 import { setVersion, versionList } from '../plugins/versions'
 import type { SettingField, SettingsValue } from '@shared/plugin-api'
@@ -537,7 +538,9 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
         h(
           'option',
           { value: x.id },
-          x.name + (x.isDefault ? ' (default)' : '') + (x.error ? ' (can’t be used)' : ` · ${plural(x.statements, 'statement')}`)
+          x.name +
+            (x.isDefault ? ' (default)' : '') +
+            (x.error ? ' (can’t be used)' : ` · ${plural(x.statements, 'statement')}`)
         )
       )
     )
@@ -635,7 +638,6 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     )
   }
 
-
   function pluginControl(pluginId: string, f: SettingField): HTMLElement[] {
     const current = (): SettingsValue => draft.pluginSettings[pluginId]?.[f.key] ?? defaultOf(f)
     const put = (value: SettingsValue): void => {
@@ -704,21 +706,30 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
   }
 
   function drawPluginPanels(): void {
-    const coreList: [string, string][] = [['app', 'Oath Forge'], ...CORE_PLUGINS.map((p): [string, string] => [p.id, p.name])]
-    const coreRows = [...gameVersionRows(), ...coreList.flatMap(([id, name]) => {
-      const rows = [...pluginRows(id), ...(id === 'editor' ? editorRows : [])]
-      return rows.length
-        ? [
-            groupTitle(
-              name,
-              id === 'app'
-                ? 'The app’s own statements: the connection test, name lookups, the schema read and the recorder.'
-                : `The core plugin "${name}": the SQL it runs, and any settings it declares.`
-            ),
-            ...rows
-          ]
-        : []
-    })]
+    const coreList: [string, string][] = [
+      ['app', 'Oath Forge'],
+      ...CORE_PLUGINS.filter((p) => CORE_PLUGIN_META[p.id]!.prefixes.length).map((p): [string, string] => [
+        p.id,
+        p.name
+      ])
+    ]
+    const coreRows = [
+      ...gameVersionRows(),
+      ...coreList.flatMap(([id, name]) => {
+        const rows = [...pluginRows(id), ...(id === 'editor' ? editorRows : [])]
+        return rows.length
+          ? [
+              groupTitle(
+                name,
+                id === 'app'
+                  ? 'The app’s own statements: the connection test, name lookups, the schema read and the recorder.'
+                  : `The core plugin "${name}": the SQL it runs, and any settings it declares.`
+              ),
+              ...rows
+            ]
+          : []
+      })
+    ]
     corePanels.replaceChildren(
       ...(coreRows.length
         ? [
@@ -727,7 +738,11 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
               { class: 'settings-heading' },
               fa(faStar, 'core-star'),
               h('h2', {}, 'Core Plugins'),
-              h('span', { class: 'muted' }, 'The app and its built-in tools: each runs its SQL from the query set picked here.')
+              h(
+                'span',
+                { class: 'muted' },
+                'The app and its built-in tools: each runs its SQL from the query set picked here.'
+              )
             ),
             h(
               'section',
@@ -740,11 +755,17 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     const coreIds = new Set(coreList.map(([id]) => id))
     const others = new Map<string, string>()
     for (const p of pluginsWithSettings()) if (!coreIds.has(p.id)) others.set(p.id, p.name)
-    for (const g of queryGroups) if (!coreIds.has(g.pluginId) && !others.has(g.pluginId)) others.set(g.pluginId, g.pluginName)
+    for (const g of queryGroups)
+      if (!coreIds.has(g.pluginId) && !others.has(g.pluginId)) others.set(g.pluginId, g.pluginName)
     const panels = [...others]
       .sort((a, b) => a[1].localeCompare(b[1]))
       .map(([id, name]) =>
-        pluginPanel(id, name, faPlug, `Settings and query sets of the plugin "${name}". Settings are saved in settings.json under pluginSettings.${id}.`)
+        pluginPanel(
+          id,
+          name,
+          faPlug,
+          `Settings and query sets of the plugin "${name}". Settings are saved in settings.json under pluginSettings.${id}.`
+        )
       )
       .filter((p): p is HTMLElement => p !== null)
     pluginPanels.replaceChildren(

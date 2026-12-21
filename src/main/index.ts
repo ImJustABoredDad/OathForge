@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeTheme } from 'electron'
+import { app, BrowserWindow, nativeTheme, shell } from 'electron'
 import { dataFolder, migrateLegacyDataFolder, migrateSharedSettings, useLocalProfile } from './folders'
 import { createClientFiles } from './client/client-files'
 import { VersionService } from './versions'
@@ -93,7 +93,8 @@ app.whenReady().then(async () => {
         models,
         worldWorkers,
         () => exportFolders(settings).maps,
-        () => exportFolders(settings).dbc
+        () => exportFolders(settings).dbc,
+        (path) => shell.trashItem(path)
       )
   )
   const serverData = lazy(() => new ServerData(() => settings.section('clientData')))

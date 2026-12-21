@@ -12,19 +12,20 @@ import { confirmModal } from '../modal'
 import { errorMessage, h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
 import { bandColorAt, LIGHT_BANDS, MAIN_BANDS } from './light-editor'
+import { createLightPresets } from './light-presets'
 import type { TerrainEditor } from './terrain-editor'
 
 /**
  * The Lights tool's panels. Left: the map's lights, nearest first (click one; the global light colours everywhere no
- * local light reaches), Add and Move (then click the map), the selected light's radius and fade, Save. Right: its
- * colours over the day, a strip each: pick a colour to set it at the time of day shown, click a strip to go to that
+ * local light reaches), Add and Move (then click the map), the selected light's radius and fade, Save. Right: the
+ * presets (Blizzard's zone lights, light-presets.ts) and its colours over the day, a strip each: pick a colour to set it at the time of day shown, click a strip to go to that
  * time. The rest (exact position, radii in yards, the LightParams id) is under "Exact values".
  */
 
 export interface LightBox {
   /** The light list, the selected light's size, Save and Reload (the left panel). */
   el: HTMLElement
-  /** The selected light's colours over the day (the right panel). */
+  /** The presets, and the selected light's colours over the day (the right panel). */
   colours: HTMLElement
   refresh(): void
 }
@@ -53,38 +54,40 @@ const hex = (c: number): string => `#${(c & 0xffffff).toString(16).padStart(6, '
 
 const STRIP_WIDTH = 180
 
-export function createLightBox(editor: TerrainEditor, slider: Slider, time: LightTime): LightBox {
+/**
+ * The map's lights, nearest first; a click selects one, a double-click flies there. With `wholeMap` the global light
+ * goes by that name, and has its row even when the map has none yet.
+ */
+export function createLightList(editor: TerrainEditor, wholeMap?: string): { el: HTMLElement; refresh(): void } {
   const lights = editor.lights
-  const light = () => lights.lights[lights.selected]
-  const button = (label: string, title: string, icon: Parameters<typeof fa>[0], kind = ''): HTMLButtonElement =>
-    h('button', { class: `btn ${kind}`.trim(), type: 'button', title }, fa(icon), label) as HTMLButtonElement
-
-  // ── The list ─────────────────────────────────────────────────────
-  const list = h('div', { class: 'light-list' })
+  const el = h('div', { class: 'light-list' })
   let listed = ''
-  function drawList(): void {
-    const here = editor.groundAhead()
+  const nameOf = (l: (typeof lights.lights)[number] | undefined): string =>
+    !l || l.global ? (wholeMap ?? 'Global light') : l.id ? `Light ${l.id}` : 'New light'
+  function draw(here: ReturnType<TerrainEditor['groundAhead']>): void {
     const away = (i: number): number => {
-      const l = lights.lights[i]!
-      return l.global || !here ? -1 : Math.hypot(l.position[0] - here.x, l.position[2] - here.z)
+      const l = lights.lights[i]
+      return !l || l.global || !here ? -1 : Math.hypot(l.position[0] - here.x, l.position[2] - here.z)
     }
     const order = lights.lights.map((_, i) => i).sort((a, b) => away(a) - away(b))
-    list.replaceChildren(
+    if (wholeMap && !lights.lights.some((l) => l.global)) order.unshift(-1)
+    el.replaceChildren(
       ...order.map((i) => {
-        const l = lights.lights[i]!
+        const l = lights.lights[i]
         const d = away(i)
+        const everywhere = !l || l.global
         const row = h(
           'button',
           {
             type: 'button',
             class: 'pick-row',
-            title: l.global ? 'The map’s global light' : 'Double-click to go there'
+            title: everywhere ? 'The map’s global light' : 'Double-click to go there'
           },
-          h('span', { class: 'pick-row-name' }, l.global ? 'Global light' : l.id ? `Light ${l.id}` : 'New light'),
+          h('span', { class: 'pick-row-name' }, nameOf(l)),
           h(
             'span',
             { class: 'muted' },
-            l.global
+            everywhere
               ? 'everywhere'
               : `${Math.round(l.outer)} yd${d >= 0 ? ` · ${d < 1000 ? `${Math.round(d)} yd away` : `${(d / 1000).toFixed(1)} km away`}` : ''}`
           )
@@ -96,6 +99,72 @@ export function createLightBox(editor: TerrainEditor, slider: Slider, time: Ligh
       })
     )
   }
+  function refresh(): void {
+    if (editor.mapId !== lights.mapId && !lights.loading) void lights.load()
+    const here = editor.groundAhead()
+    const key = `${lights.lights.map((l) => `${l.id}:${Math.round(l.outer)}:${Math.round(l.position[0])}`).join('|')}|${here ? `${Math.round(here.x / 50)},${Math.round(here.z / 50)}` : ''}`
+    if (key !== listed) {
+      listed = key
+      draw(here)
+    }
+    for (const row of el.children as HTMLCollectionOf<HTMLElement>) {
+      const active = Number(row.dataset.index) === lights.selected
+      if (active !== row.classList.contains('active')) {
+        row.classList.toggle('active', active)
+        if (active) row.scrollIntoView({ block: 'nearest' })
+      }
+    }
+  }
+  return { el, refresh }
+}
+
+/** Saves the lights and skies (asks first when the export folder is the DBC folder). False: not saved. */
+export async function saveLights(editor: TerrainEditor): Promise<boolean> {
+  const lights = editor.lights
+  let write = false
+  if (lights.dbcIsSource) {
+    write = await confirmModal({
+      title: 'Save Lights',
+      message: `The DBC export folder is the DBC folder (${lights.dbcFolder}). Write the light files there?`,
+      confirmLabel: 'Write them'
+    })
+    if (!write) return false
+  }
+  try {
+    editor.setStatus('Saving the lights…', 'busy')
+    const files = await lights.save(write)
+    if (files)
+      editor.setStatus(`Saved ${files.map((f) => f.split('\\').pop()).join(', ')} to ${lights.dbcFolder}.`, 'ok')
+    return true
+  } catch (err) {
+    editor.setStatus(errorMessage(err), 'error')
+    return false
+  }
+}
+
+/** Reads the lights and skies again (asks first when there are unsaved changes). */
+export async function reloadLights(editor: TerrainEditor): Promise<void> {
+  if (
+    editor.lights.dirty &&
+    !(await confirmModal({
+      title: 'Reload Lights',
+      message: 'Drop the unsaved light and skybox changes and read them again?',
+      confirmLabel: 'Reload',
+      danger: true
+    }))
+  )
+    return
+  await editor.lights.load()
+}
+
+export function createLightBox(editor: TerrainEditor, slider: Slider, time: LightTime): LightBox {
+  const lights = editor.lights
+  const light = () => lights.lights[lights.selected]
+  const button = (label: string, title: string, icon: Parameters<typeof fa>[0], kind = ''): HTMLButtonElement =>
+    h('button', { class: `btn ${kind}`.trim(), type: 'button', title }, fa(icon), label) as HTMLButtonElement
+
+  // ── The list ─────────────────────────────────────────────────────
+  const list = createLightList(editor, 'Global light')
 
   const add = button('Add', 'Add a light: then click the map where it goes', faPlus)
   add.addEventListener('click', () => {
@@ -220,54 +289,20 @@ export function createLightBox(editor: TerrainEditor, slider: Slider, time: Ligh
 
   // ── Save ─────────────────────────────────────────────────────────
   const save = button('Save lights', 'Write the light files to the DBC export folder', faFloppyDisk, 'primary')
-  save.addEventListener('click', () => {
-    void (async () => {
-      let write = false
-      if (lights.dbcIsSource) {
-        write = await confirmModal({
-          title: 'Save Lights',
-          message: `The DBC export folder is the DBC folder (${lights.dbcFolder}). Write the light files there?`,
-          confirmLabel: 'Write them'
-        })
-        if (!write) return
-      }
-      try {
-        editor.setStatus('Saving the lights…', 'busy')
-        const files = await lights.save(write)
-        if (files)
-          editor.setStatus(`Saved ${files.map((f) => f.split('\\').pop()).join(', ')} to ${lights.dbcFolder}.`, 'ok')
-      } catch (err) {
-        editor.setStatus(errorMessage(err), 'error')
-      }
-    })()
-  })
+  save.addEventListener('click', () => void saveLights(editor))
   const reload = h(
     'button',
     { class: 'btn', type: 'button', title: 'Read the lights again (drops unsaved light changes)' },
     fa(faArrowsRotate)
   )
-  reload.addEventListener('click', () => {
-    void (async () => {
-      if (
-        lights.dirty &&
-        !(await confirmModal({
-          title: 'Reload Lights',
-          message: 'Drop the unsaved light changes and read the lights again?',
-          confirmLabel: 'Reload',
-          danger: true
-        }))
-      )
-        return
-      void lights.load()
-    })()
-  })
+  reload.addEventListener('click', () => void reloadLights(editor))
   const unsaved = h('div', { class: 'muted terrain-area-name' })
 
   const el = h(
     'div',
     { class: 'terrain-group' },
     h('h2', {}, 'Lights on this map'),
-    list,
+    list.el,
     h('div', { class: 'terrain-actions object-actions' }, add, remove),
     placingNote,
     selectedBox,
@@ -276,6 +311,7 @@ export function createLightBox(editor: TerrainEditor, slider: Slider, time: Ligh
   )
 
   // ── Colours over the day ─────────────────────────────────────────
+  const presets = createLightPresets(editor, () => time.get())
   const timeRange = h('input', {
     type: 'range',
     min: '0',
@@ -343,6 +379,7 @@ export function createLightBox(editor: TerrainEditor, slider: Slider, time: Ligh
   }
 
   function drawColours(): void {
+    presets.refresh()
     const minutes = time.get()
     if (document.activeElement !== timeRange) timeRange.value = String(Math.round(minutes))
     timeLabel.textContent = clock(minutes)
@@ -378,11 +415,9 @@ export function createLightBox(editor: TerrainEditor, slider: Slider, time: Ligh
     }
   }
 
-  const colours = h(
+  const strips = h(
     'div',
     { class: 'terrain-group' },
-    h('h2', {}, 'Colours'),
-    h('div', { class: 'terrain-row' }, h('span', {}, 'Time'), timeRange, timeLabel),
     sharedBox,
     rows,
     h('label', { class: 'terrain-check' }, showAll, h('span', {}, 'Show all 18 colours')),
@@ -392,22 +427,17 @@ export function createLightBox(editor: TerrainEditor, slider: Slider, time: Ligh
       'Pick a colour to set it at the time shown; it blends into the colours set before and after. Click a strip to go to that time.'
     )
   )
+  const colours = h(
+    'div',
+    { class: 'terrain-group' },
+    presets.el,
+    h('h2', {}, 'Colours'),
+    h('div', { class: 'terrain-row' }, h('span', {}, 'Time'), timeRange, timeLabel),
+    strips
+  )
 
   function refresh(): void {
-    if (editor.mapId !== lights.mapId && !lights.loading) void lights.load()
-    const here = editor.groundAhead()
-    const listKey = `${lights.lights.map((l) => `${l.id}:${Math.round(l.outer)}:${Math.round(l.position[0])}`).join('|')}|${here ? `${Math.round(here.x / 50)},${Math.round(here.z / 50)}` : ''}`
-    if (listKey !== listed) {
-      listed = listKey
-      drawList()
-    }
-    for (const row of list.children as HTMLCollectionOf<HTMLElement>) {
-      const active = Number(row.dataset.index) === lights.selected
-      if (active !== row.classList.contains('active')) {
-        row.classList.toggle('active', active)
-        if (active) row.scrollIntoView({ block: 'nearest' })
-      }
-    }
+    list.refresh()
     const l = light()
     add.classList.toggle('primary', lights.placing === 'add')
     move.classList.toggle('primary', lights.placing === 'move')
@@ -426,8 +456,8 @@ export function createLightBox(editor: TerrainEditor, slider: Slider, time: Ligh
       : lights.dirty
         ? 'Unsaved light changes (they show in the view already; Ctrl+Z undoes them).'
         : 'Click a light’s circle on the map to select it.'
-    colours.hidden = !l
-    if (!l) return
+    strips.hidden = !l
+    if (!l) return drawColours()
     name.textContent = l.global ? 'Global light' : l.id ? `Light ${l.id}` : 'New light (not saved)'
     about.textContent = l.global
       ? 'Colours the whole map wherever no local light reaches.'
@@ -449,6 +479,5 @@ export function createLightBox(editor: TerrainEditor, slider: Slider, time: Ligh
     sharedBox.hidden = users <= 1
     drawColours()
   }
-  refresh()
   return { el, colours, refresh }
 }

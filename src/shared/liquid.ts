@@ -9,6 +9,7 @@ import { CHUNK_SIZE, UNIT_SIZE, type ChunkLiquid, type LiquidLayer, type LiquidM
 /** Vertex formats (MH2O's LiquidVertexFormat, LiquidMaterial.dbc's LVF): what a layer's vertex data holds. */
 export const LVF_HEIGHT_DEPTH = 0
 export const LVF_HEIGHT_UV = 1
+/** No heights at all: the client and the server put such a layer at 0 (sea level), whatever its height range says. */
 export const LVF_DEPTH = 2
 export const LVF_HEIGHT_UV_DEPTH = 3
 
@@ -178,9 +179,11 @@ export function layerOf(grid: LiquidGrid, format: number): LiquidLayer | null {
   if (x1 < 0) return null
   const width = x1 - x0 + 1
   const height = y1 - y0 + 1
-  const fmt = [LVF_HEIGHT_DEPTH, LVF_HEIGHT_UV, LVF_DEPTH, LVF_HEIGHT_UV_DEPTH].includes(format)
+  let fmt = [LVF_HEIGHT_DEPTH, LVF_HEIGHT_UV, LVF_DEPTH, LVF_HEIGHT_UV_DEPTH].includes(format)
     ? format
     : LVF_HEIGHT_DEPTH
+  // Depths alone only work for liquid at sea level.
+  if (fmt === LVF_DEPTH && !isAtSeaLevel(grid)) fmt = LVF_HEIGHT_DEPTH
   const n = (width + 1) * (height + 1)
   const data = new Uint8Array(vertexDataSize(fmt, width, height))
   const view = new DataView(data.buffer)
@@ -233,6 +236,31 @@ export function layerOf(grid: LiquidGrid, format: number): LiquidLayer | null {
     exists: all ? null : exists,
     vertexData: data
   }
+}
+
+/** Whether every wet cell of a grid is at height 0. */
+function isAtSeaLevel(grid: LiquidGrid): boolean {
+  for (let r = 0; r < 8; r++)
+    for (let c = 0; c < 8; c++) {
+      if (!grid.cells[r * 8 + c]) continue
+      const v = r * 9 + c
+      if (grid.heights[v] || grid.heights[v + 1] || grid.heights[v + 9] || grid.heights[v + 10]) return false
+    }
+  return true
+}
+
+/**
+ * A layer as it has to be stored: one of depths alone that isn't at sea level (earlier versions of the editor wrote
+ * ocean that way, and the client drew it at 0) gets its heights; any other layer is returned as it is.
+ */
+export function withHeights(layer: LiquidLayer): LiquidLayer {
+  if (layer.format !== LVF_DEPTH || (!layer.minHeight && !layer.maxHeight)) return layer
+  const n = layerVertexCount(layer)
+  const data = new Uint8Array(vertexDataSize(LVF_HEIGHT_DEPTH, layer.width, layer.height))
+  const view = new DataView(data.buffer)
+  for (let i = 0; i < n; i++) view.setFloat32(i * 4, layer.minHeight, true)
+  data.set(layerDepths(layer), n * 4)
+  return { ...layer, format: LVF_HEIGHT_DEPTH, maxHeight: layer.minHeight, vertexData: data }
 }
 
 /**

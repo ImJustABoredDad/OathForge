@@ -27,9 +27,10 @@ import {
   type ShadeTile,
   type ShadowEdit
 } from '../world/terrain-shade'
+import { clientGroundEffects, effectsById } from '../world/ground-effects'
 import { WaterPainter, type WaterBrush, type WaterEdit, type WaterStroke, type WaterTile } from '../world/terrain-water'
 import { makeStamp, sampleStamp, stampFromPixels, type StampMap, type StampShape } from '../world/terrain-stamp'
-import type { AdtObjects, ChunkLiquid } from '@shared/world'
+import type { AdtObjects, ChunkLiquid, GroundEffect } from '@shared/world'
 import { MODEL_DRAG_TYPE, ObjectEditor, type ObjectEdit } from './object-editor'
 import { LightEditor } from './light-editor'
 import type { ViewTool, WorldView } from '../world/world-view'
@@ -51,11 +52,13 @@ export type TerrainTool =
   | 'area'
   | 'impass'
   | 'paint'
+  | 'effects'
   | 'shade'
   | 'shadow'
   | 'water'
   | 'objects'
   | 'light'
+  | 'sky'
   | 'select'
   | 'copy'
 
@@ -135,7 +138,8 @@ export class TerrainEditor {
     this._tool = tool
     this.syncTint()
     this.objects.setActive(this.on && tool === 'objects')
-    this.lights.setActive(this.on && tool === 'light')
+    if (tool !== 'light') this.lights.placing = null
+    this.lights.setActive(this.on && this.lightTool)
     this.placeRing()
     this.options.onChange()
   }
@@ -155,6 +159,29 @@ export class TerrainEditor {
   paintLimit = { slope: false, slopeMin: 0, slopeMax: 45, height: false, heightMin: 0, heightMax: 100 }
   /** What the last texture stroke couldn't do (chunks that already have four textures); '' when it did everything. */
   paintNotice = ''
+  /** The ground effect the effects brush grows (null: none picked yet). */
+  groundEffect: GroundEffect | null = null
+  /** A chunk that grows four effects already gives up its rarest for the new one (else it is left alone). */
+  effectReplace = true
+  /** The effects brush keeps to the texture the stroke starts on. */
+  effectOnTexture = false
+  /** Colour the cells ground effects grow in while the tool is picked (green: the picked one, blue: others). */
+  get effectCellsShown(): boolean {
+    return this._effectCellsShown
+  }
+  set effectCellsShown(on: boolean) {
+    this._effectCellsShown = on
+    this.syncTint()
+    this.options.onChange()
+  }
+  private _effectCellsShown = true
+  /** What the last ground effect stroke couldn't do; '' when it did everything. */
+  effectNotice = ''
+  /** The client's ground effects by id, once read (rows that scatter nothing aren't in it). */
+  private effectIds: Map<number, GroundEffect> | null = null
+  private readonly scatters = (id: number): number => (this.effectIds ? (this.effectIds.get(id)?.id ?? 0) : id)
+  /** The texture the effects stroke started on (when it keeps to it). */
+  private effectTexture: string | null = null
   /** The shading brush's colour (#808080 leaves the ground as it is; lighter brightens, darker darkens). */
   shadeColor = '#606060'
   /** The shadow brush: paint shadow (Shift: light), or bake it from the sun at the view's time of day. */
@@ -346,16 +373,36 @@ export class TerrainEditor {
     this.selectionPoints.visible = on && this.selection.size > 0
     if (!on) this.endStroke()
     this.objects.setActive(on && this._tool === 'objects')
-    this.lights.setActive(on && this._tool === 'light')
+    this.lights.setActive(on && this.lightTool)
     this.syncTint()
     this.view.redraw()
     this.options.onChange()
   }
 
   private syncTint(): void {
-    this.view.setChunkTint(
-      this.on && (this._tool === 'area' || this._tool === 'impass') ? (this._tool as 'area' | 'impass') : null
-    )
+    const effects = this.on && this._tool === 'effects'
+    this.view.showToolEffects(effects)
+    if (effects && !this.effectIds)
+      void clientGroundEffects()
+        .then((list) => (this.effectIds = effectsById(list)))
+        .catch(() => {})
+    if (effects) this.view.setChunkTint(this._effectCellsShown ? 'effects' : null, this.groundEffect?.ids)
+    else
+      this.view.setChunkTint(
+        this.on && (this._tool === 'area' || this._tool === 'impass') ? (this._tool as 'area' | 'impass') : null
+      )
+  }
+
+  /** Chooses the ground effect the effects brush grows. */
+  pickGroundEffect(effect: GroundEffect | null): void {
+    this.groundEffect = effect
+    this.syncTint()
+    this.options.onChange()
+  }
+
+  /** The ground effect ids the layers of the tiles on screen have. */
+  get mapEffectIds(): Set<number> {
+    return this.view.groundEffectIds()
   }
 
   /** The names of the areas the open map knows (AreaTable id → name). */
@@ -416,14 +463,14 @@ export class TerrainEditor {
     return this.undoStack.length
   }
 
-  /** Undo and redo work on the light changes while the Lights tool is picked (they are saved apart). */
+  /** Undo and redo work on the light changes while the Lights or Skybox tool is picked (they are saved apart). */
   get canUndo(): boolean {
-    if (this.on && this._tool === 'light') return this.lights.canUndo
+    if (this.on && this.lightTool) return this.lights.canUndo
     return this.undoStack.length > 0 && !this.stroking
   }
 
   get canRedo(): boolean {
-    if (this.on && this._tool === 'light') return this.lights.canRedo
+    if (this.on && this.lightTool) return this.lights.canRedo
     return this.redoStack.length > 0 && !this.stroking
   }
 
@@ -455,7 +502,7 @@ export class TerrainEditor {
   // ── Undo and redo ─────────────────────────────────────────────────
 
   undo(): void {
-    if (this.on && this._tool === 'light') return this.lights.undo()
+    if (this.on && this.lightTool) return this.lights.undo()
     if (this.stroking) return
     const step = this.undoStack.pop()
     if (!step) return
@@ -466,7 +513,7 @@ export class TerrainEditor {
   }
 
   redo(): void {
-    if (this.on && this._tool === 'light') return this.lights.redo()
+    if (this.on && this.lightTool) return this.lights.redo()
     if (this.stroking) return
     const step = this.redoStack.pop()
     if (!step) return
@@ -499,7 +546,11 @@ export class TerrainEditor {
 
   /** Sends changed texture layers and alpha maps (and shadows, which share the atlas) to the screen. */
   private showPaint(tiles: Iterable<{ x: number; y: number }>): void {
-    for (const tile of tiles) this.view.terrainOf(tile.x, tile.y)?.refreshPaint()
+    for (const tile of tiles) {
+      this.view.terrainOf(tile.x, tile.y)?.refreshPaint()
+      if (this._tool === 'effects') this.view.retint(tile.x, tile.y)
+    }
+    this.view.refreshGroundEffects()
     this.view.redraw()
   }
 
@@ -510,6 +561,7 @@ export class TerrainEditor {
       if (holes) this.view.terrainOf(tile.x, tile.y)?.refreshHoles()
       this.view.retint(tile.x, tile.y)
     }
+    if (holes) this.view.refreshGroundEffects()
     this.view.redraw()
   }
 
@@ -653,7 +705,7 @@ export class TerrainEditor {
       if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.edit-pane'))
         document.activeElement.blur()
       if (this._tool === 'objects') return this.objects.down(e)
-      if (this._tool === 'light') return this.lights.down(e)
+      if (this.lightTool) return this.lights.down(e, this._tool === 'sky')
       this.shift = e.shiftKey
       const at = this.view.groundPoint(e.clientX, e.clientY)
       if (this.tool === 'flatten' && e.ctrlKey) {
@@ -676,6 +728,11 @@ export class TerrainEditor {
           this.paintTexture = this.texturePainter.textureAt(at.x, at.z) ?? this.paintTexture
           this.options.onChange()
         }
+        return true
+      }
+      if (this._tool === 'effects' && e.ctrlKey) {
+        // Ctrl+click picks the ground effect under the cursor.
+        if (at) void this.pickEffectAt(at)
         return true
       }
       if (this._tool === 'shade' && e.ctrlKey) {
@@ -746,6 +803,17 @@ export class TerrainEditor {
         this.paintNotice = ''
         this.paintErase = e.shiftKey
         this.paintDab(at, 1 / 60)
+      } else if (this._tool === 'effects') {
+        if (!this.groundEffect && !e.shiftKey) {
+          this.options.setStatus('Pick a ground effect in the list on the right first.', 'error')
+          return true
+        }
+        this.options.setStatus('')
+        this.paintStroke = this.texturePainter.begin()
+        this.effectNotice = ''
+        this.paintErase = e.shiftKey
+        this.effectTexture = this.effectOnTexture ? this.texturePainter.textureAt(at.x, at.z) : null
+        this.effectDab(at)
       } else if (this._tool === 'shade') {
         this.colorStroke = this.shader.begin()
         this.paintErase = e.shiftKey
@@ -1225,7 +1293,8 @@ export class TerrainEditor {
       const dt = Math.min(MAX_DT, (now - this.lastFrame) / 1000)
       this.lastFrame = now
       const at = this.pointer ? this.view.groundPoint(this.pointer.x, this.pointer.y) : null
-      if (at && dt > 0) this.paintDab(at, dt)
+      if (at && this._tool === 'effects') this.effectDab(at)
+      else if (at && dt > 0) this.paintDab(at, dt)
       this.frame = requestAnimationFrame(this.tick)
       return
     }
@@ -1309,6 +1378,71 @@ export class TerrainEditor {
       this.paintNotice = `${chunks(stroke.full.size)} here ${stroke.full.size === 1 ? 'has' : 'have'} four textures that all show, so ${stroke.full.size === 1 ? 'it was' : 'they were'} left alone: take one away first (Shift), or let full chunks give up their faintest texture.`
     else if (stroke.replaced.size)
       this.paintNotice = `${chunks(stroke.replaced.size)} had four textures: the faintest of each was replaced.`
+  }
+
+  /** One dab of the effects brush: the picked effect grows in the cells under it (Shift: nothing does). */
+  private effectDab(at: { x: number; z: number }): void {
+    const stroke = this.paintStroke
+    if (!stroke) return
+    const effect = this.groundEffect
+    const touched = this.texturePainter.paintEffect(
+      stroke,
+      at.x,
+      at.z,
+      {
+        radius: this.brush.radius,
+        same: effect?.ids,
+        scatters: this.scatters,
+        replaceRarest: this.effectReplace,
+        onlyTexture: this.effectTexture
+      },
+      this.paintErase ? null : effect!.id
+    )
+    if (touched.size) this.showPaint(touched)
+    this.effectNotice = this.fullNotice(stroke)
+  }
+
+  private fullNotice(stroke: PaintStroke): string {
+    const n = stroke.full.size
+    const gone = stroke.replaced.size
+    if (!n && gone)
+      return `${gone === 1 ? 'A chunk' : `${gone} chunks`} grew four others already: the rarest of each made room.`
+    return n
+      ? `${n === 1 ? 'A chunk here grows' : `${n} chunks here grow`} four other effects already (one for each texture layer), so ${n === 1 ? 'it was' : 'they were'} left alone: erase one there first (Shift), or let full chunks give up their rarest.`
+      : ''
+  }
+
+  /** Picks the ground effect that grows at a place on the map. */
+  private async pickEffectAt(at: { x: number; z: number }): Promise<void> {
+    const id = this.texturePainter.effectAt(at.x, at.z)
+    if (!id) return this.options.setStatus('No ground effect grows there.', 'error')
+    try {
+      const found = effectsById(await clientGroundEffects()).get(id)
+      if (!found) return this.options.setStatus(`Ground effect ${id} there scatters nothing.`, 'error')
+      this.options.setStatus('')
+      this.pickGroundEffect(found)
+    } catch (err) {
+      this.options.setStatus(errorMessage(err), 'error')
+    }
+  }
+
+  /**
+   * Grows the picked ground effect on the whole tile (or takes every one off it: `clear`); `texture`: only in the
+   * cells where that texture shows most. False: nothing changed.
+   */
+  fillTileEffects(clear = false, texture: string | null = null): boolean {
+    const effect = this.groundEffect
+    if (!clear && !effect) throw new Error('Pick a ground effect in the list first.')
+    this.effectNotice = ''
+    return this.paintTileStep((stroke, tile) => {
+      this.texturePainter.fillEffect(stroke, tile, clear ? null : effect!.id, {
+        same: effect?.ids,
+        scatters: this.scatters,
+        replaceRarest: this.effectReplace,
+        onlyTexture: texture
+      })
+      this.effectNotice = this.fullNotice(stroke)
+    })
   }
 
   /** One frame of the shading brush: the vertex colours move toward the picked colour (Shift: back to neutral). */
@@ -1446,6 +1580,7 @@ export class TerrainEditor {
   private show(tiles: Set<FieldTile>): void {
     for (const tile of tiles) this.view.terrainOf(tile.x, tile.y)?.refresh()
     if (this.selection.size && tiles.size) this.showSelection()
+    this.view.refreshGroundEffects()
     this.view.redraw()
   }
 
@@ -1468,14 +1603,14 @@ export class TerrainEditor {
   /** Lays the ring on the terrain around the pointer, each point at the ground's height there. */
   placeRing(): void {
     if (!this.on || !this.pointer) return
-    if (this._tool === 'objects' || this._tool === 'light') {
+    if (!this.brushTool) {
       this.ring.visible = this.innerRing.visible = false
       return void this.view.redraw()
     }
     const at = this.view.groundPoint(this.pointer.x, this.pointer.y)
     this.ring.visible = !!at
     const inner = this.brush.inner ?? 0
-    this.innerRing.visible = !!at && inner > 0.02 && inner < 0.98 && this._tool !== 'select'
+    this.innerRing.visible = !!at && inner > 0.02 && inner < 0.98 && this._tool !== 'select' && this._tool !== 'effects'
     if (!at) return void this.view.redraw()
     const position = (this.ring.geometry.attributes.position as BufferAttribute).array as Float32Array
     const square = this._tool === 'stamp'
@@ -1519,9 +1654,14 @@ export class TerrainEditor {
     this.view.redraw()
   }
 
-  /** The tool works with the brush (its ring shows): everything but objects and lights. */
+  /** The tool works with the brush (its ring shows): everything but objects, lights and the skybox. */
   get brushTool(): boolean {
-    return this._tool !== 'objects' && this._tool !== 'light'
+    return this._tool !== 'objects' && !this.lightTool
+  }
+
+  /** Lights or Skybox: both work on the map's lights (LightEditor). */
+  private get lightTool(): boolean {
+    return this._tool === 'light' || this._tool === 'sky'
   }
 
   /** Brush size by a step (the wheel, [ and ]): about a tenth bigger or smaller, 1–150 yards. */

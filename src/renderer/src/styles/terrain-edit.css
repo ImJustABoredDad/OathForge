@@ -525,6 +525,72 @@
   text-align: right;
 }
 
+/* The light presets: small landscapes in a preset's colours, three to a row. */
+.light-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.light-preset {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.light-preset:hover {
+  border-color: var(--accent);
+}
+
+.light-preset.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.light-preset-picture {
+  position: relative;
+  height: 52px;
+  overflow: hidden;
+  border-radius: 3px;
+}
+
+.light-preset-sky {
+  position: absolute;
+  inset: 0;
+}
+
+.light-preset-sky img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.light-preset-sky .list-thumb-none {
+  display: none;
+}
+
+.light-preset-picture canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.light-preset-name {
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
 /* A colour over the day: its name, the day as a strip, the colour at the time shown and a button to clear it. */
 .light-colours {
   display: flex;
@@ -573,16 +639,79 @@
 }
 
 /* ── New map and Add tiles ───────────────────────────────── */
-.new-map .new-map-wmo {
-  flex: 1 1 100%;
+/* A map that is one WMO: the one picked over a list of the client's, as tall as the tile grid it stands in for. */
+.new-map-wmo {
+  height: 476px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.new-map-wmo[hidden] {
+  display: none;
+}
+
+.list-thumb.new-map-wmo-thumb {
+  width: 72px;
+  height: 72px;
 }
 
 .new-map .new-map-type {
   flex: 0 0 130px;
 }
 
-.new-map .ground-texture {
-  flex: 1 1 260px;
+.new-map .new-map-kind {
+  flex: 0 0 170px;
+}
+
+/* The tile grid, and next to it the ground's height and texture (as tall as the grid; its list scrolls). */
+.new-map-terrain {
+  display: flex;
+  gap: 16px;
+}
+
+.new-map-terrain[hidden],
+.ground-browser[hidden] {
+  display: none;
+}
+
+.ground-fields {
+  flex: 1 1 0;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ground-chosen {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ground-chosen-text {
+  min-width: 0;
+}
+
+.ground-chosen-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ground-browser {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ground-filter {
+  display: grid;
+  grid-template-columns: 1fr 130px;
+  gap: 6px;
 }
 
 .ground-thumb {
@@ -611,6 +740,10 @@
   touch-action: none;
 }
 
+.tile-grid-canvas.read-only {
+  cursor: default;
+}
+
 .tile-grid-info {
   display: flex;
   align-items: center;
@@ -618,8 +751,8 @@
   width: 448px;
 }
 
-.new-map .ground-height {
-  flex: 0 0 96px;
+.ground-height input {
+  width: 110px;
 }
 
 .terrain-map-actions {
@@ -642,4 +775,109 @@
   margin: 0;
   flex-shrink: 0;
   accent-color: var(--accent);
+}
+
+/* The ground effect browser: what an effect is over the pictures of its (up to four) models. */
+.asset-list .effect-row {
+  flex-direction: column-reverse;
+  align-items: stretch;
+  justify-content: center;
+  gap: 4px;
+  height: 90px;
+  padding: 0 8px;
+}
+
+.effect-row > .list-main {
+  flex: none;
+}
+
+.effect-row > .effect-thumbs {
+  display: flex;
+  justify-content: flex-start;
+  gap: 4px;
+  width: auto;
+  height: 46px;
+  background: none;
+}
+
+.effect-row .effect-thumbs > .list-thumb {
+  width: 46px;
+  height: 46px;
+}
+
+/* The picked ground effect: each of its models and its share. */
+.effect-chosen,
+.effect-models {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.effect-name {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.effect-name > .muted {
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.effect-model {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.effect-model-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The skybox browser: a wide picture of the sky with its name under it. */
+.asset-list .sky-row {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 4px;
+  height: 108px;
+  padding: 0 8px;
+}
+
+.sky-row .list-sub {
+  flex: none;
+}
+
+.sky-row > .list-thumb,
+.sky-picture {
+  width: 100%;
+  height: 76px;
+}
+
+.sky-row > .list-thumb img,
+.sky-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.asset-list .sky-row > .list-main {
+  flex: none;
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Why the picked sky is not the one in view. */
+.sky-elsewhere {
+  color: var(--warn);
 }

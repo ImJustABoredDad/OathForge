@@ -558,6 +558,97 @@ assert.equal(alphaAt(masked, chunkIndex, maskedLayer, 32 * 64 + 44), 0, 'untouch
 texturePainter.finish(maskStroke)
 console.log('PASS: the paint brush keeps to its slope and height limits (mask)')
 
+// ── Ground effects: which layer's effect grows in each cell (MCNK 0x40) and the cleared cells (0x50) ──
+{
+  const { cellEffect } = await import('../src/renderer/src/components/world/terrain-paint.ts')
+  const file = Buffer.from(layered)
+  // A real header's bits: row 1 names layer 1 in columns 0 and 3; row 2 has column 6 cleared.
+  const at = readChunks(file).filter((c) => c.id === 'MCNK')[chunkIndex].start
+  file.writeUInt16LE(0b01000001, 0x40 + at + 2)
+  file[0x50 + at + 2] = 0b01000000
+  const t = readAdt(file, 10, 20, { bigAlpha: false })
+  const cellsOf = (tile, c = chunkIndex) => [...tile.effectCells.slice(c * 64, c * 64 + 64)]
+  assert.deepEqual(cellsOf(t).flatMap((v, i) => (v ? [[i, v]] : [])), [[8, 1], [11, 1]]) // prettier-ignore
+  assert.deepEqual(
+    [...t.noEffect.slice(chunkIndex * 64, chunkIndex * 64 + 64)].flatMap((v, i) => (v ? [i] : [])),
+    [22]
+  )
+
+  tilesByKey.set('10,20', t)
+  const grown = (tile = t) => Array.from({ length: 64 }, (_, c) => cellEffect(tile, chunkIndex, c))
+  const was = grown()
+  const layersWas = layerCountOf(t, chunkIndex)
+  const at0 = [10 * TILE_SIZE - ZEROPOINT + CHUNK_SIZE * 3, 20 * TILE_SIZE - ZEROPOINT + CHUNK_SIZE * 2]
+  const spot = (col, row) => [at0[0] + ((col + 0.5) * CHUNK_SIZE) / 8, at0[1] + ((row + 0.5) * CHUNK_SIZE) / 8]
+  // The smallest brush paints the cell under the cursor only, and nothing else changes.
+  const s1 = texturePainter.begin()
+  texturePainter.paintEffect(s1, ...spot(5, 6), { radius: 1 }, 1234)
+  const d1 = texturePainter.finish(s1)
+  assert.equal(d1.edits.length, 1)
+  assert.equal(texturePainter.effectAt(...spot(5, 6)), 1234)
+  assert.deepEqual(grown().filter((_, i) => i !== 53), was.filter((_, i) => i !== 53), 'the others keep theirs') // prettier-ignore
+  const painted1 = grown()
+  // Undo and redo.
+  texturePainter.restore(d1.edits, 'before')
+  assert.deepEqual(grown(), was)
+  assert.equal(layerCountOf(t, chunkIndex), layersWas)
+  texturePainter.restore(d1.edits, 'after')
+  assert.deepEqual(grown(), painted1)
+  // Saved and read back.
+  const saved = writeTextures(
+    file,
+    { textures: t.textures, chunks: [TexturePainter.chunkEdit(t, chunkIndex)] },
+    'effects'
+  )
+  assert.deepEqual(grown(readAdt(saved, 10, 20, { bigAlpha: false })), painted1, 'the file grows what was painted')
+  // Four effects and no more: the fifth is refused and counted, unless it takes all the cells of one.
+  const s2 = texturePainter.begin()
+  for (const [i, id] of [2001, 2002, 2003, 2004, 2005, 2006].entries())
+    texturePainter.paintEffect(s2, ...spot(i, 0), { radius: 1 }, id)
+  assert.equal(s2.full.size, 1)
+  assert.equal(new Set(grown().filter(Boolean)).size, 4)
+  texturePainter.finish(s2)
+  // With replaceRarest it takes the place of the rarest, and that one's cells grow the commonest.
+  const s2b = texturePainter.begin()
+  texturePainter.paintEffect(s2b, ...spot(7, 7), { radius: 1, replaceRarest: true }, 3001)
+  assert.equal(texturePainter.effectAt(...spot(7, 7)), 3001)
+  assert.equal(s2b.replaced.size, 1)
+  assert.equal(s2b.full.size, 0)
+  texturePainter.restore(texturePainter.finish(s2b).edits, 'before')
+  // Effects that scatter nothing make room first, and nothing else changes.
+  const s2c = texturePainter.begin()
+  const rest = grown()
+  texturePainter.paintEffect(s2c, ...spot(7, 7), { radius: 1, scatters: (id) => (id === 7 ? 0 : id) }, 3001)
+  assert.deepEqual(grown(), rest.map((v, i) => (i === 63 ? 3001 : v === 7 ? 0 : v))) // prettier-ignore
+  texturePainter.restore(texturePainter.finish(s2c).edits, 'before')
+  // A row that scatters the same counts as the effect.
+  const s3 = texturePainter.begin()
+  assert.equal(texturePainter.paintEffect(s3, ...spot(5, 6), { radius: 1, same: [77, 1234] }, 77).size, 0)
+  // Erase.
+  texturePainter.paintEffect(s3, ...spot(5, 6), { radius: 1 }, null)
+  assert.ok(texturePainter.finish(s3))
+  assert.equal(texturePainter.effectAt(...spot(5, 6)), 0)
+
+  // Texture painting: cells painted by hand keep their effect, the others follow the texture on top.
+  const s4 = texturePainter.begin()
+  assert.ok(texturePainter.fillEffect(s4, t, null))
+  texturePainter.paintEffect(s4, ...spot(2, 2), { radius: 1 }, 4321)
+  texturePainter.finish(s4)
+  const s5 = texturePainter.begin()
+  for (let i = 0; i < 30; i++)
+    texturePainter.paint(s5, cx, cz, { radius: 60, falloff: 'plateau', replaceWeakest: true }, 'tileset\\a.blp', 0.5, false) // prettier-ignore
+  texturePainter.finish(s5)
+  assert.equal(texturePainter.effectAt(...spot(2, 2)), 4321, 'the hand-painted cell keeps its effect')
+  assert.equal(grown().filter(Boolean).length, 1)
+  // Only where a texture shows.
+  const s6 = texturePainter.begin()
+  assert.equal(texturePainter.fillEffect(s6, t, 99, { onlyTexture: 'tileset\\not-here.blp' }), false)
+  assert.equal(texturePainter.fillEffect(s6, t, 99, { onlyTexture: 'tileset\\A.blp' }), true)
+  texturePainter.finish(s6)
+  assert.ok(grown().every((v) => v === 99))
+  console.log('PASS: ground effects are read, painted, erased, undone, saved and kept by texture painting')
+}
+
 // ── Vertex colours, shadows and liquids: written into the ADT (MH2O added when missing), offsets kept right ──
 {
   const { gridOf, layerHeights, layerDepths, chunkOf, layerOf } = await import('../src/shared/liquid.ts')
@@ -574,6 +665,10 @@ console.log('PASS: the paint brush keeps to its slope and height limits (mask)')
   const lake = new Array(256).fill(null)
   lake[5] = chunkOf(null, [layerOf(grid, 0)])
   lake[200] = chunkOf(null, [layerOf({ ...gridOf(null, 2, -3), cells: new Uint8Array(64).fill(1) }, 2)])
+  // Depths alone (format 2) mean height 0 to the client: only ocean at sea level is stored that way.
+  lake[201] = chunkOf(null, [layerOf({ ...gridOf(null, 2, 0), cells: new Uint8Array(64).fill(1) }, 2)])
+  // What earlier versions wrote for ocean at another height.
+  lake[202] = { layers: [{ ...lake[201].layers[0], minHeight: 113.5, maxHeight: 113.5 }], attributes: null }
   const lit = patchTerrain(layered, {
     x: 10,
     y: 20,
@@ -626,10 +721,13 @@ console.log('PASS: the paint brush keeps to its slope and height limits (mask)')
   assert.equal(layerHeights(w5)[0], 12.5)
   assert.equal(layerDepths(w5)[0], 40)
   assert.ok(litTile.water[5].attributes, 'fishable cells are written')
-  assert.equal(litTile.water[200].layers[0].format, 2, 'ocean keeps its depth-only format')
-  assert.equal(litTile.water[200].layers[0].minHeight, -3)
+  assert.equal(litTile.water[200].layers[0].format, 0, 'ocean away from sea level has heights')
+  assert.equal(layerHeights(litTile.water[200].layers[0])[40], -3)
+  assert.equal(litTile.water[201].layers[0].format, 2, 'ocean at sea level is depths only')
+  assert.equal(litTile.water[202].layers[0].format, 0, 'old depth-only ocean gets heights when saved')
+  assert.equal(layerHeights(litTile.water[202].layers[0])[40], 113.5)
   assert.equal(litTile.water[0], null)
-  assert.ok(litTile.liquid && litTile.liquid.indices.length === (4 + 64) * 6, 'the drawn liquid has every wet cell')
+  assert.ok(litTile.liquid && litTile.liquid.indices.length === (4 + 64 * 3) * 6, 'the drawn liquid has every wet cell')
   // Saved again: the MH2O is replaced (not added twice), and liquids nobody edited come back the same.
   const again = patchTerrain(lit, {
     x: 10,
@@ -749,7 +847,7 @@ console.log('PASS: the paint brush keeps to its slope and height limits (mask)')
   const both = sea.water[200]
   assert.equal(both.layers.length, 2, 'the chunk has the sea and the lake')
   assert.equal(both.layers[0].type, 2)
-  assert.equal(both.layers[0].format, 2)
+  assert.equal(both.layers[0].format, 0)
   assert.equal(both.layers[1].type, 5)
   assert.deepEqual(seaPainter.waterAt(seaX, seaZ), { type: 5, level: 2 })
   assert.deepEqual(seaPainter.waterAt(seaX + UNIT_SIZE, seaZ), { type: 2, level: -3 })
@@ -1289,4 +1387,25 @@ console.log('PASS: the paint brush keeps to its slope and height limits (mask)')
   console.log(
     'PASS: hardness, ramps, selection, copy and paste, whole-tile actions, sloped water, PNGs, brushes and WMO maps'
   )
+}
+
+// ── Specular companions: the texture as DXT3 with no alpha, every mipmap kept ──
+{
+  const { encodeBlpDxt1 } = await import('../src/main/client/blp-write.ts')
+  const { matteSpecular, specularPath } = await import('../src/main/client/blp-specular.ts')
+  const { decodeBlp } = await import('../src/main/client/blp.ts')
+  assert.equal(specularPath('Tileset\\A\\B.blp'), 'Tileset\\A\\B_s.blp')
+  assert.equal(specularPath('Tileset\\A\\B_s.blp'), null)
+  const rgba = new Uint8Array(16 * 16 * 4)
+  for (let p = 0; p < 256; p++) rgba.set([p, 80, 255 - p, 255], p * 4)
+  const plain = encodeBlpDxt1(rgba, 16, 16)
+  const made = matteSpecular(plain)
+  assert.deepEqual([made[8], made[9], made[10]], [2, 8, 1], 'DXT3 with 8-bit alpha')
+  const [a, b] = [decodeBlp(plain, 'a').rgba, decodeBlp(made, 'b').rgba]
+  for (let p = 0; p < 256; p++) {
+    for (let c = 0; c < 3; c++) assert.ok(Math.abs(a[p * 4 + c] - b[p * 4 + c]) <= 1, 'same colours')
+    assert.equal(b[p * 4 + 3], 0, 'no shine')
+  }
+  assert.equal(matteSpecular(Buffer.from('nope')), null)
+  console.log('PASS: missing specular companions are made from the texture')
 }
