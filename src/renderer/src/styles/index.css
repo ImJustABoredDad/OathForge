@@ -11,6 +11,8 @@
 @import './preview.css';
 @import './displays.css';
 @import './set-maker.css';
+@import './item-series.css';
+@import './item-modifier.css';
 @import './map.css';
 @import './map-info.css';
 @import './map-edit.css';

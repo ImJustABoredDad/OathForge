@@ -6,6 +6,7 @@ import { fa } from '../lib/icons'
 import { openModal } from './modal'
 import { scrollTopButton } from './scroll-top'
 import { sharedThumbnails, type ThumbKind } from './model-view/thumbnails'
+import {spellDescription} from './spell-description'
 import { drawSpellIcon } from './spell-icon'
 
 /** Lookups whose results are 3D models: each row shows a small picture of the model, drawn as the row scrolls into view. */
@@ -177,11 +178,12 @@ function pickFrom(kind: LookupKind, multiple: boolean, options: PickerOptions): 
       syncTicks()
     })
 
+    const description = kind === 'spell' ? spellDescription() : null
     const modal = openModal({
       title: `Find ${LOOKUP_TITLES[kind].toLowerCase()}`,
       icon: faMagnifyingGlass,
       width: 560,
-      body: h('div', { class: 'picker' }, input, tools, list, bar),
+      body: h('div', { class: 'picker' }, input, tools, list, description?.el, bar),
       onCancel: () => {
         observer.disconnect()
         resolve(null)
@@ -364,6 +366,7 @@ function pickFrom(kind: LookupKind, multiple: boolean, options: PickerOptions): 
 
     function markActive(scroll: boolean): void {
       for (const row of list.querySelectorAll('.picker-row.active')) row.classList.remove('active')
+      description?.show(Number(results[active]?.id))
       const row = list.children[active]
       row?.classList.add('active')
       if (scroll) row?.scrollIntoView({ block: 'nearest' })

@@ -1,3 +1,5 @@
+import { createSelection } from '../../components/record/selection'
+import { confirmModal } from '../../components/modal'
 // Smart AI: edit the smart_scripts of creatures, game objects, area triggers and timed action lists.
 //
 // What an event, action or target takes, and which events a script type may use, is read from the TrinityCore
@@ -519,7 +521,56 @@ export function createSmartAiEditor(core) {
     await openScript(s.type, entry, rows)
   }
 
+  const scriptKey = (s) => s.type + ':' + s.entry
+
+  async function deleteScripts(rows) {
+    if (!rows.length || saving) return
+    const current = state.script
+    const includesOpen = current && rows.some((row) => scriptKey(row) === scriptKey(current))
+    if (includesOpen && dirty()) return core.ui.showToast('Save or revert the open script first.', 'error')
+    const ok = await confirmModal({
+      title: 'Delete ' + plural(rows.length, 'script') + '?',
+      message: h(
+        'div',
+        { class: 'form-stack' },
+        h('p', {}, 'All events in these scripts will be permanently deleted. Their owners will be kept.'),
+        h(
+          'div',
+          { class: 'delete-review' },
+          ...rows.map((s) =>
+            h(
+              'section',
+              {},
+              h('strong', {}, scriptTypeName(s.type) + ' ' + s.entry + '  ' + s.name),
+              plural(s.events, 'event')
+            )
+          )
+        )
+      ),
+      confirmLabel: 'Delete ' + rows.length,
+      danger: true
+    })
+    if (!ok || saving || state.script !== current || (includesOpen && dirty())) return
+    saving = true
+    const page = ui
+    page.root.inert = true
+    try {
+      await queries.transaction(rows.map((s) => ['smart-ai.scripts.delete', [s.type, s.entry]]))
+      if (includesOpen) state.script = null
+      page.selection.end()
+      await loadList()
+      renderAll()
+      core.ui.showToast('Deleted ' + plural(rows.length, 'script') + '.', 'success')
+    } catch (err) {
+      core.ui.showToast('Could not delete: ' + (err?.message ?? err), 'error')
+    } finally {
+      page.root.inert = false
+      saving = false
+    }
+  }
+
   async function deleteScript() {
+    if (ui.selectedScripts) return deleteScripts(ui.selectedScripts)
     const s = state.script
     if (!s || saving) return
     if (s.saved === null) {
@@ -941,6 +992,7 @@ export function createSmartAiEditor(core) {
       events: (a, b) => a.events - b.events || a.entry - b.entry
     }[state.sortBy]
     found.sort(state.descending ? (a, b) => compare(b, a) : compare)
+    ui.selection.update(found)
     renderSortButtons()
     ui.count.textContent =
       text || state.type !== 'all'
@@ -970,7 +1022,7 @@ export function createSmartAiEditor(core) {
             ),
             h('span', { class: 'list-meta' }, h('span', {}, plural(s.events, 'event')))
           )
-          item.addEventListener('click', () => openScript(s.type, s.entry))
+          ui.selection.bind(item, s, () => openScript(s.type, s.entry))
           return item
         }),
         !found.length && !state.loading && !state.listError
@@ -986,7 +1038,7 @@ export function createSmartAiEditor(core) {
     ui.save.disabled = !isDirty
     ui.revert.disabled = !isDirty || state.script?.saved === null
     ui.copy.disabled = !state.script
-    ui.remove.disabled = !state.script
+    ui.remove.disabled = ui.selectedScripts ? !ui.selectedScripts.length : !state.script
     ui.mark.hidden = !isDirty
     updateMainFoot()
   }
@@ -1298,12 +1350,28 @@ export function createSmartAiEditor(core) {
     ui.mainFoot = h('div', { class: 'list-footer muted' }, ui.mainCount)
     core.ui.addScrollTop?.(ui.list, ui.foot)
     core.ui.addScrollTop?.(ui.scroll, ui.mainFoot)
+
+    ui.selection = createSelection(
+      scriptKey,
+      () => (state.script ? scriptKey(state.script) : null),
+      renderList,
+      (rows) => {
+        ui.selectedScripts = rows
+        ui.remove.replaceChildren(icon('trash'), rows ? 'Delete selected (' + rows.length + ')' : 'Delete')
+        ui.remove.title = rows ? 'Review selected scripts' : 'Delete this script'
+        ui.remove.classList.toggle('danger', !!rows?.length)
+        ui.remove.classList.toggle('ghost', !rows?.length)
+        ui.remove.classList.toggle('danger-text', !rows?.length)
+        updateHead()
+      }
+    )
     const side = h(
       'aside',
       { class: 'list panel' },
-      h('div', { class: 'list-search' }, icon('magnifying-glass'), search),
+      h('div', { class: 'list-search' }, icon('magnifying-glass'), search, ui.selection.toggle),
       h('div', { class: 'list-sort' }, h('div', { class: 'sort-group' }, ...Object.values(sortButtons)), reload),
       h('div', { class: 'list-facets' }, typeSelect),
+      ui.selection.bar,
       ui.list,
       ui.foot
     )
@@ -1342,6 +1410,7 @@ export function createSmartAiEditor(core) {
     return {
       isDirty: dirty,
       async canLeave() {
+        if (saving) return false
         if (!dirty()) return true
         if (!(await leaveScript())) return false
         if (dirty()) state.script = null

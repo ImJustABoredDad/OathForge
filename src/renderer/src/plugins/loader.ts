@@ -1,4 +1,5 @@
-import { PLUGIN_API_VERSION, type Dispose, type PluginApi } from '@shared/plugin-api'
+import type { Dispose, PluginApi } from '@shared/plugin-api'
+import { APP_VERSION } from '../../../app-version'
 import type { PluginInfo } from '@shared/plugins'
 import { debounce, errorMessage } from '../lib/dom'
 import { CheckStop, createPluginApi, type CheckReport } from './api'
@@ -149,7 +150,7 @@ async function coreInfos(): Promise<PluginInfo[]> {
       description: p.description,
       author: 'Oath Forge',
       main: '',
-      apiVersion: PLUGIN_API_VERSION
+      minAppVersion: APP_VERSION
     }
   }))
 }

@@ -1,4 +1,5 @@
-import { PLUGIN_API_VERSION, type Dispose } from '@shared/plugin-api'
+import type { Dispose } from '@shared/plugin-api'
+import { APP_VERSION } from '../../../../app-version'
 import type { PageDef } from '../../pages'
 import { createPluginApi } from '../../plugins/api'
 import { h } from '../../lib/dom'
@@ -21,7 +22,7 @@ export function activateSmartAi(): Dispose {
     description: 'Edit and validate SmartAI scripts.',
     author: 'Oath Forge',
     main: '',
-    apiVersion: PLUGIN_API_VERSION
+    minAppVersion: APP_VERSION
   }
   const api = createPluginApi({
     manifest,

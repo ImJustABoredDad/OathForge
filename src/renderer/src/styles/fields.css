@@ -299,3 +299,28 @@ textarea {
 textarea:focus {
   border-color: var(--border-focus);
 }
+
+.spell-description {
+  display: grid;
+  gap: 4px;
+  padding: 10px 14px;
+  color: var(--text);
+  background: var(--bg-inset);
+  border-top: 1px solid var(--border);
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.spell-description strong {
+  color: var(--accent-text);
+}
+.picker .spell-description {
+  height: 90px;
+  overflow: auto;
+  align-content: start;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.picker:has(.spell-description) .picker-list {
+  height: clamp(150px, 40vh, 350px);
+}

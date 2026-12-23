@@ -1,0 +1,147 @@
+.series-panel {
+  width: clamp(380px, 45%, 680px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  overflow: auto;
+}
+.series-heading,
+.series-range,
+.series-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.series-heading {
+  font-size: 15px;
+}
+.series-heading > .icon {
+  color: var(--accent-text);
+}
+.series-panel p {
+  margin: 0;
+  line-height: 1.5;
+}
+.series-range label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.series-range input {
+  width: 105px;
+}
+.series-range label + label input {
+  width: 80px;
+}
+.series-range {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-block: 1px solid var(--border);
+}
+.series-prefix {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.series-prefix input[type='text'] {
+  flex: 1;
+  min-width: 85px;
+}
+.series-grid {
+  overflow: auto;
+  min-height: 150px;
+}
+.series-grid table {
+  width: 100%;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.series-grid :is(td, th) {
+  padding: 7px 7px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+.series-grid th {
+  color: var(--text-muted);
+  font-size: 12px;
+  position: sticky;
+  top: 0;
+  background: var(--bg-header);
+  z-index: 2;
+}
+.series-grid :is(td, th):first-child {
+  position: sticky;
+  left: 0;
+  text-align: left;
+  background: var(--bg-panel);
+}
+.series-grid th:first-child {
+  z-index: 3;
+  background: var(--bg-header);
+}
+.series-grid tr:hover td {
+  background: var(--bg-hover);
+}
+.series-grid th:nth-child(2) {
+  text-align: left;
+}
+.series-quality {
+  width: 120px;
+  font-size: 12px;
+}
+.series-identity {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  text-align: left;
+}
+.series-identity small {
+  font-size: 11px;
+}
+.series-grid tbody tr:last-child td:nth-child(n + 3) {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.series-name {
+  max-width: 185px;
+}
+.series-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.series-name .gear-icon {
+  flex: none;
+}
+.series-message:empty {
+  display: none;
+}
+.series-message[data-kind='error'] {
+  color: var(--error);
+}
+.series-message[data-kind='warn'] {
+  color: var(--warn);
+}
+.series-message[data-kind='ok'] {
+  color: var(--ok);
+}
+@media (max-width: 1100px) {
+  .page-body.split.series-body {
+    flex-direction: column;
+    overflow: auto;
+  }
+  .series-body .editor-pane {
+    min-height: 530px;
+  }
+  .series-panel {
+    width: 100%;
+    flex: none;
+  }
+}
+
+.series-body .editor .tab {
+  padding-inline: 8px;
+}

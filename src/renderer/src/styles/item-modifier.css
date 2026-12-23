@@ -1,0 +1,128 @@
+.modifier-body .list {
+  width: clamp(275px, 29%, 390px);
+}
+.modifier-form,
+.modifier-controls,
+.modifier-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-width: 0;
+}
+.modifier-form {
+  flex: 1.1;
+  overflow: auto;
+}
+.modifier-form .panel {
+  flex: none;
+}
+.modifier-intro {
+  padding: 14px;
+}
+.modifier-intro .icon,
+.modifier-delta b {
+  color: var(--accent-text);
+}
+.modifier-intro p {
+  line-height: 1.5;
+  margin: 8px 0 12px;
+}
+.modifier-common,
+.modifier-common label,
+.modifier-pager,
+.modifier-results header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.modifier-common {
+  flex-wrap: wrap;
+}
+.modifier-common input,
+.modifier-field input.num {
+  width: 78px;
+  text-align: right;
+}
+.modifier-field {
+  display: grid;
+  grid-template-columns: minmax(105px, 1fr) minmax(0, 1fr) 78px auto;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--row-line);
+}
+.modifier-field.enabled {
+  background: var(--bg-active);
+}
+.modifier-field .muted {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.modifier-field label,
+.modifier-controls header label {
+  cursor: pointer;
+}
+.modifier-review {
+  flex: 1;
+  gap: 0;
+}
+.modifier-results {
+  overflow: auto;
+  flex: 1;
+}
+.modifier-results p,
+.modifier-results section,
+.modifier-pager {
+  padding: 14px;
+  margin: 0;
+  line-height: 1.5;
+}
+.modifier-results section {
+  border-bottom: 1px solid var(--border);
+}
+.modifier-results header {
+  margin-bottom: 9px;
+  overflow-wrap: anywhere;
+}
+.modifier-results header span {
+  font-variant-numeric: tabular-nums;
+}
+.modifier-delta {
+  display: grid;
+  grid-template-columns: 1fr auto auto minmax(45px, auto);
+  align-items: center;
+  gap: 10px;
+  padding: 3px 0;
+  font-variant-numeric: tabular-nums;
+}
+.modifier-delta b {
+  text-align: right;
+}
+.modifier-error {
+  color: var(--error);
+}
+@media (max-width: 1120px) {
+  .page-body.split.modifier-body {
+    display: grid;
+    grid-template-columns: minmax(250px, 36%) 1fr;
+    grid-template-rows: 60% 1fr;
+  }
+  .modifier-body .list {
+    width: 100%;
+    grid-row: span 2;
+  }
+  .modifier-review {
+    min-height: 0;
+  }
+}
+.modifier-body .list-selection {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.modifier-form,
+.modifier-review {
+  min-height: 0;
+}

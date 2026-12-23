@@ -17,6 +17,7 @@ export interface RecordIndex<L extends ListItem> {
   load(force?: boolean): Promise<void>
   upsert(item: L): void
   remove(entry: number): void
+  removeMany?(entries: ReadonlySet<number>): void
   /** Called whenever the rows or the loading state change. Returns an unsubscribe function. */
   subscribe(listener: () => void): () => void
 }
@@ -59,6 +60,10 @@ export function createRecordIndex<L extends ListItem>(fetch: () => Promise<L[]>)
     },
     remove(entry) {
       items = items.filter((i) => i.entry !== entry)
+      notify()
+    },
+    removeMany(entries) {
+      items = items.filter((i) => !entries.has(i.entry))
       notify()
     },
     subscribe(listener) {

@@ -436,3 +436,44 @@ assert.equal(customSet[7].template.socketBonus, 345)
 for (const head of [-1, NaN, Infinity, 0.12345, undefined])
   assert.throws(() => gearRows({ ...gear, weights: { ...weights, head } }), /weight for Helm/)
 console.log('Set Maker regression checks passed')
+
+const series = (first) =>
+  Array.from({ length: 10 }, (_, i) => ({
+    template: {
+      ...madeItems[0].template,
+      entry: first + i,
+      name: 'T' + (i + 1) + ' Test',
+      stat_value1: Math.round(100 * 1.1 ** i)
+    }
+  }))
+await assert.rejects(items.createSeries(series(89997)), /already used/)
+await assert.rejects(items.createSeries(series(91001)), /forced failure/)
+assert.deepEqual(read('SELECT COUNT(*) FROM item_template WHERE entry BETWEEN 91001 AND 91010'), [[0]])
+const savedSeries = await items.createSeries(series(95001))
+assert.deepEqual(
+  savedSeries.map((r) => r.template.stat_value1),
+  [100, 110, 121, 133, 146, 161, 177, 195, 214, 236]
+)
+assert.equal(savedSeries[9].template.entry, 95010)
+console.log('Item series transaction checks passed')
+
+const modifierRepo = new ItemRepository({ ...world, pool: () => conn })
+const originals = await modifierRepo.modifierRows([95001,95002])
+const edits = originals.map(before => ({before, changes: {stat_value1: before.stat_value1 + 20, dmg_min1: 40.5, dmg_max1:80}}))
+const values = () => read('SELECT stat_value1,stat_type1,dmg_min1,dmg_max1,armor FROM item_template WHERE entry IN (95001,95002) ORDER BY entry')
+const untouched = values()
+await assert.rejects(modifierRepo.applyModifiers([{before:originals[0],changes:{stat_type1:1}}]), /Unsupported/)
+await assert.rejects(modifierRepo.applyModifiers([{before:originals[0],changes:{stat_value1:32768}}]), /32767/)
+await assert.rejects(modifierRepo.applyModifiers([{before:originals[0],changes:{dmg_min1:80,dmg_max1:10}}]), /minimum/)
+await assert.rejects(modifierRepo.applyModifiers([edits[0],edits[0]]), /Duplicate/)
+await assert.rejects(modifierRepo.modifierRows([95001,999999]), /no longer exist/)
+db.exec("CREATE TRIGGER reject_change BEFORE UPDATE ON item_template WHEN NEW.entry=95002 BEGIN SELECT RAISE(ABORT,'forced failure'); END")
+await assert.rejects(modifierRepo.applyModifiers(edits), /forced failure/)
+assert.deepEqual(values(), untouched)
+db.exec("DROP TRIGGER reject_change")
+await assert.rejects(modifierRepo.applyModifiers([edits[0],{...edits[1],before:{...originals[1],stat_type1:4}}]), /changed since preview/)
+assert.deepEqual(values(), untouched)
+assert.equal(await modifierRepo.applyModifiers(edits), 2)
+assert.deepEqual(values(),untouched.map(([value,type,,,armor])=>[value+20,type,40.5,80,armor]))
+await assert.rejects(modifierRepo.applyModifiers(edits), /changed since preview/)
+console.log('Item modifier transaction checks passed')

@@ -1,3 +1,4 @@
+import { createSelection } from './selection'
 import {
   faArrowDown19,
   faArrowDown91,
@@ -42,6 +43,8 @@ export interface RowView {
 
 export interface RecordListConfig<L extends ListItem> {
   index: RecordIndex<L>
+  /** Keep checkboxes visible and retain selections across searches. */
+  multiSelect?: boolean
   /** Settings section that stores the sort order (none: the sort isn't remembered). */
   settingsKey?:
     | 'creatureList'
@@ -76,6 +79,7 @@ export interface RecordListConfig<L extends ListItem> {
 export interface RecordList<L extends ListItem = ListItem> {
   el: HTMLElement
   setActive(entry: number | null): void
+  endSelection(): void
   focusSearch(): void
   /** The rows that pass the filter, in list order. */
   visible(): readonly L[]
@@ -125,7 +129,8 @@ export function amountSort<L extends ListItem>(key: string, label: string, value
  */
 export function createRecordList<L extends ListItem>(
   config: RecordListConfig<L>,
-  onSelect: (entry: number) => void
+  onSelect: (entry: number) => void,
+  onSelection?: (rows: L[] | null) => void
 ): RecordList<L> {
   const { index, sorts } = config
   const ROW_HEIGHT = config.thumbnail ? 52 : DEFAULT_ROW_HEIGHT
@@ -180,6 +185,19 @@ export function createRecordList<L extends ListItem>(
     footer
   )
 
+  const selection = onSelection
+    ? createSelection<L, number>(
+        (row) => row.entry,
+        () => active,
+        renderRows,
+        onSelection,
+        config.multiSelect ? () => index.items() : undefined
+      )
+    : null
+  if (selection) {
+    if (!config.multiSelect) input.after(selection.toggle)
+    viewport.before(selection.bar)
+  }
   const chosen = (facet: Facet): string => facetBoxes.find((b) => b.facet === facet)!.select.value
 
   /** The choices of one drop-down: the values the rows have (subtypes: of the chosen type). */
@@ -232,6 +250,7 @@ export function createRecordList<L extends ListItem>(
     const exact = isNumber ? rows.findIndex((item) => item.entry === Number(q)) : -1
     if (exact > 0) rows.unshift(...rows.splice(exact, 1))
     view = rows
+    selection?.update(view)
     spacer.style.height = `${view.length * ROW_HEIGHT}px`
     renderSortButtons()
     renderFooter()
@@ -350,7 +369,10 @@ export function createRecordList<L extends ListItem>(
       ),
       h('span', { class: 'list-meta' }, ...v.meta.map((m) => h('span', { class: m.className }, m.text)))
     )
-    el.addEventListener('click', () => onSelect(item.entry))
+
+    const open = () => onSelect(item.entry)
+    if (selection) selection.bind(el, item, open)
+    else el.addEventListener('click', open)
     return el
   }
 
@@ -365,17 +387,22 @@ export function createRecordList<L extends ListItem>(
   }
 
   // ── Events ───────────────────────────────────────────────────────
-  input.addEventListener(
-    'input',
-    debounce(() => {
-      query = input.value
-      viewport.scrollTop = 0
-      rebuild()
-    }, 120)
-  )
+  function applySearch(): void {
+    if (query === input.value) return
+    query = input.value
+    viewport.scrollTop = 0
+    rebuild()
+  }
+  const delayedSearch = debounce(applySearch, 120)
+  selection?.toggle.addEventListener('click', applySearch)
+  input.addEventListener('input', () => {
+    if (selection?.enabled()) applySearch()
+    else delayedSearch()
+  })
 
   // Arrow keys in the filter box move through the list; Enter opens the highlighted or first match.
   input.addEventListener('keydown', (e) => {
+    if (selection?.enabled()) return
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Enter') return
     if (view.length === 0) return
     e.preventDefault()
@@ -418,6 +445,7 @@ export function createRecordList<L extends ListItem>(
       input.focus()
       input.select()
     },
+    endSelection: () => selection?.end(),
     visible: () => view,
     refilter: rebuild,
     dispose() {

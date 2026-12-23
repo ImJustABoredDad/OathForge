@@ -1,3 +1,4 @@
+import type { ItemPatch } from './item/modifier'
 import type { CreatureListItem, CreatureRecord, CreatureUsage } from './creature/tables'
 import type { GameObjectListItem, GameObjectRecord, GameObjectUsage } from './gameobject/tables'
 import type { ConnectionTestResult } from './database'
@@ -101,7 +102,7 @@ export const RECORD_APIS = {
   },
   items: {
     prefix: 'item',
-    methods: ['list', 'load', 'save', 'changeId', 'create', 'createSet', 'delete', 'nextEntry', 'usage']
+    methods: ['list', 'load', 'save', 'changeId', 'create', 'createSet', 'createSeries', 'modifierRows', 'applyModifiers', 'delete', 'nextEntry', 'usage']
   },
   loot: { prefix: 'loot', methods: ['list', 'load', 'save', 'create', 'delete', 'nextEntry', 'usage'] },
   itemSets: { prefix: 'item-set', methods: ['listSets', 'load', 'save', 'create', 'delete', 'nextEntry', 'assigned'] },
@@ -459,6 +460,9 @@ export interface Api {
     changeId(from: number, to: number): Promise<ItemRecord>
     /** Creates eight new weighted armor items in one transaction. */
     createSet(draft: GearSetDraft): Promise<ItemRecord[]>
+    createSeries(records: ItemRecord[]): Promise<ItemRecord[]>
+    modifierRows(entries:number[]):Promise<ItemPatch['before'][]>
+    applyModifiers(patches:ItemPatch[]):Promise<number>
     /** Inserts a new item, either with default values or copied from `copyFrom`. */
     create(entry: number, name: string, copyFrom?: number): Promise<ItemRecord>
     delete(entry: number): Promise<void>

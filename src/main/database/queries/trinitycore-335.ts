@@ -98,6 +98,8 @@ WHERE v.ExtendedCost = ? ORDER BY v.entry, v.slot, v.item`,
     'SELECT (SELECT COUNT(*) FROM {starts} WHERE id = ?) + (SELECT COUNT(*) FROM {ends} WHERE id = ?) AS n',
   'giver.delete_quests': 'DELETE FROM {table} WHERE id = ?',
   'giver.load_quests': 'SELECT * FROM {table} WHERE id = ? ORDER BY quest',
+  'item.modifier_rows': 'SELECT ?? FROM item_template WHERE entry IN (?) ORDER BY entry',
+  'item.lock_modifiers': 'SELECT ?? FROM item_template WHERE entry IN (?) ORDER BY entry FOR UPDATE',
   'item.count_equipped':
     'SELECT COUNT(*) AS n FROM creature_equip_template WHERE ItemID1 = ? OR ItemID2 = ? OR ItemID3 = ?',
   'item.count_loot_rows': 'SELECT COUNT(*) AS n FROM {table} WHERE Item = ? AND Reference = 0',

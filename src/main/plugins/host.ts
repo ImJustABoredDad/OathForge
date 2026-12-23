@@ -12,7 +12,8 @@ import {
 import { stripTypeScriptTypes } from 'node:module'
 import { dirname, extname, join, normalize, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { PLUGIN_API_VERSION, type PluginManifest } from '@shared/plugin-api'
+import type { PluginManifest } from '@shared/plugin-api'
+import { checkAppVersion } from '../../app-version'
 import { CORE_PLUGIN_META } from '@shared/core-plugins'
 import { sql } from '../database/queries'
 import { BUILT_IN_QUERIES, type QueryName } from '../database/queries/trinitycore-335'
@@ -187,7 +188,7 @@ export class PluginHost {
   }
 
   /**
-   * What the main process can check before a plugin runs: plugin.json, the API version, the
+   * What the main process can check before a plugin runs: plugin.json, the minimum app version, the
    * entry and node scripts, and the syntax of every script in the folder (with line and column).
    */
   check(id: string): PluginFileCheck {
@@ -201,16 +202,6 @@ export class PluginHost {
       result.errors.push(errorText(err))
       return result
     }
-    const version = manifest.apiVersion ?? PLUGIN_API_VERSION
-    if (version > PLUGIN_API_VERSION)
-      result.errors.push(
-        `It needs plugin API ${version}; this app has ${PLUGIN_API_VERSION}. Update the app.`
-      )
-    else if (version < PLUGIN_API_VERSION)
-      result.errors.push(
-        `It was written for plugin API ${version}, which this app no longer runs. ` +
-          `Update it to the global core (press Update Types for core.d.ts), then set "apiVersion": ${PLUGIN_API_VERSION} in plugin.json.`
-      )
     if (manifest.node) {
       if (!existsSync(join(dir, manifest.node)))
         result.errors.push(`The node script "${manifest.node}" isn't in the folder.`)
@@ -501,7 +492,7 @@ export function readManifest(dir: string, folderName: string): PluginManifest {
     author: typeof raw.author === 'string' ? raw.author : '',
     main,
     node: typeof raw.node === 'string' ? raw.node.trim() : undefined,
-    apiVersion: typeof raw.apiVersion === 'number' ? raw.apiVersion : PLUGIN_API_VERSION,
+    minAppVersion: checkAppVersion(raw.minAppVersion),
     defaultQuerySet:
       typeof raw.defaultQuerySet === 'string' && raw.defaultQuerySet.trim() ? raw.defaultQuerySet.trim() : undefined,
     // Checked field by field when the plugin starts (core.settings.define reports what's wrong).

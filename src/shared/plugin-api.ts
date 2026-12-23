@@ -63,9 +63,6 @@ import type { ColumnType, FieldDef, Option, Row, TableDef, Value } from './schem
 
 export type { Api, ColumnType, FieldDef, LookupKind, LookupResult, ModelScene, Option, Row, TableDef, Value }
 
-/** The plugin API version this app has. Raised when something plugins use stops working. */
-export const PLUGIN_API_VERSION = 3
-
 /** plugin.json */
 export interface PluginManifest {
   /** Lower case letters, digits and dashes; the folder's name. */
@@ -82,8 +79,8 @@ export interface PluginManifest {
    * The page calls its functions with core.nodeScript.invoke(name, ...args).
    */
   node?: string
-  /** The plugin API version it was written for (PLUGIN_API_VERSION). */
-  apiVersion?: number
+  /** Earliest supported Oath Forge release, written as major.minor.patch. */
+  minAppVersion: string
   /**
    * The plugin's default query set: the file in its queries folder (without .sql) it was written
    * for. Default: the first one.
@@ -1279,7 +1276,27 @@ export interface PagesApi {
   onOpen(pageId: string, handler: (root: HTMLElement, pageId: string) => void | Dispose): Dispose
 }
 
+/** A top-level Items tab. The host supplies the draft editor, preview and transactional insert. */
+export interface ItemSeriesDef {
+  label: string
+  description: string
+  count: number
+  /** Optional editable percentage applied between successive entries. */
+  defaultIncrease?: number
+  /** An editable prefix pattern. An empty string turns the prefix off. */
+  defaultPrefix?: string
+  generate(base: Row, increase?: number, prefix?: string): Row[]
+}
+
+export interface ItemModifierDef {
+  label: string
+  fields: {column: string; label: string; group: string; typeColumn?: string}[]
+  scale(column: string, value: number, percent: number): number
+}
+
 export interface EditorsApi {
+  addItemModifier(def: ItemModifierDef): Dispose
+  addItemSeries(def: ItemSeriesDef): Dispose
   addTab<R = any>(pageId: RecordPageId, tab: TabDef<R>): Dispose
   /** A button in the editor's header. */
   addButton<R = any>(pageId: RecordPageId, button: ButtonDef<R>): Dispose
@@ -1688,8 +1705,8 @@ export interface UtilsApi {
 
 /** The global `core`. */
 export interface PluginApi {
-  /** PLUGIN_API_VERSION. */
-  readonly apiVersion: number
+  /** The running Oath Forge release, from package.json. */
+  readonly appVersion: string
   readonly plugin: PluginInfo
 
   /** Sidebar pages, record editor pages, menu items, windows and navigation. */

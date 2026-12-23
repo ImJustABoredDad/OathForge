@@ -1,4 +1,4 @@
-import type { ButtonDef, ValidationResult, Dispose, ListRow, SlotContexts, SlotName, TabDef } from '@shared/plugin-api'
+import type { ItemModifierDef, ItemSeriesDef, ButtonDef, ValidationResult, Dispose, ListRow, SlotContexts, SlotName, TabDef } from '@shared/plugin-api'
 import type { PageDef } from '../pages'
 
 /**
@@ -13,6 +13,8 @@ type PageOpenHandler = (root: HTMLElement, pageId: string) => void | Dispose
 
 /** What plugins add to a record editor page, each item with the plugin that added it. */
 export interface RecordExtensions {
+  modifiers: ItemModifierDef[]
+  series: ItemSeriesDef[]
   tabs: TabDef[]
   buttons: ButtonDef[]
   checks: ((record: any) => ValidationResult)[]
@@ -97,7 +99,7 @@ export function addExtension<K extends ExtensionKind>(
 ): Dispose {
   let page = extensions.get(pageId)
   if (!page) {
-    page = { tabs: [], buttons: [], checks: [], beforeSave: [], afterSave: [], listColumns: [] }
+    page = { modifiers: [], series: [], tabs: [], buttons: [], checks: [], beforeSave: [], afterSave: [], listColumns: [] }
     extensions.set(pageId, page)
   }
   const list = page[kind] as Owned<RecordExtensions[K][number]>[]
@@ -113,6 +115,8 @@ export function addExtension<K extends ExtensionKind>(
 export function extensionsOf(pageId: string): { [K in ExtensionKind]: Owned<RecordExtensions[K][number]>[] } {
   const page = extensions.get(pageId)
   return {
+    modifiers: [...(page?.modifiers ?? [])],
+    series: [...(page?.series ?? [])],
     tabs: [...(page?.tabs ?? [])],
     buttons: [...(page?.buttons ?? [])],
     checks: [...(page?.checks ?? [])],

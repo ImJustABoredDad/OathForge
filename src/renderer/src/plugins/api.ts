@@ -29,7 +29,7 @@ import type {
   UiApi,
   WindowOptions
 } from '@shared/plugin-api'
-import { PLUGIN_API_VERSION } from '@shared/plugin-api'
+import { APP_VERSION } from '../../../app-version'
 import type { Row } from '@shared/schema'
 import { asNumber, asText, col, defaultRow, optionList, validateRow } from '@shared/schema'
 import { applyAppearance, getAppearance, onAppearanceChange } from '../lib/theme'
@@ -430,6 +430,22 @@ export function createPluginApi(ctx: ApiContext): PluginApi {
     }
 
   const editorsApi: EditorsApi = {
+    addItemModifier(def) {
+      if (!def || !isText(def.label, 'Item modifier label') || !isFunction(def.scale, 'Item modifier function')) return noop
+      if (!Array.isArray(def.fields) || !def.fields.length) {
+        fail('An item modifier needs fields.')
+        return noop
+      }
+      return register('Items tab: ' + def.label, () => addExtension('items', 'modifiers', id, def))
+    },
+    addItemSeries(def) {
+      if (!def || !isText(def.label, 'Item series label') || !isFunction(def.generate, 'Item series generator')) return noop
+      if (!Number.isSafeInteger(def.count) || def.count < 2) {
+        fail('An item series needs at least two items.')
+        return noop
+      }
+      return register('Items tab: ' + def.label, () => addExtension('items', 'series', id, def))
+    },
     addTab(pageId, def: TabDef) {
       const where = `core.editors.addTab("${pageId}")`
       if (!checkPage(pageId, where, true) || !def || !isText(def.label, `${where}: label`)) return noop
@@ -698,7 +714,7 @@ export function createPluginApi(ctx: ApiContext): PluginApi {
   if (manifest.settings) defineSettings(manifest.settings, 'plugin.json settings')
 
   const api: PluginApi = {
-    apiVersion: PLUGIN_API_VERSION,
+    appVersion: APP_VERSION,
     plugin: { id, name: manifest.name, version: manifest.version, baseUrl: base },
     pages: pagesApi,
     editors: editorsApi,

@@ -8,7 +8,8 @@ import {
   faWandSparkles,
   faKhanda
 } from '@fortawesome/free-solid-svg-icons'
-import type { ItemRecord } from '@shared/item/tables'
+import { spellDescription } from '../../components/spell-description'
+import { itemTemplate, type ItemRecord } from '@shared/item/tables'
 import type { EditorTab, SectionDef } from '../../components/record/record-editor'
 
 const range = (n: number): number[] => Array.from({ length: n }, (_, i) => i + 1)
@@ -27,6 +28,27 @@ const spellSections: SectionDef[] = range(5).map((i) => ({
     `spellcategorycooldown_${i}`
   ]
 }))
+
+function withSpellDescriptions(sections: SectionDef[]): Pick<EditorTab<ItemRecord>, 'sections' | 'render'> {
+  return {
+    sections,
+    render(ctx) {
+      const row = () => ctx.draft().template
+      return sections.map((section) => {
+        const panel = ctx.section(section, itemTemplate, 't', row)
+        const column = section.columns.find((key) => key === 'requiredspell' || key.startsWith('spellid_'))
+        if (column) {
+          const description = spellDescription()
+          panel.append(description.el)
+          const refresh = () => description.show(Number(row()[column]))
+          ctx.onUpdate(refresh)
+          refresh()
+        }
+        return panel
+      })
+    }
+  }
+}
 
 /** Where every item_template column appears; each is listed exactly once (entry is in the header). */
 export const ITEM_TABS: EditorTab<ItemRecord>[] = [
@@ -58,7 +80,7 @@ export const ITEM_TABS: EditorTab<ItemRecord>[] = [
     id: 'requirements',
     label: 'Requirements',
     icon: faListCheck,
-    sections: [
+    ...withSpellDescriptions([
       {
         title: 'Level, Skill & Spell',
         columns: ['ItemLevel', 'RequiredLevel', 'RequiredSkill', 'RequiredSkillRank', 'requiredspell']
@@ -70,7 +92,7 @@ export const ITEM_TABS: EditorTab<ItemRecord>[] = [
       { title: 'Only Usable In', columns: ['area', 'Map', 'HolidayId'] },
       { title: 'Classes', columns: ['AllowableClass'] },
       { title: 'Races', columns: ['AllowableRace'] }
-    ]
+    ])
   },
   {
     id: 'stats',
@@ -108,7 +130,7 @@ export const ITEM_TABS: EditorTab<ItemRecord>[] = [
       { title: 'Weapon', columns: ['delay', 'ammo_type', 'RangedModRange', 'MaxDurability'] }
     ]
   },
-  { id: 'spells', label: 'Spells', icon: faWandSparkles, sections: spellSections },
+  { id: 'spells', label: 'Spells', icon: faWandSparkles, ...withSpellDescriptions(spellSections) },
   {
     id: 'sockets',
     label: 'Sockets',

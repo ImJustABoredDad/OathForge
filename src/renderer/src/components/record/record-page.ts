@@ -122,15 +122,28 @@ export function renderRecordPage<R, L extends ListItem>(
     updateHeader()
     if (loaded) preview?.show(editor.record())
   })
-  const list = createRecordList({ ...config.list, row: hooks.row(config.list.row) }, (entry) => void open(entry))
+
+  let selection: L[] | null = null
+  let deleting = false
+  const list = createRecordList(
+    { ...config.list, row: hooks.row(config.list.row) },
+    (entry) => void open(entry),
+    (rows) => {
+      selection = rows
+      emptyHint.textContent = rows ? 'Click rows to select them. Shift-click to select a range.' : defaultHint
+      deleteBtn.replaceChildren(fa(faTrash), rows ? 'Delete selected (' + rows.length.toLocaleString() + ')' : 'Delete')
+      deleteBtn.classList.toggle('danger', !!rows?.length)
+      deleteBtn.classList.toggle('ghost', !rows?.length)
+      deleteBtn.classList.toggle('danger-text', !rows?.length)
+      deleteBtn.title = rows ? 'Review selected records before deleting' : 'Delete this ' + noun
+      updateHeader()
+    }
+  )
   config.onList?.(list as RecordList)
   const pluginButtons = hooks.buttons(() => (loaded ? editor : null))
-  const emptyState = h(
-    'div',
-    { class: 'empty-state large' },
-    fa(config.icon),
-    h('p', {}, `Pick a ${noun} on the left, or create a new one.`)
-  )
+  const defaultHint = 'Pick a ' + noun + ' on the left, or create a new one.'
+  const emptyHint = h('p', {}, defaultHint)
+  const emptyState = h('div', { class: 'empty-state large' }, fa(config.icon), emptyHint)
   const pane = h('div', { class: 'editor-pane' }, emptyState)
   let loaded = false
 
@@ -186,7 +199,7 @@ export function renderRecordPage<R, L extends ListItem>(
     changeIdBtn.disabled = !loaded || dirty
     changeIdBtn.title = dirty ? 'Save or revert edits before changing the ID' : 'Change the ID of this ' + noun
     duplicateBtn.disabled = !loaded
-    deleteBtn.disabled = !loaded
+    deleteBtn.disabled = selection ? !selection.length : !loaded
     for (const button of pluginButtons) button.disabled = !loaded
   }
 
@@ -194,6 +207,7 @@ export function renderRecordPage<R, L extends ListItem>(
 
   /** Resolves true when it's fine to move away from the open record. */
   async function canLeave(): Promise<boolean> {
+    if (deleting) return false
     if (!loaded || !editor.isDirty()) return true
     const choice = await unsavedChangesModal(`${Noun} ${editor.entry()} (${editor.name()})`)
     if (choice === 'save') return save()
@@ -368,7 +382,122 @@ export function renderRecordPage<R, L extends ListItem>(
     focus.select()
   }
 
+  async function removeSelected(rows: L[]): Promise<void> {
+    if (!rows.length || deleting || index.isLoading()) return
+    if (loaded && editor.isDirty() && rows.some((row) => row.entry === editor.entry())) {
+      setStatus('error', 'Save or revert your changes before deleting this record.')
+      return
+    }
+    deleting = true
+    root.inert = true
+    const removed = new Set<number>()
+    const label = rows.length + ' ' + (rows.length === 1 ? noun : config.list.plural)
+    let stopped = false
+    const progress = h('p', {})
+    const stop = () => {
+      stopped = true
+    }
+    let dialog = openModal({
+      title: 'Checking references',
+      body: progress,
+      onCancel: stop,
+      buttons: [{ label: 'Cancel', onClick: stop }]
+    })
+    let current = 0
+    try {
+      const plans: DeletePlan[] = []
+      for (const row of rows) {
+        current = row.entry
+        progress.textContent = 'Checking ' + (plans.length + 1) + ' of ' + rows.length + '...'
+        plans.push(await config.prepareDelete(row.entry, row.name))
+        if (stopped) return
+      }
+      dialog.close()
+      const review = h('div', { class: 'delete-review' })
+      const options = plans.map((plan, i) => {
+        const row = rows[i]!
+        const box = h('input', { type: 'checkbox' })
+        review.append(
+          h(
+            'section',
+            {},
+            h('strong', {}, String(row.entry), '  ', row.name),
+            ...plan.details,
+            plan.option ? h('label', { class: 'check' }, box, plan.option) : null
+          )
+        )
+        return box
+      })
+      const checked = h('input', { type: 'checkbox' })
+      const optional = options.filter((_, i) => plans[i]!.option)
+      for (const box of optional)
+        box.addEventListener('change', () => {
+          checked.checked = optional.every((box) => box.checked)
+          checked.indeterminate = !checked.checked && optional.some((box) => box.checked)
+        })
+      checked.addEventListener('change', () => {
+        for (const box of optional) box.checked = checked.checked
+      })
+      const body = h(
+        'div',
+        { class: 'form-stack' },
+        h('p', {}, 'Review the records below. Deletions are permanent. If one fails, earlier deletions still apply.'),
+        optional.length > 1
+          ? h('label', { class: 'check' }, checked, 'Apply all ' + optional.length + ' optional actions below')
+          : null,
+        review
+      )
+      if (
+        !(await confirmModal({
+          title: 'Delete ' + label + '?',
+          icon: faTrash,
+          message: body,
+          confirmLabel: 'Delete ' + rows.length,
+          danger: true
+        }))
+      )
+        return
+      dialog = openModal({
+        title: 'Deleting ' + label,
+        body: progress,
+        onCancel: stop,
+        buttons: [{ label: 'Stop after current record', onClick: stop }]
+      })
+      for (const [i, plan] of plans.entries()) {
+        if (stopped) break
+        current = rows[i]!.entry
+        progress.textContent = 'Deleting ' + (i + 1) + ' of ' + rows.length + '...'
+        await plan.run(options[i]!.checked)
+        removed.add(current)
+      }
+      setStatus('ok', 'Deleted ' + removed.size + ' of ' + label + '.')
+    } catch (err) {
+      setStatus(
+        'error',
+        'Deleted ' + removed.size + ' of ' + rows.length + '. Failed at ' + current + ': ' + errorMessage(err)
+      )
+    } finally {
+      dialog.close()
+      root.inert = false
+      deleting = false
+      if (removed.size) {
+        if (loaded && removed.has(editor.entry())) {
+          loaded = false
+          pane.replaceChildren(emptyState)
+          preview?.show(null)
+          list.setActive(null)
+        }
+        if (index.removeMany) index.removeMany(removed)
+        else for (const entry of removed) index.remove(entry)
+        if (config.lookupKind) invalidateLookups(config.lookupKind)
+        if (removed.size === rows.length) list.endSelection()
+        updateHeader()
+      }
+    }
+  }
+
   async function remove(): Promise<void> {
+    if (selection) return removeSelected(selection)
     if (!loaded) return
     const entry = editor.entry()
     let plan: DeletePlan
