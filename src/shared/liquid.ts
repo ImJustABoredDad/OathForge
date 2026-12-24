@@ -263,11 +263,21 @@ export function withHeights(layer: LiquidLayer): LiquidLayer {
   return { ...layer, format: LVF_HEIGHT_DEPTH, maxHeight: layer.minHeight, vertexData: data }
 }
 
+/** A liquid cell's attributes: whether it can be fished in, and whether it is deep water (fatigue). */
+export interface CellFlags {
+  fishable: boolean
+  deep: boolean
+}
+
 /**
- * A chunk made of these layers (empty ones left out), with its attributes: fishable for every wet cell, deep kept
- * from `from` where still wet. Null when nothing is wet.
+ * A chunk made of these layers (empty ones left out), with its attributes: those of `painted` cells (0–63) as given,
+ * the others as `from` had them (a newly wet one: fishable, not deep). Null when nothing is wet.
  */
-export function chunkOf(from: ChunkLiquid | null, layers: (LiquidLayer | null)[]): ChunkLiquid | null {
+export function chunkOf(
+  from: ChunkLiquid | null,
+  layers: (LiquidLayer | null)[],
+  painted?: ReadonlyMap<number, CellFlags>
+): ChunkLiquid | null {
   const kept = layers.filter((l): l is LiquidLayer => !!l)
   if (!kept.length) return null
   const wet = new Uint8Array(64)
@@ -275,10 +285,20 @@ export function chunkOf(from: ChunkLiquid | null, layers: (LiquidLayer | null)[]
     for (let j = 0; j < layer.height; j++)
       for (let i = 0; i < layer.width; i++) if (cellExists(layer, i, j)) wet[(layer.y + j) * 8 + layer.x + i] = 1
   const attributes = new Uint8Array(16)
+  const had = (cell: number): boolean =>
+    !!from?.layers.some((l) => {
+      const i = (cell % 8) - l.x
+      const j = Math.floor(cell / 8) - l.y
+      return i >= 0 && j >= 0 && i < l.width && j < l.height && cellExists(l, i, j)
+    })
+  const bit = (byte: number, cell: number): boolean =>
+    ((from!.attributes![byte + (cell >> 3)]! >> (cell & 7)) & 1) === 1
   for (let cell = 0; cell < 64; cell++) {
     if (!wet[cell]) continue
-    attributes[cell >> 3]! |= 1 << (cell & 7)
-    const deep = from?.attributes ? ((from.attributes[8 + (cell >> 3)]! >> (cell & 7)) & 1) === 1 : false
+    const flags = painted?.get(cell)
+    if (flags?.fishable ?? (from?.attributes && had(cell) ? bit(0, cell) : true))
+      attributes[cell >> 3]! |= 1 << (cell & 7)
+    const deep = flags?.deep ?? (from?.attributes ? bit(8, cell) : false)
     if (deep) attributes[8 + (cell >> 3)]! |= 1 << (cell & 7)
   }
   return { layers: kept, attributes }

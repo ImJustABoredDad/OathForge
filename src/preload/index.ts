@@ -80,6 +80,7 @@ const api: Api = {
     spawnTemplate: (kind, entry) => ipcRenderer.invoke(IpcChannel.worldSpawnTemplate, kind, entry),
     templateList: (kind, query, descending, offset, limit) =>
       ipcRenderer.invoke(IpcChannel.worldTemplateList, kind, query, descending, offset, limit),
+    waypointActions: () => ipcRenderer.invoke(IpcChannel.worldWaypointActions),
     saveEdits: (edits) => ipcRenderer.invoke(IpcChannel.worldSaveEdits, edits),
     saveTerrain: (mapId, tiles) => ipcRenderer.invoke(IpcChannel.worldSaveTerrain, mapId, tiles),
     mapLights: (mapId) => ipcRenderer.invoke(IpcChannel.worldMapLights, mapId),

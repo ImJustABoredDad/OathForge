@@ -27,6 +27,8 @@ import { SettingsStore } from './settings/store'
 import { createMainWindow } from './window'
 import { MapObjectRepository } from './world/objects'
 import { exportFolders } from './exports'
+import { recorder } from './database/recorder'
+import { join } from 'node:path'
 import { WorldService } from './world/service'
 import { ServerData } from './server-data'
 import { WorldWorkers } from './world/workers'
@@ -42,6 +44,7 @@ app.whenReady().then(async () => {
   migrateSharedSettings()
   migrateLegacyDataFolder()
   const settings = await SettingsStore.open(dataFolder())
+  recorder.sqlFolder = () => (settings.section('mysql').saveToSql ? join(exportFolders(settings).root, 'SQL') : null)
   nativeTheme.themeSource = settings.section('appearance').theme
   const world = new WorldDatabase(settings)
   const clientData = new ClientData(() => settings.section('clientData').dbcPath)
@@ -98,7 +101,10 @@ app.whenReady().then(async () => {
       )
   )
   const serverData = lazy(() => new ServerData(() => settings.section('clientData')))
-  const mapObjects = lazy(() => new MapObjectRepository(world, models))
+  const mapObjects = lazy(() => new MapObjectRepository(world, models, {
+      database: () => settings.section('mysql').dbcDatabase,
+      dbc: () => clientData.emotes()
+    }))
   backends.onStop('creatures', creatures)
   backends.onStop('gameobjects', gameobjects)
   backends.onStop('items', items)

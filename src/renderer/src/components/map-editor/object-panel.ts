@@ -1,4 +1,19 @@
-import { faArrowDown, faCopy, faEye, faEyeSlash, faRightLeft, faTrashCan } from '@fortawesome/free-solid-svg-icons'
+import {
+  faArrowDown,
+  faArrowDownZA,
+  faArrowUpAZ,
+  faArrowsUpDownLeftRight,
+  faCopy,
+  faEye,
+  faEyeSlash,
+  faMinus,
+  faPlus,
+  faRightLeft,
+  faRotate,
+  faRotateLeft,
+  faTrashCan,
+  faUpRightAndDownLeftFromCenter
+} from '@fortawesome/free-solid-svg-icons'
 import { renderOf } from '@shared/placement'
 import type { AdtWmo } from '@shared/world'
 import { errorMessage, h } from '../../lib/dom'
@@ -18,6 +33,29 @@ import type { TerrainEditor } from './terrain-editor'
 type Kind = 'all' | 'm2' | 'wmo' | 'recent'
 /** The models picked this session, newest first (the Recent tab). */
 const recent: string[] = []
+
+type SortBy = 'name' | 'folder' | 'type'
+/** The browser's order and filters, kept while the app runs. */
+const view = { sort: 'name' as SortBy, descending: false, folder: '', sub: '', category: '' }
+
+/** Kinds of thing, told by words in the path. */
+const CATEGORIES: [string, RegExp][] = [
+  ['Trees and plants', /tree|bush|plant|flower|grass|shrub|fern|vine|mushroom|leaf|stump|root/],
+  ['Rocks and cliffs', /rock|stone|cliff|boulder|crystal|pebble|mountain/],
+  ['Buildings', /building|house|tower|hut|inn|castle|keep|temple|barn|tent|ruin/],
+  ['Furniture and props', /chair|table|bed|shelf|barrel|crate|box|bench|book|bottle|sack|cart|wagon/],
+  ['Lights and fire', /lamp|light|torch|candle|lantern|fire|brazier|campfire/],
+  ['Fences and walls', /fence|wall|gate|railing|post|pillar|column/],
+  ['Bridges and docks', /bridge|dock|pier|plank|boat|ship/],
+  ['Effects', /effect|smoke|fog|mist|glow|beam|portal/]
+]
+
+/** A path's folders below World\ (lower case, to group spellings) with the names to show. */
+function foldersOf(path: string): [string, string] {
+  const parts = path.split(/[\\/]/).slice(0, -1)
+  if (/^world$/i.test(parts[0] ?? '')) parts.shift()
+  return [parts[0] ?? '', parts[1] ?? '']
+}
 
 /** A model's or WMO's picture into a slot (drawn by the shared thumbnail viewer, one at a time). */
 export function modelThumb(
@@ -94,6 +132,7 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
   let listedKey = ''
   void clientModels().then((names) => {
     all = names
+    listFolders()
     filter()
   })
 
@@ -131,12 +170,35 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
   function filter(): void {
     const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
     const source = kind === 'recent' ? recent : all
+    const category = CATEGORIES.find(([label]) => label === view.category)?.[1]
     const found = source.filter((p) => {
       const lower = p.toLowerCase()
+      const [folder, sub] = foldersOf(lower)
+      if (view.folder && folder !== view.folder) return false
+      if (view.sub && sub !== view.sub) return false
+      if (category && !category.test(lower)) return false
       if (kind === 'wmo' && !lower.endsWith('.wmo')) return false
       if (kind === 'm2' && lower.endsWith('.wmo')) return false
       return words.every((w) => lower.includes(w))
     })
+    // Recent stays newest first; the others sort by what's picked.
+    if (kind !== 'recent') {
+      const keyed = found.map((p) => {
+        const name = shortName(p).toLowerCase()
+        const key =
+          view.sort === 'folder'
+            ? p.toLowerCase()
+            : view.sort === 'type'
+              ? `${/\.wmo$/i.test(p) ? 1 : 0}${name}`
+              : name
+        return [key, p] as const
+      })
+      keyed.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      keyed.forEach(([, p], i) => (found[i] = p))
+    }
+    if (view.descending) found.reverse()
+    sortBy.disabled = kind === 'recent'
+    reset.hidden = !(view.folder || view.sub || view.category || search.value)
     listedKey = `${kind}|${search.value}|${recent.join('|')}`
     note.textContent =
       !all.length && kind !== 'recent'
@@ -145,14 +207,83 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
     list.setItems(found)
   }
   search.addEventListener('input', filter)
+
+  const select = (label: string, change: (value: string) => void): HTMLSelectElement => {
+    const el = h('select', { title: label, 'aria-label': label }) as HTMLSelectElement
+    el.addEventListener('change', () => {
+      change(el.value)
+      filter()
+    })
+    return el
+  }
+  const fill = (el: HTMLSelectElement, options: [string, string][], value: string): void => {
+    el.replaceChildren(...options.map(([v, label]) => h('option', { value: v }, label)))
+    el.value = value
+  }
+  const folderSelect = select('Folder under World', (v) => {
+    view.folder = v
+    view.sub = ''
+    listFolders()
+  })
+  const subSelect = select('Folder inside it', (v) => (view.sub = v))
+  const categorySelect = select('Kind of thing (by words in the name)', (v) => (view.category = v))
+  const sortBy = select('Sort by', (v) => (view.sort = v as SortBy))
+  fill(categorySelect, [['', 'Any kind'], ...CATEGORIES.map(([c]) => [c, c] as [string, string])], view.category)
+  fill(
+    sortBy,
+    [
+      ['name', 'Sort by name'],
+      ['folder', 'Sort by folder'],
+      ['type', 'Sort by type']
+    ],
+    view.sort
+  )
+  /** The folder lists, from the files there are. */
+  function listFolders(): void {
+    const top = new Map<string, string>()
+    const inside = new Map<string, string>()
+    for (const p of all) {
+      const [folder, sub] = foldersOf(p)
+      if (!folder) continue
+      const id = folder.toLowerCase()
+      if (!top.has(id)) top.set(id, folder)
+      if (sub && id === view.folder) inside.set(sub.toLowerCase(), sub)
+    }
+    const sorted = (m: Map<string, string>): [string, string][] => [...m].sort((a, b) => a[0].localeCompare(b[0]))
+    fill(folderSelect, [['', 'All folders'], ...sorted(top)], view.folder)
+    fill(subSelect, [['', 'All subfolders'], ...sorted(inside)], view.sub)
+    subSelect.disabled = !inside.size
+  }
+  const direction = h('button', { class: 'btn', type: 'button' })
+  const showDirection = (): void => {
+    direction.replaceChildren(fa(view.descending ? faArrowDownZA : faArrowUpAZ))
+    direction.title = view.descending ? 'Descending: click for ascending' : 'Ascending: click for descending'
+    direction.setAttribute('aria-label', direction.title)
+  }
+  direction.addEventListener('click', () => {
+    view.descending = !view.descending
+    showDirection()
+    filter()
+  })
+  showDirection()
+  const reset = h('button', { class: 'btn object-reset', type: 'button' }, 'Clear filters')
+  reset.addEventListener('click', () => {
+    view.folder = view.sub = view.category = search.value = ''
+    categorySelect.value = ''
+    listFolders()
+    filter()
+  })
+  listFolders()
   const browser = h(
     'div',
     { class: 'terrain-group asset-browser' },
     h('h2', {}, 'Models and WMOs'),
     tabs.el,
     search,
+    h('div', { class: 'object-filters' }, folderSelect, subSelect),
+    h('div', { class: 'object-filters object-filters-sort' }, categorySelect, sortBy, direction),
     list.el,
-    note
+    h('div', { class: 'object-list-foot' }, note, reset)
   )
 
   const randomTurn = h('input', { type: 'checkbox' })
@@ -192,70 +323,69 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
 
   // The selection.
   const title = h('div', { class: 'object-selected-name' })
-  const about = h('div', { class: 'muted terrain-area-name' })
-  const number = (label: string, step: string, tip: string): HTMLInputElement => {
-    const input = h('input', { type: 'number', step, title: tip, 'aria-label': label }) as HTMLInputElement
-    return input
+  const about = h('div', { class: 'muted object-about' })
+  const selectedImage = h('span', { class: 'list-thumb' })
+  let selectedFor = ''
+  const number = (step: string, tip: string): HTMLInputElement =>
+    h('input', { type: 'number', step, title: tip, 'aria-label': tip }) as HTMLInputElement
+  const posX = number('0.5', 'Map X, north (yards)')
+  const posY = number('0.5', 'Map Y, west (yards)')
+  const posZ = number('0.5', 'Height (yards)')
+  const turn = number('5', 'Turn about the up axis (degrees)')
+  const tilt = number('5', 'Tilt forward or back (degrees)')
+  const roll = number('5', 'Roll sideways (degrees)')
+  const scale = number('0.1', 'Size (1: as made)')
+  const doodadSet = number('1', 'The WMO’s doodad set (0: only the ones always shown)')
+  const nameSet = number('1', 'The WMO’s name set (which area names it uses)')
+
+  const icon = (title: string, symbol: typeof faPlus, act: (e: MouseEvent) => void): HTMLButtonElement => {
+    const b = h('button', { class: 'btn object-icon', type: 'button', title, 'aria-label': title }, fa(symbol))
+    b.addEventListener('click', act)
+    return b as HTMLButtonElement
   }
-  const posX = number('X', '0.5', 'Map X (yards)')
-  const posY = number('Y', '0.5', 'Map Y (yards)')
-  const posZ = number('Z', '0.5', 'Height (yards)')
-  const turn = number('Turn', '5', 'Turn about the up axis (degrees)')
-  const tilt = number('Tilt', '5', 'Tilt forward or back (degrees)')
-  const roll = number('Roll', '5', 'Roll sideways (degrees)')
-  const scale = number('Size', '0.1', 'Size (1: as made); models only')
-  const doodadSet = number('Doodad set', '1', 'The WMO’s doodad set (0: only the ones always shown)')
-  const nameSet = number('Name set', '1', 'The WMO’s name set (which area names it uses)')
-  const triple = (label: string, ...inputs: HTMLInputElement[]): HTMLElement =>
-    h(
-      'div',
-      { class: 'terrain-row object-triple' },
-      h('span', {}, label),
-      h('span', { class: 'object-inputs' }, ...inputs)
+  /** A field named with the colour of its gizmo axis. */
+  const axis = (label: string, colour: 'x' | 'y' | 'z', ...rest: HTMLElement[]): HTMLElement =>
+    h('div', { class: 'object-axis' }, h('span', { class: `object-axis-name axis-${colour}` }, label), ...rest)
+  /** A turn field with buttons to step it (15°; Shift 90°, Ctrl 1°) and to set it upright again. */
+  const spin = (label: string, colour: 'x' | 'y' | 'z', index: 0 | 1 | 2, input: HTMLInputElement): HTMLElement => {
+    const by = (sign: number) => (e: MouseEvent) =>
+      objects.turnBy(index, sign * (e.shiftKey ? 90 : e.ctrlKey ? 1 : 15))
+    return axis(
+      label,
+      colour,
+      icon(`${label} −15° (Shift: 90°, Ctrl: 1°)`, faMinus, by(-1)),
+      input,
+      icon(`${label} +15° (Shift: 90°, Ctrl: 1°)`, faPlus, by(1)),
+      icon(`Set ${label.toLowerCase()} to 0`, faRotateLeft, () => rotation(index, 0))
     )
-  const scaleRow = h('label', { class: 'terrain-row' }, h('span', {}, 'Size'), scale)
-  const setRow = h('label', { class: 'terrain-row' }, h('span', { title: 'Doodad set' }, 'Doodads'), doodadSet)
-  const nameRow = h('label', { class: 'terrain-row' }, h('span', { title: 'Name set' }, 'Names'), nameSet)
-  const moveMode = h('button', { class: 'btn', type: 'button', title: 'The gizmo moves the selection (T)' }, 'Move')
-  const turnMode = h(
-    'button',
-    { class: 'btn', type: 'button', title: 'The gizmo turns it about all three axes; a group about the up axis (R)' },
-    'Turn'
-  )
-  const sizeMode = h('button', { class: 'btn', type: 'button', title: 'The gizmo sizes the models (G)' }, 'Size')
-  moveMode.addEventListener('click', () => objects.setGizmoMode('translate'))
-  turnMode.addEventListener('click', () => objects.setGizmoMode('rotate'))
-  sizeMode.addEventListener('click', () => objects.setGizmoMode('scale'))
-  const drop = h(
-    'button',
-    { class: 'btn', type: 'button', title: 'Put each on the ground under it' },
-    fa(faArrowDown),
-    'Ground'
-  )
-  drop.addEventListener('click', () => objects.dropToGround())
-  const copy = h(
-    'button',
-    { class: 'btn', type: 'button', title: 'Copy it (Ctrl+C); Ctrl+V puts a copy under the cursor' },
-    fa(faCopy),
-    'Copy'
-  )
-  copy.addEventListener('click', () => objects.copy())
-  const remove = h(
-    'button',
-    { class: 'btn danger', type: 'button', title: 'Delete it (Delete)' },
-    fa(faTrashCan),
-    'Delete'
-  )
-  remove.addEventListener('click', () => objects.remove())
-  const hide = h(
-    'button',
-    { class: 'btn', type: 'button', title: 'Hide them in the view (H); nothing is saved' },
-    fa(faEyeSlash),
-    'Hide'
-  )
-  hide.addEventListener('click', () => objects.hideSelected())
-  const replace = h('button', { class: 'btn', type: 'button' }, fa(faRightLeft), 'Swap model')
-  replace.addEventListener('click', () => {
+  }
+  const section = (label: string, ...rows: HTMLElement[]): HTMLElement =>
+    h('div', { class: 'object-section' }, h('h3', {}, label), ...rows)
+
+  const mode = (label: string, key: string, symbol: typeof faPlus, set: 'translate' | 'rotate' | 'scale') => {
+    const b = h(
+      'button',
+      { class: 'btn object-mode', type: 'button', title: `${label} with the gizmo (${key})` },
+      fa(symbol),
+      label,
+      h('kbd', {}, key)
+    )
+    b.addEventListener('click', () => objects.setGizmoMode(set))
+    return b as HTMLButtonElement
+  }
+  const moveMode = mode('Move', 'T', faArrowsUpDownLeftRight, 'translate')
+  const turnMode = mode('Turn', 'R', faRotate, 'rotate')
+  const sizeMode = mode('Size', 'G', faUpRightAndDownLeftFromCenter, 'scale')
+
+  const action = (label: string, tip: string, symbol: typeof faPlus, act: () => void, extra = ''): HTMLButtonElement => {
+    const b = h('button', { class: `btn object-action ${extra}`.trim(), type: 'button', title: tip }, fa(symbol), label)
+    b.addEventListener('click', act)
+    return b as HTMLButtonElement
+  }
+  const drop = action('Ground', 'Put each on the ground under it', faArrowDown, () => objects.dropToGround())
+  const copy = action('Copy', 'Copy it (Ctrl+C); Ctrl+V puts a copy under the cursor', faCopy, () => objects.copy())
+  const hide = action('Hide', 'Hide them in the view (H); nothing is saved', faEyeSlash, () => objects.hideSelected())
+  const replace = action('Swap', '', faRightLeft, () => {
     const path = objects.placeModel
     if (!path) return
     const n = objects.replaceModel(path)
@@ -266,24 +396,40 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
       n ? 'ok' : 'error'
     )
   })
+  const remove = action('Delete', 'Delete it (Delete)', faTrashCan, () => objects.remove(), 'danger')
+
+  const sizeSlider = h('input', {
+    type: 'range',
+    min: '0.1',
+    max: '10',
+    step: '0.05',
+    class: 'terrain-slider',
+    'aria-label': 'Size'
+  }) as HTMLInputElement
+  // One undo step for a whole slide: the size is applied when the slider is let go.
+  sizeSlider.addEventListener('input', () => (scale.value = sizeSlider.value))
+  sizeSlider.addEventListener('change', () => objects.edit({ scale: Number(sizeSlider.value) }))
+  const scaleRow = section('Size', h('div', { class: 'object-size' }, sizeSlider, scale))
+  const setRow = section(
+    'Sets',
+    h('label', { class: 'terrain-row' }, h('span', {}, 'Doodads'), doodadSet),
+    h('label', { class: 'terrain-row' }, h('span', {}, 'Names'), nameSet)
+  )
   const selectedBox = h(
     'div',
     { class: 'terrain-group object-selected' },
-    title,
-    about,
+    h('div', { class: 'object-card' }, selectedImage, h('div', { class: 'object-card-text' }, title, about)),
     h('div', { class: 'terrain-actions' }, moveMode, turnMode, sizeMode),
-    triple('Position', posX, posY, posZ),
-    triple('Rotation', turn, tilt, roll),
+    section('Position', axis('X', 'z', posX), axis('Y', 'x', posY), axis('Height', 'y', posZ)),
+    section('Rotation', spin('Turn', 'y', 1, turn), spin('Tilt', 'z', 0, tilt), spin('Roll', 'x', 2, roll)),
     scaleRow,
     setRow,
-    nameRow,
-    h('div', { class: 'terrain-actions' }, drop, hide, copy),
-    h('div', { class: 'terrain-actions object-actions' }, replace, remove)
+    h('div', { class: 'object-action-row' }, drop, copy, hide, replace, remove)
   )
   const none = h(
     'div',
-    { class: 'muted terrain-area-name' },
-    'Nothing selected: click a model or WMO on the map (Ctrl+click adds one, Ctrl+drag selects in a box).'
+    { class: 'muted object-none' },
+    'Nothing selected. Click a model or WMO on the map.'
   )
   const hidden = h('div', { class: 'muted terrain-area-name' })
   const showAll = h(
@@ -354,29 +500,55 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
   onChange(doodadSet, (v) => v >= 0 && objects.edit({ doodadSet: v }))
   onChange(nameSet, (v) => v >= 0 && objects.edit({ nameSet: v }))
 
+  const keys: [string, string][] = [
+    ['Drag in', 'Drop a model from the list on the right'],
+    ['Shift+click', 'Place the picked model'],
+    ['Click', 'Select (Ctrl+click: add, Ctrl+drag: box)'],
+    ['T R G', 'Move, turn, size with the gizmo'],
+    ['Del, H', 'Delete, hide (Shift+H: show all)'],
+    ['Ctrl+C / V', 'Copy and paste']
+  ]
   const el = h(
     'div',
     { class: 'terrain-group' },
-    h('h2', {}, 'Place'),
-    chosen,
-    h(
-      'label',
-      { class: 'terrain-check', title: 'New objects are turned to a random angle' },
-      randomTurn,
-      h('span', {}, 'Random turn for new objects')
-    ),
-    placeScale,
-    randomScale,
-    randomTilt,
-    h(
-      'label',
-      { class: 'terrain-check', title: 'Dragged objects stay the same height above the ground (off: at their height)' },
-      snap,
-      h('span', {}, 'Follow the ground when dragging')
-    ),
     h('h2', {}, 'Selected'),
     none,
     selectedBox,
+    h('h2', {}, 'Place'),
+    chosen,
+    h(
+      'details',
+      { class: 'object-fold' },
+      h('summary', {}, 'Placement settings'),
+      h(
+        'div',
+        { class: 'terrain-group' },
+        h(
+          'label',
+          { class: 'terrain-check', title: 'New objects are turned to a random angle' },
+          randomTurn,
+          h('span', {}, 'Random turn for new objects')
+        ),
+        placeScale,
+        randomScale,
+        randomTilt,
+        h(
+          'label',
+          {
+            class: 'terrain-check',
+            title: 'Dragged objects stay the same height above the ground (off: at their height)'
+          },
+          snap,
+          h('span', {}, 'Follow the ground when dragging')
+        )
+      )
+    ),
+    h(
+      'details',
+      { class: 'object-fold' },
+      h('summary', {}, 'Mouse and keys'),
+      h('dl', { class: 'terrain-keys' }, ...keys.flatMap(([k, t]) => [h('dt', {}, k), h('dd', {}, t)]))
+    ),
     h('div', { class: 'terrain-actions object-actions' }, showAll, clearTile),
     hidden
   )
@@ -388,7 +560,7 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
       if (objects.placeModel) modelThumb(objects.placeModel, chosenImage, () => chosenImage.isConnected)
       chosenName.textContent = objects.placeModel
         ? `${shortName(objects.placeModel)}: Shift+click the ground to place it.`
-        : 'Pick a model or WMO in the list on the right, then Shift+click the ground to place it.'
+        : 'Pick a model in the list on the right.'
       chosenName.title = objects.placeModel ?? ''
       list.reveal()
     }
@@ -412,6 +584,11 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
     turnMode.classList.toggle('primary', objects.gizmoMode === 'rotate')
     sizeMode.classList.toggle('primary', objects.gizmoMode === 'scale')
     if (!found) return
+    if (selectedFor !== found.record.path) {
+      selectedFor = found.record.path
+      selectedImage.replaceChildren()
+      modelThumb(selectedFor, selectedImage, () => selectedImage.isConnected)
+    }
     const { record, tile, copies, count } = found
     const wmo = 'extentsMin' in record
     title.textContent = count > 1 ? `${shortName(record.path)} and ${count - 1} more` : shortName(record.path)
@@ -427,10 +604,12 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
     set(tilt, record.rotation[0])
     set(turn, record.rotation[1])
     set(roll, record.rotation[2])
-    scaleRow.hidden = wmo
-    setRow.hidden = nameRow.hidden = !wmo
-    if (!wmo) set(scale, (record as { scale: number }).scale / 1024)
-    else {
+    scaleRow.hidden = sizeMode.disabled = wmo
+    setRow.hidden = !wmo
+    if (!wmo) {
+      set(scale, (record as { scale: number }).scale / 1024)
+      if (document.activeElement !== sizeSlider) sizeSlider.value = String((record as { scale: number }).scale / 1024)
+    } else {
       set(doodadSet, (record as AdtWmo).doodadSet)
       set(nameSet, (record as AdtWmo).nameSet)
     }

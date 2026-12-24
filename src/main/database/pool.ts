@@ -48,7 +48,8 @@ export class DatabasePool {
           connectTimeout: 5000
         })
       }
-      if (this.recordAs) recorder.hook(this.current.pool, this.recordAs)
+      // Every pool is hooked, for "Save to SQL files"; only named ones are kept by the Record button.
+      recorder.hook(this.current.pool, this.recordAs ?? this.database(cfg) ?? cfg.dbcDatabase, !!this.recordAs)
       this.readSchema(this.current.pool)
     }
     return this.current.pool

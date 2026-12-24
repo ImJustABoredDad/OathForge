@@ -417,6 +417,23 @@ export class ObjectEditor {
     this.end()
   }
 
+  /** Turns each selected placement by some degrees about one of its axes (0 tilt, 1 turn, 2 roll). */
+  turnBy(axis: 0 | 1 | 2, degrees: number): void {
+    if (!this._selection.length) return
+    this.begin()
+    for (const sel of this._selection) {
+      for (const { tile, record } of this.copies(sel)) {
+        this.touch(tile)
+        const r = [...record.rotation] as [number, number, number]
+        r[axis] = wrapDeg(r[axis] + degrees)
+        record.rotation = r
+      }
+      this.marked(sel)
+      this.refresh(sel)
+    }
+    this.end()
+  }
+
   /** Puts the selection on the ground under each one. */
   dropToGround(): void {
     if (!this._selection.length) return

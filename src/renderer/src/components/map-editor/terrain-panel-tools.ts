@@ -6,7 +6,8 @@ import {
   faFill,
   faRightLeft,
   faUpload,
-  faWater
+  faWater,
+  faFillDrip
 } from '@fortawesome/free-solid-svg-icons'
 import type { GrayImage } from '@shared/world-edit'
 import { errorMessage, h } from '../../lib/dom'
@@ -362,12 +363,21 @@ export function createToolBoxes(editor: TerrainEditor, setStatus: Status, slider
     if (!yes) return
     run(() => editor.setTileWater(true) && `${tileName()} is dry.`)
   })
+  const applyTile = button(
+    'Apply to water',
+    'Give all the tile’s water the liquid, level, depth, fishing and fatigue set on the left',
+    faFillDrip
+  )
+  applyTile.addEventListener('click', () =>
+    run(() => editor.applyTileWater() && `${tileName()}’s water has the settings now.`)
+  )
   const waterSlope = h('div', { class: 'terrain-group' }, waterAngle, waterDirection)
   const water = h(
     'div',
     { class: 'terrain-group' },
     h('h2', {}, 'Whole tile'),
-    h('div', { class: 'terrain-actions object-actions' }, fillTile, dryTile)
+    h('div', { class: 'terrain-actions object-actions' }, fillTile, dryTile),
+    h('div', { class: 'terrain-actions object-actions' }, applyTile)
   )
 
   // ── Holes, area and impass of the tile ───────────────────────────

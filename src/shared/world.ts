@@ -434,6 +434,9 @@ export interface WaypointPath {
   facings: Float32Array
   /** How each point is reached (waypoint_data.move_type: 0 walk, 1 run, 2 land, 3 take off). */
   moveTypes: Uint8Array
+  /** waypoint_data.action and action_chance of each point. */
+  actions: Uint32Array
+  actionChances: Uint8Array
   /** 3 floats per point. */
   points: Float32Array
   /** Some creature on it has MovementType 2 (waypoints): the path is walked, not only stored. */
@@ -479,6 +482,8 @@ export interface ObjectDetails {
       orientation: number | null
       delay: number
       moveType: number
+      action: number
+      actionChance: number
     }[]
   }
   /** Game objects: type (GameObjectType) and size. */

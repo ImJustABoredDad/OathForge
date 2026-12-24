@@ -592,6 +592,8 @@ export interface WorldView {
     move(e: PointerEvent): void
     up(e: PointerEvent): void
     click(e: PointerEvent): boolean
+    /** Something of the tool’s that can be grabbed is at a client position (the cursor shows it). */
+    hot?(clientX: number, clientY: number): boolean
   } | null
   /** Which objects can be hovered and clicked (all when null). */
   pickFilter: ((o: MapObject) => boolean) | null
@@ -609,6 +611,21 @@ export interface WorldView {
   pickObject(clientX: number, clientY: number): MapObject | null
   focusObject(o: MapObject): void
   focusPoint(x: number, y: number, z: number): void
+  /** The selected creature's waypoint under the cursor (its index in the path), or -1. */
+  pickPoint(clientX: number, clientY: number): number
+  /** Sends a walking creature back to a point of its path (its index) to walk on from there. */
+  playFrom(o: MapObject, point: number): void
+  /** The waypoint under the cursor on any drawn path, and the creature walking it (null: none). */
+  pickAnyPoint(clientX: number, clientY: number): { creature: MapObject; point: number } | null
+  /** Where a render position shows, in client pixels (null: behind the camera). */
+  screenPoint(x: number, y: number, z: number): { x: number; y: number } | null
+  /** The marked waypoint (-1: none), and marking one. */
+  readonly markedPoint: number
+  /** Whether the cursor is on the gizmo's handles. */
+  readonly gizmoHot: boolean
+  highlightPoint(index: number): void
+  /** Puts the move or turn gizmo on a render position (null: hides it). */
+  setGizmo(at: { x: number; y: number; z: number } | null, yaw?: number, mode?: 'translate' | 'rotate' | 'scale'): void
   addObject(o: MapObject): void
   removeObject(o: MapObject): void
   /** Moves an object to a 4×4 matrix (render space). */
@@ -616,6 +633,8 @@ export interface WorldView {
   reloadObjects(): Promise<void>
   /** The terrain's height at a render position x, z (null: its tile is not loaded). */
   groundHeight(x: number, z: number): number | null
+  /** The floor or terrain something at a render position should stand on (null: none is known). */
+  floorHeight(x: number, y: number, z: number): Promise<number | null>
   /** The terrain or building point under a client position. */
   groundPoint(clientX: number, clientY: number): { x: number; y: number; z: number } | null
   /** A group drawn with the scene in render space (the terrain editor's brush ring…); not saved, not picked. */
@@ -886,6 +905,16 @@ export interface TerrainEditor {
   setTileChunks(field: 'holes' | 'area' | 'impass', value: number): boolean
   /** Fills the tile with the water brush's liquid at waterLevel where the ground is lower, or dries it. */
   setTileWater(dry: boolean): boolean
+  /** Gives all the tile's water the water brush's liquid, level, depth, fishing and fatigue. */
+  applyTileWater(): boolean
+  /** The depth in yards stored with filled water (how strong it looks); null: from the ground under it. */
+  waterDepth: number | null
+  /** The water brush leaves alone ground that is above the surface. */
+  waterBelowGround: boolean
+  /** Filled water can be fished in. */
+  waterFishable: boolean
+  /** Filled water is deep water: swimming in it tires (the fatigue bar). */
+  waterFatigue: boolean
   /** The tile's textures, most used first. */
   tileTextures(): string[]
   /** A texture's ground effect (GroundEffectTexture id), MCLY animation bits and how many chunks have it. */
@@ -1104,6 +1133,8 @@ export interface MapEditor {
   edit(o: MapObject, patch: Partial<SpawnEdit>): void
   spawn(template: SpawnTemplate, at: { x: number; y: number; z: number }): MapObject
   remove(o: MapObject): void
+  /** The info panel's editable sections for a spawn; wrap it to add your own. */
+  sections(o: MapObject, d: ObjectDetails): HTMLElement[]
   pointsOf(o: MapObject): WaypointEdit[]
   addPath(o: MapObject): void
   removePath(o: MapObject): void
@@ -1131,6 +1162,8 @@ export interface MapEditor {
   move(e: PointerEvent): void
   up(e: PointerEvent): void
   click(e: PointerEvent): boolean
+  /** Something of the tool’s that can be grabbed is at a client position (the cursor shows it). */
+  hot?(clientX: number, clientY: number): boolean
 }
 
 /** The panel at the right of the Editor: the selected creature or game object, its template and movement. */

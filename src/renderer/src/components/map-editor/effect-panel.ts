@@ -1,4 +1,4 @@
-import { faEraser, faFillDrip } from '@fortawesome/free-solid-svg-icons'
+import { faEraser, faFillDrip, faRightLeft } from '@fortawesome/free-solid-svg-icons'
 import { plural } from '@shared/text'
 import type { GroundEffect } from '@shared/world'
 import { errorMessage, h } from '../../lib/dom'
@@ -104,7 +104,82 @@ export function createEffectBox(
     (on) => (editor.effectCellsShown = on)
   )
   const notice = h('div', { class: 'terrain-status', 'data-kind': 'error' })
-  const el = h('div', { class: 'terrain-group' }, chosen, onTexture.el, replace.el, cellsShown.el, notice)
+  // ── Swapping one effect for another ───────────────────────────────
+  const swapFrom = h('select', { title: 'The effect to take away: the ones the loaded tiles use' }) as HTMLSelectElement
+  const swapWhere = h(
+    'select',
+    {},
+    h('option', { value: 'tile' }, 'This tile'),
+    h('option', { value: 'loaded' }, 'All loaded tiles')
+  ) as HTMLSelectElement
+  const swapPictures = h('div', { class: 'effect-swap-pictures' })
+  const swapButton = h('button', { class: 'btn', type: 'button' }, fa(faRightLeft), 'Swap') as HTMLButtonElement
+  let swapKey = ''
+  let picturedFor = ''
+  const swapSource = (): GroundEffect | undefined => byId.get(swapFrom.value)
+  swapFrom.addEventListener('change', () => refresh())
+  swapButton.addEventListener('click', () => {
+    const from = swapSource()
+    const to = editor.groundEffect
+    if (!from || !to) return
+    try {
+      const done = editor.swapGroundEffect(from, to, swapWhere.value === 'loaded')
+      setStatus(done ? `Swapped #${from.id} for #${to.id}.` : `Nothing there grows #${from.id}.`, 'ok')
+    } catch (err) {
+      setStatus(errorMessage(err), 'error')
+    }
+    refresh()
+  })
+  const swapBox = h(
+    'div',
+    { class: 'terrain-group effect-swap' },
+    h('h2', {}, 'Swap an effect'),
+    h('label', { class: 'terrain-row' }, h('span', {}, 'Replace'), swapFrom),
+    swapPictures,
+    h('label', { class: 'terrain-row' }, h('span', {}, 'Where'), swapWhere),
+    swapButton
+  )
+  /** The swap's lists: what the loaded tiles grow, the pictures of the one picked, and what it becomes. */
+  function refreshSwap(): void {
+    const used = new Set<GroundEffect>()
+    for (const id of editor.mapEffectIds) {
+      const e = everyId.get(id)
+      if (e) used.add(e)
+    }
+    const found = all.filter((e) => used.has(e))
+    const next = found.map((e) => e.id).join(',')
+    if (next !== swapKey) {
+      swapKey = next
+      const was = swapFrom.value
+      swapFrom.replaceChildren(
+        h('option', { value: '' }, found.length ? 'Choose an effect…' : 'No effects loaded'),
+        ...found.map((e) =>
+          h('option', { value: String(e.id) }, `${describe(e)} #${e.id} · ${modelName(e.doodads[0]!.path)}`)
+        )
+      )
+      swapFrom.value = found.some((e) => String(e.id) === was) ? was : ''
+    }
+    if (swapFrom.value !== picturedFor) {
+      picturedFor = swapFrom.value
+      swapPictures.replaceChildren(
+        ...(swapSource()?.doodads ?? []).map((d) => {
+          const picture = h('span', { class: 'list-thumb', title: modelName(d.path) })
+          modelThumb(d.path, picture, () => picture.isConnected)
+          return picture
+        })
+      )
+    }
+    const from = swapSource()
+    const to = editor.groundEffect
+    swapButton.disabled = !from || !to || from === to
+    swapButton.title = !to
+      ? 'Pick the new effect in the list on the right'
+      : !from
+        ? 'Choose the effect to replace'
+        : `Everything that grows #${from.id} grows #${to.id} instead`
+    swapButton.replaceChildren(fa(faRightLeft), to ? `Swap for #${to.id}` : 'Pick the new effect first')
+  }
+  const el = h('div', { class: 'terrain-group' }, chosen, onTexture.el, replace.el, cellsShown.el, notice, swapBox)
 
   // ── The list ──────────────────────────────────────────────────────
   const search = h('input', {
@@ -205,7 +280,7 @@ export function createEffectBox(
   )
 
   // The camera moved or tiles came in since: the tile it is over and the map's effects may be others.
-  for (const part of [browser, tile]) part.addEventListener('pointerenter', () => refresh())
+  for (const part of [el, browser, tile]) part.addEventListener('pointerenter', () => refresh())
 
   function load(): void {
     if (state === 'loading' || state === 'ready') return
@@ -292,6 +367,7 @@ export function createEffectBox(
     tileTitle.textContent = at ? `Whole tile (${at.x}_${at.y})` : 'Whole tile'
     fill.disabled = !effect
 
+    refreshSwap()
     tabs.refresh()
     if (state === 'ready') {
       let source: GroundEffect[] = all

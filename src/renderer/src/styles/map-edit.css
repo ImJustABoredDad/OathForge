@@ -148,46 +148,38 @@
   gap: 4px;
 }
 
-.map-edit-waypoints td {
-  padding: 2px 3px;
+/* The marked waypoint's fields, and the list of the path under them. */
+.map-wp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
 }
 
-.map-edit-waypoints .map-edit-input {
-  height: 24px;
-  padding: 0 4px;
-  font-size: 12px;
+.map-wp-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
-.map-edit-waypoints td:nth-child(2) .map-edit-input,
-.map-edit-waypoints td:nth-child(3) .map-edit-input,
-.map-edit-waypoints td:nth-child(4) .map-edit-input {
-  width: 68px;
+.map-wp-head .icon-btn:last-child {
+  margin-left: auto;
 }
 
-.map-edit-waypoints td:nth-child(5) .map-edit-input {
-  width: 58px;
+.map-wp-card .map-edit-fields {
+  grid-template-columns: 110px minmax(0, 1fr);
 }
 
-.map-edit-waypoints td:nth-child(7) .map-edit-input {
-  width: 48px;
+.map-wp-list {
+  position: relative;
+  max-height: 230px;
+  overflow-y: auto;
 }
 
-.map-edit-waypoints select.map-edit-input {
-  width: 72px;
-}
-
-.map-edit-index {
-  cursor: pointer;
-  color: var(--text-muted);
-}
-
-.map-edit-waypoints tbody tr {
-  cursor: default;
-}
-
-.map-edit-waypoints .icon-btn {
-  width: 24px;
-  height: 24px;
+.map-wp-list th {
+  top: 0;
 }
 
 .map-info.editing {
@@ -704,4 +696,10 @@
 .map-time p {
   margin: 0;
   font-size: 12px;
+}
+
+.map-wp-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }

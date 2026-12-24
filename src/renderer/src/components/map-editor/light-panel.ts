@@ -1,6 +1,5 @@
 import {
   faArrowsRotate,
-  faArrowsUpDownLeftRight,
   faClone,
   faFloppyDisk,
   faLocationCrosshairs,
@@ -17,7 +16,7 @@ import type { TerrainEditor } from './terrain-editor'
 
 /**
  * The Lights tool's panels. Left: the map's lights, nearest first (click one; the global light colours everywhere no
- * local light reaches), Add and Move (then click the map), the selected light's radius and fade, Save. Right: the
+ * local light reaches), Add (then click the map), the selected light's radius and fade, Save. Right: the
  * presets (Blizzard's zone lights, light-presets.ts) and its colours over the day, a strip each: pick a colour to set it at the time of day shown, click a strip to go to that
  * time. The rest (exact position, radii in yards, the LightParams id) is under "Exact values".
  */
@@ -171,15 +170,6 @@ export function createLightBox(editor: TerrainEditor, slider: Slider, time: Ligh
     lights.placing = lights.placing === 'add' ? null : 'add'
     refresh()
   })
-  const move = button(
-    'Move',
-    'Move the selected light: then click the map where it goes (Shift+click does it at once)',
-    faArrowsUpDownLeftRight
-  )
-  move.addEventListener('click', () => {
-    lights.placing = lights.placing === 'move' ? null : 'move'
-    refresh()
-  })
   const goTo = button('Go to', 'Fly the camera to the selected light', faLocationCrosshairs)
   goTo.addEventListener('click', () => lights.goTo())
   const remove = button('Delete', 'Delete the selected light', faTrashCan, 'danger')
@@ -282,7 +272,7 @@ export function createLightBox(editor: TerrainEditor, slider: Slider, time: Ligh
     h('h2', {}, 'Selected'),
     name,
     about,
-    h('div', { class: 'terrain-actions object-actions' }, move, goTo),
+    h('div', { class: 'terrain-actions object-actions' }, goTo),
     sizeBox,
     exact
   )
@@ -440,13 +430,7 @@ export function createLightBox(editor: TerrainEditor, slider: Slider, time: Ligh
     list.refresh()
     const l = light()
     add.classList.toggle('primary', lights.placing === 'add')
-    move.classList.toggle('primary', lights.placing === 'move')
-    placingNote.textContent =
-      lights.placing === 'add'
-        ? 'Click the map where the new light goes.'
-        : lights.placing === 'move'
-          ? 'Click the map where the light goes.'
-          : ''
+    placingNote.textContent = lights.placing ? 'Click the map where the new light goes.' : ''
     placingNote.hidden = !lights.placing
     remove.disabled = !l || l.global
     selectedBox.hidden = !l
@@ -455,14 +439,14 @@ export function createLightBox(editor: TerrainEditor, slider: Slider, time: Ligh
       ? 'Reading the lights…'
       : lights.dirty
         ? 'Unsaved light changes (they show in the view already; Ctrl+Z undoes them).'
-        : 'Click a light’s circle on the map to select it.'
+        : 'Click a light’s bulb or circle to select it. Drag the bulb to move it (Ctrl+drag: height), or Shift+click the map.'
     strips.hidden = !l
     if (!l) return drawColours()
     name.textContent = l.global ? 'Global light' : l.id ? `Light ${l.id}` : 'New light (not saved)'
     about.textContent = l.global
       ? 'Colours the whole map wherever no local light reaches.'
       : 'Full strength in the middle, fading out toward the edge.'
-    move.disabled = goTo.disabled = l.global
+    goTo.disabled = l.global
     sizeBox.hidden = exactPlace.hidden = l.global
     const set = (input: HTMLInputElement, v: number): void => {
       if (document.activeElement !== input) input.value = String(Math.round(v * 100) / 100)

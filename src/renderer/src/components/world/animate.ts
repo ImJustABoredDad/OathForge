@@ -106,7 +106,7 @@ export function staticLook(model: M2Model, b: M2Batch): { tint: [number, number,
 export class ModelAnimator {
   readonly skeleton: Skeleton | null
   private readonly batches: AnimatedBatch[]
-  private readonly start = performance.now()
+  private start = performance.now()
   private last = -Infinity
   private readonly uvMatrix = new Matrix3()
   private readonly quat = new Quaternion()
@@ -142,6 +142,12 @@ export class ModelAnimator {
   /** Whether anything moves: bones with keys, or batch tracks. */
   get animated(): boolean {
     return !!this.skeleton?.animated || this.batches.length > 0
+  }
+
+  /** Plays from the beginning again. */
+  restart(): void {
+    this.start = performance.now()
+    this.last = -Infinity
   }
 
   /** Poses the model if its step is due (`step` ms: longer for models small on screen). Returns true when it did something. */

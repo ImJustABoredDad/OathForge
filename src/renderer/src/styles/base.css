@@ -2,6 +2,10 @@
 
 :root {
   color-scheme: dark;
+  /* The gizmo's axes (components/world/gizmo-style.ts). */
+  --axis-x: #e5534b;
+  --axis-y: #57ab5a;
+  --axis-z: #539bf5;
   --bg: #17181c;
   --bg-sidebar: #1b1c21;
   /* A recessed area inside the sidebar (the scrolling list of pages). */

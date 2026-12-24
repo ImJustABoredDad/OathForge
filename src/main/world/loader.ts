@@ -115,7 +115,8 @@ export class WorldLoader {
     if (!data) throw new Error(`${path} was not found in the client's archives.`)
     const base = path.replace(/\.m2$/i, '')
     const skin = this.files.read(`${base}00.skin`)
-    if (!skin) throw new Error(`${base}00.skin was not found in the client's archives.`)
+    // A Burning Crusade model (version below 264) has its views inside, and no .skin.
+    if (!skin && data.readUInt32LE(4) >= 264) throw new Error(`${base}00.skin was not found in the client's archives.`)
     const file = new M2File(data, skin, path, NO_NAMES, (id, variation) =>
       this.files.read(`${base}${String(id).padStart(4, '0')}-${String(variation).padStart(2, '0')}.anim`)
     )
@@ -223,6 +224,8 @@ function refine(model: M2Model, ref: ModelRef): M2Model {
       }
     }
   }
+  // A replaceable texture nothing replaced, that names a file (custom models do): that file.
+  for (const t of model.textures) if (t.type !== 0 && t.file) t.type = 0
   if (ref.geosets) {
     const show = new Set(ref.geosets)
     model.batches = model.batches.filter((b) => show.has(model.submeshes[b.submesh]?.id ?? -1))

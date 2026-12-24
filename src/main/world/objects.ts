@@ -7,7 +7,8 @@ import type {
   SpawnTemplate,
   TemplateListItem,
   WorldEditResult,
-  WorldEdits
+  WorldEdits,
+  WaypointAction
 } from '@shared/world-edit'
 import type { ModelService } from '../client/models'
 import { Tooltips } from '../client/tooltips'
@@ -69,6 +70,56 @@ function displayOf(row: RowDataPacket): number {
   return Number(row.modelid) || templateModels.find((v) => v > 0) || 0
 }
 
+/** A waypoint_scripts row in words (the commands of ScriptCommands, ObjectMgr.h). */
+/** An Emotes.dbc name in words: ONESHOT_WAVE(DNR) → “Wave (once)”, STATE_DANCE → “Dance (keeps doing it)”. */
+function emoteName(command: string): string {
+  const name = command.replace(/\(.*?\)/g, '').trim()
+  const [, kind, rest] = /^(ONESHOT|STATE)_(.*)$/i.exec(name) ?? [null, '', name]
+  const words = (rest ?? name).replace(/_/g, ' ').trim().toLowerCase()
+  if (!words) return ''
+  const how = !kind ? '' : kind.toUpperCase() === 'STATE' ? ' (keeps doing it)' : ' (once)'
+  return words[0]!.toUpperCase() + words.slice(1) + how
+}
+
+function scriptStep(row: RowDataPacket, emotes: Map<number, string>): string {
+  const value = Number(row.datalong)
+  switch (Number(row.command)) {
+    case 0: {
+      const text = String(row.Text || row.Text1 || '').trim()
+      return text ? `${Number(row.datalong) === 1 ? 'Yell' : 'Say'} “${text}”` : 'Talk'
+    }
+    case 1:
+      return value ? `Emote: ${emotes.get(value) || value}` : 'Stop emoting'
+    case 2:
+      return `Set field ${value} to ${Number(row.datalong2)}`
+    case 3:
+      return 'Move to a spot'
+    case 6:
+      return `Teleport (map ${value})`
+    case 14:
+      return `Remove aura ${value}`
+    case 15:
+      return `Cast spell ${value}`
+    case 16:
+      return `Play sound ${value}`
+    case 18:
+      return 'Despawn'
+    case 30:
+      return 'Turn'
+    case 31:
+      return `Equip ${value}`
+    case 32:
+      return `Change model to ${value}`
+    case 35:
+      return `Change movement to ${value}`
+    default:
+      return `Command ${Number(row.command)}`
+  }
+}
+
+/** AnimationData.dbc: sitting on a mount. */
+const ANIM_MOUNT = 91
+
 export class MapObjectRepository {
   private readonly creatureModels = new Map<number, { ref: ModelRef; scale: number } | null>()
   private readonly objectModels = new Map<number, { ref: ModelRef; wmo: boolean } | null>()
@@ -76,8 +127,26 @@ export class MapObjectRepository {
 
   constructor(
     private readonly db: WorldDatabase,
-    private readonly models: ModelService
+    private readonly models: ModelService,
+    /** The DBC database (settings) and Emotes.dbc, for naming the emotes of waypoint actions. */
+    private readonly emoteSources: { database: () => string; dbc: () => Map<number, { label: string }> }
   ) {}
+
+  /** Emote id → what it does: the DBC database's emotes table, or Emotes.dbc when that isn't imported. */
+  private async emoteNames(): Promise<Map<number, string>> {
+    let names: [number, string][]
+    try {
+      const [rows] = await this.db.pool().query<RowDataPacket[]>(sql('map.emotes'), [this.emoteSources.database()])
+      names = rows.map((r) => [Number(r.id), String(r.emote_slash_command ?? '')])
+    } catch {
+      try {
+        names = [...this.emoteSources.dbc()].map(([id, e]) => [id, e.label])
+      } catch {
+        names = []
+      }
+    }
+    return new Map(names.map(([id, command]) => [id, emoteName(command)]))
+  }
 
   /** A faction template as one colour: hostile to both sides, friendly to either, or neutral. */
   private reaction(faction: number): Reaction {
@@ -105,10 +174,13 @@ export class MapObjectRepository {
       (await pool.query<RowDataPacket[]>(sql(name), values).catch(() => [[]] as [RowDataPacket[]]))[0]
 
     // What creatures hold (creature_equip_template sets by creature) and who follows whom.
-    const [equipRows, formationRows] = await Promise.all([
+    const [equipRows, formationRows, mountRows] = await Promise.all([
       optional('map.creature_equipment', [mapId]),
-      optional('map.creature_formations', [mapId])
+      optional('map.creature_formations', [mapId]),
+      optional('map.creature_poses', [mapId])
     ])
+    const poses = new Map(mountRows.map((r) => [Number(r.guid), r]))
+    const emotes = this.emoteAnimations()
     const equipSets = new Map<number, RowDataPacket[]>()
     for (const row of equipRows) {
       const list = equipSets.get(Number(row.CreatureID))
@@ -141,6 +213,7 @@ export class MapObjectRepository {
         if (held.length)
           model = { ...model, ref: { ...model.ref, attachments: [...(model.ref.attachments ?? []), ...held] } }
       }
+      model = this.posed(model, poses.get(Number(row.guid)), emotes)
       const path = Number(row.path_id)
       const movement = Number(row.MovementType)
       if (path) {
@@ -210,19 +283,21 @@ export class MapObjectRepository {
 
     const paths: WaypointPath[] = []
     if (pathIds.size) {
-      const [points] = await pool.query<RowDataPacket[]>(sql('map.waypoints'), [[...pathIds]])
+      const [points] = await pool.query<RowDataPacket[]>(sql('map.waypoint_points'), [[...pathIds]])
       const byId = new Map<
         number,
-        { ids: number[]; delays: number[]; facings: number[]; moveTypes: number[]; values: number[] }
+        { ids: number[]; delays: number[]; facings: number[]; moveTypes: number[]; actions: number[]; chances: number[]; values: number[] }
       >()
       for (const row of points) {
         const id = Number(row.id)
         let list = byId.get(id)
-        if (!list) byId.set(id, (list = { ids: [], delays: [], facings: [], moveTypes: [], values: [] }))
+        if (!list) byId.set(id, (list = { ids: [], delays: [], facings: [], moveTypes: [], actions: [], chances: [], values: [] }))
         list.ids.push(Number(row.point))
         list.delays.push(Number(row.delay))
         list.facings.push(row.orientation === null ? NaN : Number(row.orientation))
         list.moveTypes.push(Number(row.move_type))
+        list.actions.push(Number(row.action ?? 0))
+        list.chances.push(Number(row.action_chance ?? 100))
         // Render coordinates: (X, Y, Z) → (−Y, Z, −X).
         list.values.push(-Number(row.position_y), Number(row.position_z), -Number(row.position_x))
       }
@@ -233,6 +308,8 @@ export class MapObjectRepository {
           delays: new Uint32Array(list.delays),
           facings: new Float32Array(list.facings),
           moveTypes: new Uint8Array(list.moveTypes),
+          actions: new Uint32Array(list.actions),
+          actionChances: new Uint8Array(list.chances),
           points: new Float32Array(list.values),
           walked: walked.has(id)
         })
@@ -267,6 +344,32 @@ export class MapObjectRepository {
   }
 
   /** One creature or game object spawn in full, with its waypoints, read when the info panel asks. */
+  /** Every waypoint action (waypoint_scripts id), each step of it in words. */
+  async waypointActions(): Promise<WaypointAction[]> {
+    const [rows] = await this.db.pool().query<RowDataPacket[]>(sql('map.waypoint_scripts'))
+    const emotes = await this.emoteNames()
+    const animations = this.emoteAnimations()
+    const played = new Map<number, NonNullable<WaypointAction['emotes']>>()
+    const steps = new Map<number, string[]>()
+    for (const row of rows) {
+      const id = Number(row.id)
+      const after = Number(row.delay) ? ` after ${Number(row.delay)} s` : ''
+      let list = steps.get(id)
+      if (!list) steps.set(id, (list = []))
+      list.push(scriptStep(row, emotes) + after)
+      if (Number(row.command) !== 1) continue
+      // datalong2 1: set as the creature's emote state; emote 0 ends the state.
+      const emote = Number(row.datalong)
+      const known = emote ? animations.get(emote) : { animation: 0, state: true }
+      if (!known) continue
+      const state = known.state || Number(row.datalong2) === 1
+      let shown = played.get(id)
+      if (!shown) played.set(id, (shown = []))
+      shown.push({ after: Number(row.delay), animation: known.animation, state })
+    }
+    return [...steps].map(([id, list]) => ({ id, summary: list.join(' → '), emotes: played.get(id) }))
+  }
+
   async details(kind: 'creature' | 'gameobject', guid: number): Promise<ObjectDetails | null> {
     const pool = this.db.pool()
     if (kind === 'creature') {
@@ -300,7 +403,7 @@ export class MapObjectRepository {
       }
       const path = Number(row.path_id)
       if (path) {
-        const [points] = await pool.query<RowDataPacket[]>(sql('map.waypoint_path'), [path])
+        const [points] = await pool.query<RowDataPacket[]>(sql('map.waypoint_rows'), [path])
         details.path = {
           id: path,
           fromTemplate: row.own_path_id === null,
@@ -310,7 +413,9 @@ export class MapObjectRepository {
             position: [Number(p.position_x), Number(p.position_y), Number(p.position_z)],
             orientation: p.orientation === null ? null : Number(p.orientation) * DEGREES,
             delay: Number(p.delay),
-            moveType: Number(p.move_type)
+            moveType: Number(p.move_type),
+            action: Number(p.action ?? 0),
+            actionChance: Number(p.action_chance ?? 100)
           }))
         }
       }
@@ -353,7 +458,12 @@ export class MapObjectRepository {
       const [rows] = await pool.query<RowDataPacket[]>(sql('map.creature_template'), [entry])
       const row = rows[0]
       if (!row) return null
-      const model = this.creatureModel(displayOf(row))
+      // Optional: a database without the addon tables still places creatures.
+      const [addon] = await this.db
+        .pool()
+        .query<RowDataPacket[]>(sql('map.template_pose'), [entry])
+        .catch(() => [[]] as [RowDataPacket[]])
+      const model = this.posed(this.creatureModel(displayOf(row)), addon[0], this.emoteAnimations())
       return {
         kind,
         entry,
@@ -584,16 +694,19 @@ export class MapObjectRepository {
         }
         await conn.query(sql('map.delete_waypoints'), [id])
         if (p.points.length) {
-          await conn.query(sql('map.insert_waypoints'), [
+          await conn.query(sql('map.save_waypoints'), [
             p.points.map((w, i) => [
               id,
               i + 1,
               w.position[0],
               w.position[1],
               w.position[2],
-              w.orientation,
+              // The column can be NOT NULL: a point with no facing is saved as 0.
+              w.orientation ?? 0,
               Math.max(0, Math.round(w.delay)),
-              w.moveType
+              w.moveType,
+              w.action ?? 0,
+              w.actionChance ?? 100
             ])
           ])
         }
@@ -617,6 +730,41 @@ export class MapObjectRepository {
     } catch {
       return 0
     }
+  }
+
+  /** Emote id → the animation it plays and whether it's a state (kept up), from the client's Emotes.dbc. */
+  private emoteAnimations(): Map<number, { animation: number; state: boolean }> {
+    const out = new Map<number, { animation: number; state: boolean }>()
+    try {
+      const dbc = this.models.dbc('Emotes.dbc')
+      for (let r = 0; r < dbc.records; r++)
+        out.set(dbc.uint(r, 0), { animation: dbc.uint(r, 2), state: dbc.uint(r, 4) !== 0 })
+    } catch {
+      // No client files: creatures just stand.
+    }
+    return out
+  }
+
+  /** A creature as its addon row has it: doing its emote, and on its mount. */
+  private posed(
+    model: { ref: ModelRef; scale: number } | null,
+    addon: RowDataPacket | undefined,
+    emotes: Map<number, { animation: number }>
+  ): { ref: ModelRef; scale: number } | null {
+    const animation = emotes.get(Number(addon?.emote ?? 0))?.animation
+    const doing = model && animation ? { ...model, ref: { ...model.ref, animation } } : model
+    return this.mounted(doing, Number(addon?.mount ?? 0))
+  }
+
+  /**
+   * A rider on its mount (a creature display): the mount is what stands and walks, the rider sits on its
+   * attachment point 0 in the Mount animation. The model as it is when there is no mount or no model for it.
+   */
+  private mounted(rider: { ref: ModelRef; scale: number } | null, displayId: number): { ref: ModelRef; scale: number } | null {
+    const mount = rider && this.creatureModel(displayId)
+    if (!mount) return rider
+    const seat = { point: 0, ref: { ...rider!.ref, animation: ANIM_MOUNT } }
+    return { scale: mount.scale, ref: { ...mount.ref, attachments: [...(mount.ref.attachments ?? []), seat] } }
   }
 
   private creatureModel(displayId: number): { ref: ModelRef; scale: number } | null {

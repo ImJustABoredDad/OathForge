@@ -112,12 +112,17 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
   const mysqlStatus = h('span', { class: 'inline-status' })
   const mysqlInputs = new Map<keyof MySqlSettings, HTMLInputElement>()
 
-  function mysqlField(key: keyof MySqlSettings, label: string, hint: string, type = 'text'): HTMLElement {
+  function mysqlField(
+    key: Exclude<keyof MySqlSettings, 'saveToSql'>,
+    label: string,
+    hint: string,
+    type = 'text'
+  ): HTMLElement {
     const input = h('input', { type, id: `mysql-${key}`, spellcheck: 'false', autocomplete: 'off' })
     if (type === 'number') Object.assign(input, { min: '1', max: '65535' })
     input.addEventListener('input', () => {
       if (key === 'port') draft.mysql.port = Number(input.value)
-      else draft.mysql[key] = input.value
+      else draft.mysql[key] = input.value as never
       update()
     })
     mysqlInputs.set(key, input)
@@ -229,6 +234,11 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     return { ...k, folder }
   })
   const serverNote = h('span', { class: 'field-note' })
+  const saveToSqlBox = h('input', { type: 'checkbox' })
+  saveToSqlBox.addEventListener('change', () => {
+    draft.mysql.saveToSql = saveToSqlBox.checked
+    update()
+  })
   const clearCacheBox = h('input', { type: 'checkbox' })
   clearCacheBox.addEventListener('change', () => {
     draft.clientData.clearCacheOnLaunch = clearCacheBox.checked
@@ -363,6 +373,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     for (const f of serverFolders) f.folder.input.value = draft.clientData[f.key]
     showOptional()
     checkServerData()
+    saveToSqlBox.checked = draft.mysql.saveToSql
     clearCacheBox.checked = draft.clientData.clearCacheOnLaunch
     closeRunningBox.checked = draft.clientData.closeRunningOnLaunch
     checkDbc()
@@ -929,6 +940,13 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
               'password'
             )
           ),
+          setting('Saving', 'Where the changes you save go.', [
+            check(
+              saveToSqlBox,
+              'Save to SQL files instead of the database',
+              'Every save, create and delete in the app and its plugins is written to Exports\\SQL (one file per database per day) and the databases are left unchanged. Run the files on your server yourself.\n\nUntil you do, lists and the map show the database as it is, and two new records can be given the same ID.\n\nImporting and deleting DBC tables on the DBC page still work on the database.'
+            )
+          ]),
           groupTitle('Databases'),
           h(
             'div',

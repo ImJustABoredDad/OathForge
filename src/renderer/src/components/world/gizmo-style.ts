@@ -56,6 +56,12 @@ export function restyleGizmo(controls: TransformControls): void {
   const ring = new TorusGeometry(0.5, 0.012, 8, 96).rotateX(Math.PI / 2)
   const tip = new CylinderGeometry(0, 0.045, 0.12, 12).rotateX(Math.PI / 2).translate(0.5, 0, 0)
   rotate.add(named('Y', mergeGeometries([ring, tip, tip.clone().rotateY(Math.PI)])!, lib.yAxis, (g) => g))
+  // The other two rings (shown only for things that turn about all three axes).
+  const plain = (): BufferGeometry => new TorusGeometry(0.5, 0.012, 8, 96)
+  rotate.add(
+    named('X', plain(), lib.xAxis, (g) => g.rotateY(Math.PI / 2)),
+    named('Z', plain(), lib.zAxis, (g) => g)
+  )
 
   // Scale: one cube in the middle that scales evenly (the creature's size), on a short stem.
   const scale = parts.gizmo.scale

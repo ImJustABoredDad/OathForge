@@ -881,3 +881,176 @@
 .sky-elsewhere {
   color: var(--warn);
 }
+
+/* The object tool: the selection's card, its fields by gizmo axis, and the actions. */
+.object-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.object-card-text {
+  min-width: 0;
+}
+
+.object-about,
+.object-none {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.object-mode kbd {
+  font: inherit;
+  font-size: 10px;
+  opacity: 0.6;
+}
+
+.object-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.object-section h3 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.object-axis {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.object-axis input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+}
+
+.object-axis-name {
+  width: 46px;
+  flex: none;
+  padding-left: 6px;
+  border-left: 3px solid;
+  font-size: 12px;
+}
+
+.axis-x {
+  border-color: var(--axis-x);
+}
+
+.axis-y {
+  border-color: var(--axis-y);
+}
+
+.axis-z {
+  border-color: var(--axis-z);
+}
+
+.btn.object-icon {
+  flex: none;
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.object-size {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 68px;
+  align-items: center;
+  gap: 8px;
+}
+
+.object-size input {
+  min-width: 0;
+}
+
+.object-action-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.btn.object-action {
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  height: 46px;
+  padding: 0;
+  font-size: 11px;
+}
+
+.object-fold {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+.object-fold summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.object-fold[open] summary {
+  margin-bottom: 8px;
+}
+
+/* The model browser's filters and sort order. */
+.object-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.object-filters-sort {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px;
+}
+
+.object-filters .btn {
+  padding: 0;
+  justify-content: center;
+}
+
+.object-list-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+}
+
+/* The ground effect tool's swap: under the brush settings, with pictures of what goes. */
+.effect-swap {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.effect-swap-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.effect-swap-pictures:empty {
+  display: none;
+}
+
+.effect-swap .btn {
+  justify-content: center;
+}
+
+/* The water level's step buttons. */
+.water-nudges {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.water-nudges .btn {
+  justify-content: center;
+}

@@ -22,6 +22,7 @@ import type { SettingsStore } from '../settings/store'
 import { buildDbc, compareDbc, layoutProblem, parseDbc, readHeader, type DbcRow } from './codec'
 import { AUTO_ID, dbcDefinitions, definitionForTable, type DbcColumn, type DbcDefinition } from './definitions'
 import { sql } from '../database/queries'
+import { recorder } from '../database/recorder'
 import { errorText } from '@shared/text'
 
 /** Remembers whether each table changed since it was last exported. DBCTool uses the same table. */
@@ -548,7 +549,8 @@ export class DbcDatabase {
     this.job = { kind, title, done: 0, total: 0, current: '', finished: false, log: [] }
     const started = Date.now()
     this.send(true)
-    void work()
+    // Imports, deletes and the checksum bookkeeping are the app's own: "Save to SQL files" is for edits.
+    void (kind === 'items' ? work() : recorder.directly(work))
       .catch((err) => {
         this.job!.error = errorText(err)
         this.log('error', this.job!.error)

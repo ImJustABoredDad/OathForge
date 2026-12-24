@@ -174,6 +174,13 @@ WHERE v.ExtendedCost = ? ORDER BY v.entry, v.slot, v.item`,
   LEFT JOIN creature_addon ca ON ca.guid = c.guid
   LEFT JOIN creature_template_addon cta ON cta.entry = c.id
   WHERE c.map = ?`,
+  // A spawn's own creature_addon row stands in for the template's whole, as on the server.
+  'map.creature_poses': `SELECT c.guid, IF(ca.guid IS NULL, cta.mount, ca.mount) AS mount,
+    IF(ca.guid IS NULL, cta.emote, ca.emote) AS emote FROM creature c
+  LEFT JOIN creature_addon ca ON ca.guid = c.guid
+  LEFT JOIN creature_template_addon cta ON cta.entry = c.id
+  WHERE c.map = ? HAVING mount > 0 OR emote > 0`,
+  'map.template_pose': 'SELECT mount, emote FROM creature_template_addon WHERE entry = ?',
   'map.creature_equipment': `SELECT e.CreatureID, e.ID, e.ItemID1, e.ItemID2, e.ItemID3 FROM creature_equip_template e
   WHERE e.CreatureID IN (SELECT DISTINCT id FROM creature WHERE map = ?) ORDER BY e.CreatureID, e.ID`,
   'map.creature_formations':
@@ -235,17 +242,20 @@ WHERE v.ExtendedCost = ? ORDER BY v.entry, v.slot, v.item`,
   s.orientation + 0e0 AS orientation, s.phaseMask, s.spawnMask
   FROM \`{table}\` s JOIN \`{table}_template\` t ON t.entry = s.id WHERE s.guid IN (?) FOR UPDATE`,
   'map.insert_spawn': 'INSERT INTO `{table}` SET ?',
-  'map.insert_waypoints':
-    'INSERT INTO waypoint_data (id, point, position_x, position_y, position_z, orientation, delay, move_type) VALUES ?',
+  'map.save_waypoints':
+    'INSERT INTO waypoint_data (id, point, position_x, position_y, position_z, orientation, delay, move_type, action, action_chance) VALUES ?',
   'map.next_waypoint_id': 'SELECT COALESCE(MAX(id), 0) + 1 AS next FROM waypoint_data',
   'map.set_creature_path':
     'INSERT INTO creature_addon (guid, path_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE path_id = VALUES(path_id)',
   'map.show_tables': 'SHOW TABLES',
   'map.update_creature_scale': 'UPDATE creature_template SET scale = ? WHERE entry = ?',
   'map.update_spawn': 'UPDATE `{table}` SET ? WHERE guid = ?',
-  'map.waypoint_path':
-    'SELECT point, position_x, position_y, position_z, orientation, delay, move_type FROM waypoint_data WHERE id = ? ORDER BY point',
-  'map.waypoints': `SELECT id, point, position_x, position_y, position_z, orientation, move_type, delay
+  'map.waypoint_rows':
+    'SELECT point, position_x, position_y, position_z, orientation, delay, move_type, action, action_chance FROM waypoint_data WHERE id = ? ORDER BY point',
+  'map.emotes': 'SELECT id, emote_slash_command FROM ??.emotes',
+  'map.waypoint_scripts': `SELECT s.id, s.delay, s.command, s.datalong, s.datalong2, t.Text, t.Text1
+  FROM waypoint_scripts s LEFT JOIN broadcast_text t ON s.command = 0 AND t.ID = s.dataint ORDER BY s.id, s.delay`,
+  'map.waypoint_points': `SELECT id, point, position_x, position_y, position_z, orientation, move_type, delay, action, action_chance
   FROM waypoint_data WHERE id IN (?) ORDER BY id, point`,
   'npc_text.broadcast_texts': 'SELECT ID, Text, Text1, LanguageID FROM broadcast_text WHERE ID IN (?)',
   'npc_text.delete': 'DELETE FROM npc_text WHERE ID = ?',

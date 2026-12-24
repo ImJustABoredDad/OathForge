@@ -266,6 +266,27 @@ export class TexturePainter {
     return changed
   }
 
+  /**
+   * Makes every layer of a tile with one of the effect ids `from` have `to` instead: what grew the one grows the
+   * other, in the same cells. True when a chunk changed.
+   */
+  swapEffect(stroke: PaintStroke, tile: PaintTile, from: readonly number[], to: number): boolean {
+    stroke.effects = true
+    const old = new Set(from)
+    if (old.has(to)) return false
+    let changed = false
+    for (let chunk = 0; chunk < 256; chunk++) {
+      const layers = layerIds(tile, chunk)
+        .map((_, l) => chunk * 4 + l)
+        .filter((i) => old.has(tile.layerEffects[i]!))
+      if (!layers.length) continue
+      this.remember(stroke, tile, chunk)
+      for (const i of layers) tile.layerEffects[i] = to
+      changed = true
+    }
+    return changed
+  }
+
   private paintCells(
     stroke: PaintStroke,
     tile: PaintTile,

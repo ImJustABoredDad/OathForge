@@ -1,5 +1,5 @@
 import { CHUNK_SIZE, UNIT_SIZE, ZEROPOINT, type ChunkLiquid } from '@shared/world'
-import { DEPTH_PER_YARD, cellExists, chunkOf, gridOf, layerHeights, layerOf, type LiquidGrid } from '@shared/liquid'
+import { DEPTH_PER_YARD, cellExists, chunkOf, gridOf, layerHeights, layerOf, type CellFlags, type LiquidGrid } from '@shared/liquid'
 
 /**
  * Edit mode's water brush, the maths only: it fills the liquid cells of chunks (8 × 8 a chunk, as MH2O has them)
@@ -29,7 +29,14 @@ export interface WaterEdit {
 export interface WaterStroke {
   edits: Map<number, WaterEdit>
   /** Per chunk (key tile * 256 + chunk): the chunk as it was, and a grid for each of its layers edited (by index; new ones after). */
-  chunks: Map<number, { from: ChunkLiquid | null; grids: (LiquidGrid | undefined)[] }>
+  chunks: Map<number, ChunkState>
+}
+
+interface ChunkState {
+  from: ChunkLiquid | null
+  grids: (LiquidGrid | undefined)[]
+  /** The attributes of the cells filled. */
+  painted: Map<number, CellFlags>
 }
 
 export interface WaterBrush {
@@ -44,6 +51,14 @@ export interface WaterBrush {
    * the direction (dx, dz) from (x, z).
    */
   slope?: { x: number; z: number; dx: number; dz: number; grade: number }
+  /** A depth in yards to store everywhere (how strong the water looks); left out: from the ground under it. */
+  depth?: number
+  /** Fills only cells with some ground below the surface. */
+  belowGround?: boolean
+  /** Whether filled cells can be fished in (left out: yes). */
+  fishable?: boolean
+  /** Whether filled cells are deep water, which tires swimmers (left out: no). */
+  deep?: boolean
 }
 
 /** The surface's height at a render position for a brush (flat, or sloped). */
@@ -114,24 +129,38 @@ export class WaterPainter {
       for (let c = 0; c < 128; c++) {
         const col = tile.x * 128 + c
         const row = tile.y * 128 + r
-        if (!dry) {
-          const x0 = col * UNIT_SIZE - ZEROPOINT
-          const z0 = row * UNIT_SIZE - ZEROPOINT
-          let wet = false
-          for (const [ox, oz] of [
-            [0, 0],
-            [1, 0],
-            [0, 1],
-            [1, 1]
-          ] as const) {
-            const ground = this.groundAt(x0 + ox * UNIT_SIZE, z0 + oz * UNIT_SIZE)
-            if (ground === null || ground < levelAt(brush, x0 + ox * UNIT_SIZE, z0 + oz * UNIT_SIZE)) wet = true
-          }
-          if (!wet) continue
-        }
+        if (!dry && !this.belowSurface(col, row, brush)) continue
         cells.push([col, row])
       }
     return this.paintCells(stroke, cells, brush, dry)
+  }
+
+  /** Gives every wet cell of a tile the brush's liquid, level, depth and attributes; dry cells stay dry. */
+  applyToTile(stroke: WaterStroke, tile: WaterTile, brush: WaterBrush): Set<WaterTile> {
+    const cells: [number, number][] = []
+    for (let r = 0; r < 128; r++)
+      for (let c = 0; c < 128; c++) {
+        const chunk = (r >> 3) * 16 + (c >> 3)
+        const state = { from: tile.water?.[chunk] ?? null, grids: [], painted: new Map<number, CellFlags>() }
+        const cell = (r & 7) * 8 + (c & 7)
+        if (state.from?.layers.some((_, l) => this.wetIn(state, l, cell))) cells.push([tile.x * 128 + c, tile.y * 128 + r])
+      }
+    return this.paintCells(stroke, cells, { ...brush, belowGround: false }, false)
+  }
+
+  /** Whether some corner of a cell (map-wide column, row) has its ground below the brush's surface. */
+  private belowSurface(col: number, row: number, brush: WaterBrush): boolean {
+    return [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [1, 1]
+    ].some(([ox, oz]) => {
+      const x = (col + ox!) * UNIT_SIZE - ZEROPOINT
+      const z = (row + oz!) * UNIT_SIZE - ZEROPOINT
+      const ground = this.groundAt(x, z)
+      return ground === null || ground < levelAt(brush, x, z)
+    })
   }
 
   /** Fills (or dries) liquid cells given as map-wide (column, row), 4 yards each. */
@@ -141,6 +170,7 @@ export class WaterPainter {
     for (const [col, row] of cells) {
       const tile = this.tileAt(col >> 7, row >> 7)
       if (!tile) continue
+      if (!dry && brush.belowGround && !this.belowSurface(col, row, brush)) continue
       const chunk = ((row >> 3) & 15) * 16 + ((col >> 3) & 15)
       const cell = (row & 7) * 8 + (col & 7)
       const key = (tile.y * 64 + tile.x) * 256 + chunk
@@ -162,6 +192,7 @@ export class WaterPainter {
         if (target < 0) target = count
         const grid = this.grid(state, target, brush)
         grid.cells[cell] = 1
+        state.painted.set(cell, { fishable: brush.fishable ?? true, deep: brush.deep ?? false })
         // The cell's four corners go to the level, and their depth follows the ground under them.
         const c0 = col & 7
         const r0 = row & 7
@@ -179,20 +210,21 @@ export class WaterPainter {
           const level = levelAt(brush, vx, vz)
           grid.heights[v] = level
           const ground = this.groundAt(vx, vz)
-          grid.depths[v] = ground === null ? 255 : depthByte(level - ground)
+          grid.depths[v] =
+            brush.depth !== undefined ? depthByte(brush.depth) : ground === null ? 255 : depthByte(level - ground)
         }
       }
       changed.set(key, { tile, chunk })
     }
     for (const [key, { tile, chunk }] of changed) {
-      const { from, grids } = stroke.chunks.get(key)!
+      const { from, grids, painted } = stroke.chunks.get(key)!
       this.record(stroke, tile)
       if (!tile.water) tile.water = new Array<ChunkLiquid | null>(256).fill(null)
       const count = Math.max(grids.length, from?.layers.length ?? 0)
       const layers = Array.from({ length: count }, (_, l) =>
         grids[l] ? layerOf(grids[l]!, this.formatOf(grids[l]!.type)) : (from?.layers[l] ?? null)
       )
-      tile.water[chunk] = chunkOf(from, layers)
+      tile.water[chunk] = chunkOf(from, layers, painted)
       touched.add(tile)
     }
     return touched
@@ -232,9 +264,9 @@ export class WaterPainter {
     tile: WaterTile,
     chunk: number,
     key: number
-  ): { from: ChunkLiquid | null; grids: (LiquidGrid | undefined)[] } {
+  ): ChunkState {
     let state = stroke.chunks.get(key)
-    if (!state) stroke.chunks.set(key, (state = { from: tile.water?.[chunk] ?? null, grids: [] }))
+    if (!state) stroke.chunks.set(key, (state = { from: tile.water?.[chunk] ?? null, grids: [], painted: new Map() }))
     return state
   }
 

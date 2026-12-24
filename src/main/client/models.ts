@@ -190,6 +190,8 @@ export class ModelService {
             const name = cdi.dbc.string(r, 6 + t.type - 11)
             if (name) textures[i] = { path: `${folder}\\${name}.blp` }
           }
+          // A replaceable texture nothing replaced, that names a file (custom models do): that file.
+          if (!textures[i] && t.file) textures[i] = { path: t.file }
         })
         models.push({ model: file.model, textures, geosets: null, scale: 1 })
       }
@@ -359,7 +361,8 @@ export class ModelService {
       const textures: Record<number, TextureRef> = {}
       let runtime = 0
       file.model.textures.forEach((t, i) => {
-        if (t.type === 0 && t.file) textures[i] = { path: t.file }
+        // Game objects have nothing to fill a replaceable texture with: a custom model's own file name is used.
+        if (t.file) textures[i] = { path: t.file }
         else if (t.type !== 0) runtime++
       })
       if (runtime) notes.push(`${runtime} texture(s) are chosen by the game at run time and aren't shown.`)
@@ -904,7 +907,8 @@ export class ModelService {
     if (!data) throw new Error(`${path} was not found in the client's archives.`)
     const base = path.replace(/\.m2$/i, '')
     const skin = this.files.read(`${base}00.skin`)
-    if (!skin) throw new Error(`${base}00.skin was not found in the client's archives.`)
+    // A Burning Crusade model (version below 264) has its views inside, and no .skin.
+    if (!skin && data.readUInt32LE(4) >= 264) throw new Error(`${base}00.skin was not found in the client's archives.`)
     const names = this.animationNames()
     const file = new M2File(data, skin, path, names, (id, variation) =>
       this.files.read(`${base}${String(id).padStart(4, '0')}-${String(variation).padStart(2, '0')}.anim`)

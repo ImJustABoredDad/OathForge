@@ -81,6 +81,7 @@ import type {
   MapLightsEdit,
   SkyModel,
   LightPreset,
+  WaypointAction,
   WorldEditResult,
   WorldEdits,
   GrayImage
@@ -206,6 +207,7 @@ export const IpcChannel = {
   worldTemplateList: 'world:template-list',
   exportFolders: 'exports:folders',
   worldSaveEdits: 'world:save-edits',
+  worldWaypointActions: 'world:waypoint-actions',
   worldSaveTerrain: 'world:save-terrain',
   worldMapLights: 'world:map-lights',
   worldSaveLights: 'world:save-lights',
@@ -377,6 +379,8 @@ export interface Api {
     ): Promise<TemplateListItem[]>
     /** Writes the Map editor's changes in one transaction (the Save button). */
     saveEdits(edits: WorldEdits): Promise<WorldEditResult>
+    /** The waypoint_scripts ids a waypoint's action can be, each in words. */
+    waypointActions(): Promise<WaypointAction[]>
     /**
      * Edit mode's Save: writes the edited terrain tiles of an opened map as ADT files to the Maps export folder
      * (never into the client's own files). The ADT is the tile as the Editor last read it with only its heights and

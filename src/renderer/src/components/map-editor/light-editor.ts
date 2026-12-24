@@ -1,4 +1,20 @@
-import { BufferGeometry, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, LineSegments } from 'three'
+import { faLightbulb } from '@fortawesome/free-solid-svg-icons'
+import {
+  BufferGeometry,
+  CanvasTexture,
+  Float32BufferAttribute,
+  Group,
+  LineBasicMaterial,
+  LineLoop,
+  LineSegments,
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  SphereGeometry,
+  Sprite,
+  SpriteMaterial,
+  SRGBColorSpace
+} from 'three'
 import type { LightBand, LightParamsData, MapLight } from '@shared/world'
 import type { LightColorBand, LightPreset, LightRecord, MapLightsData, SkyModel } from '@shared/world-edit'
 import { errorMessage } from '../../lib/dom'
@@ -8,8 +24,9 @@ import type { WorldView } from '../world/world-view'
  * Edit mode's light editor (the Lights tool): the open map's Light.dbc records (the global light and the local ones,
  * each full strength within its inner radius and gone at its outer one) and the LightIntBand colours of the params
  * they use in clear weather. Changes show in the view at once (WorldView.previewLights) and are written by save()
- * to Light.dbc and LightIntBand.dbc in the DBC export folder. Click near a light to select it; Shift+click moves the
- * selected one there.
+ * to Light.dbc and LightIntBand.dbc in the DBC export folder. Each local light shows as a see-through dome with a bulb
+ * icon: click the icon (or inside the circle) to select it, drag the icon to move it (Ctrl+drag: up and down).
+ * Shift+click moves the selected one there.
  */
 
 /** LightIntBand's 18 bands of a LightParams record. */
@@ -64,6 +81,62 @@ export const KEY_NEAR = 40
 const SEGMENTS = 64
 const COLOR = 0xfff0a0
 const SELECTED = 0xffb454
+/** The bulb icon's width on screen, and how near its middle a press counts (pixels). */
+const ICON_SIZE = 34
+const ICON_REACH = 19
+/** A press on an icon becomes a drag once the cursor has moved this far (pixels). */
+const DRAG_START = 4
+/** Shared by every light's domes (scaled to its radii). */
+const DOME = new SphereGeometry(1, 48, 24)
+
+let icons: { plain: CanvasTexture; selected: CanvasTexture } | null = null
+
+/** A light bulb in a dark disc ringed with the light's colour. */
+function iconTexture(color: number): CanvasTexture {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 128
+  const c = canvas.getContext('2d')!
+  const css = `#${color.toString(16).padStart(6, '0')}`
+  c.beginPath()
+  c.arc(64, 64, 58, 0, Math.PI * 2)
+  c.fillStyle = 'rgba(20, 22, 28, 0.85)'
+  c.fill()
+  c.lineWidth = 9
+  c.strokeStyle = css
+  c.stroke()
+  const [w, h, , , path] = faLightbulb.icon
+  const scale = 70 / h
+  c.translate(64 - (w * scale) / 2, 64 - (h * scale) / 2)
+  c.scale(scale, scale)
+  c.fillStyle = css
+  c.fill(new Path2D(path as string))
+  const texture = new CanvasTexture(canvas)
+  texture.colorSpace = SRGBColorSpace
+  return texture
+}
+
+/** An icon that keeps its size on screen, drawn over everything. */
+function lightIcon(selected: boolean): Sprite {
+  icons ??= { plain: iconTexture(COLOR), selected: iconTexture(SELECTED) }
+  const sprite = new Sprite(
+    new SpriteMaterial({
+      map: selected ? icons.selected : icons.plain,
+      sizeAttenuation: false,
+      depthTest: false,
+      transparent: true,
+      fog: false,
+      toneMapped: false
+    })
+  )
+  sprite.renderOrder = selected ? 11 : 10
+  sprite.onBeforeRender = (renderer, _scene, camera) => {
+    const fov = ((camera as PerspectiveCamera).fov * Math.PI) / 180
+    const size = selected ? ICON_SIZE * 1.15 : ICON_SIZE
+    sprite.scale.setScalar((size * 2 * Math.tan(fov / 2)) / Math.max(1, renderer.domElement.clientHeight))
+    sprite.updateMatrixWorld()
+  }
+  return sprite
+}
 
 /** The params slots of a light that its sky is set on: clear weather and storms. */
 const SKY_SLOTS = [0, 2]
@@ -90,8 +163,8 @@ export class LightEditor {
   /** Unsaved changes. */
   dirty = false
   loading = false
-  /** The next click on the map adds a light there, or moves the selected one there. */
-  placing: 'add' | 'move' | null = null
+  /** The next click on the map adds a light there. */
+  placing: 'add' | null = null
   /** Colour sets made here (new LightParams id → the one copied); written with the lights by save(). */
   copies: Record<number, number> = {}
   /** The presets' LightParams the copies come from: the map's own data hasn't got them. */
@@ -108,6 +181,8 @@ export class LightEditor {
   private stale = false
   /** The camera's pitch before lookUp(). */
   private pitchBefore: number | null = null
+  /** An icon held down: where the press was, then where the cursor was last. */
+  private drag: { index: number; x: number; y: number; moved: boolean } | null = null
 
   constructor(private readonly options: LightEditorOptions) {
     this.group.name = 'light editor'
@@ -176,6 +251,12 @@ export class LightEditor {
    * (not with `selectOnly`, the Skybox tool's).
    */
   down(e: PointerEvent, selectOnly = false): boolean {
+    const hit = this.placing || e.shiftKey ? -1 : this.iconAt(e.clientX, e.clientY)
+    if (hit >= 0) {
+      this.select(hit)
+      if (!selectOnly) this.hold(hit, e)
+      return true
+    }
     const at = this.options.view.groundPoint(e.clientX, e.clientY)
     if (!at) return true
     const light = this.lights[this.selected]
@@ -184,8 +265,7 @@ export class LightEditor {
       this.add(at)
       return true
     }
-    if (!selectOnly && (this.placing === 'move' || e.shiftKey)) {
-      this.placing = null
+    if (!selectOnly && e.shiftKey) {
       if (!light || light.global) {
         this.options.setStatus('Select a local light to move it (the global light has no place).', 'error')
         this.options.changed()
@@ -206,6 +286,73 @@ export class LightEditor {
     })
     this.select(best >= 0 ? best : this.lights.findIndex((l) => l.global))
     return true
+  }
+
+  /** The local light whose icon is at a client position, or −1 (the selected one wins where they overlap). */
+  iconAt(clientX: number, clientY: number): number {
+    let best = -1
+    let bestOff = ICON_REACH
+    this.lights.forEach((l, i) => {
+      if (l.global) return
+      const at = this.options.view.screenPoint(...l.position)
+      if (!at) return
+      const off = Math.hypot(at.x - clientX, at.y - clientY) - (i === this.selected ? 4 : 0)
+      if (off < bestOff) {
+        best = i
+        bestOff = off
+      }
+    })
+    return best
+  }
+
+  /**
+   * Drags the held light level, at the same height above the terrain: the cursor's sideways steps go along the camera's
+   * right, up and down ones away and back. With Ctrl, up and down. It never reads the ground under the cursor, so it
+   * doesn't stall over the sky or far ground.
+   */
+  move(e: PointerEvent): void {
+    const drag = this.drag
+    const light = drag && this.lights[drag.index]
+    if (!drag || !light) return
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < DRAG_START) return
+    const dx = e.clientX - drag.x
+    const dy = e.clientY - drag.y
+    const view = this.options.view
+    const [x, y, z] = light.position
+    const camera = view.camera.position
+    const away = Math.max(1, Math.hypot(x - camera.x, y - camera.y, z - camera.z))
+    // Yards per pixel at the light's distance (a 60° view).
+    const perPixel = (away * 1.15) / Math.max(1, view.el.clientHeight)
+    let next: [number, number, number]
+    if (e.ctrlKey) next = [x, y - dy * perPixel, z]
+    else {
+      const yaw = (view.camera.yaw * Math.PI) / 180
+      const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)]
+      // Ground seen at a slant covers more yards per pixel going away; held back when seen nearly edge-on.
+      const slant = Math.max(0.35, Math.min(1, Math.abs(camera.y - y) / away))
+      const side = dx * perPixel
+      const ahead = (-dy * perPixel) / slant
+      const nx = x - cos * side + sin * ahead
+      const nz = z + sin * side + cos * ahead
+      const from = view.groundHeight(x, z)
+      const to = view.groundHeight(nx, nz)
+      next = [nx, from === null || to === null ? y : y + to - from, nz]
+    }
+    drag.x = e.clientX
+    drag.y = e.clientY
+    // The whole drag is one undo step.
+    this.lastChange = drag.moved ? performance.now() : 0
+    drag.moved = true
+    this.change(() => (light.position = next))
+  }
+
+  private hold(index: number, e: PointerEvent): void {
+    this.drag = { index, x: e.clientX, y: e.clientY, moved: false }
+  }
+
+  up(): void {
+    if (this.drag?.moved) this.lastChange = 0
+    this.drag = null
   }
 
   select(index: number): void {
@@ -609,9 +756,10 @@ export class LightEditor {
   private draw(): void {
     for (const child of [...this.group.children]) {
       this.group.remove(child)
-      const line = child as LineLoop
-      line.geometry.dispose()
-      ;(line.material as LineBasicMaterial).dispose()
+      // The domes' geometry and the icons' (three's own) are shared.
+      const part = child as LineLoop
+      if (child instanceof LineLoop || child instanceof LineSegments) part.geometry.dispose()
+      ;(part.material as LineBasicMaterial).dispose()
     }
     this.lights.forEach((l, i) => {
       if (l.global) return
@@ -641,6 +789,22 @@ export class LightEditor {
       const seg = new LineSegments(post, new LineBasicMaterial({ color, depthTest: false }))
       seg.renderOrder = 9
       this.group.add(seg)
+      // Domes: front faces only, so a camera inside one isn't looking through a tint. The inner one for the selected.
+      const domes: [number, number][] = [[l.outer, i === this.selected ? 0.16 : 0.08]]
+      if (i === this.selected) domes.push([l.inner, 0.14])
+      for (const [r, opacity] of domes) {
+        const dome = new Mesh(
+          DOME,
+          new MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, fog: false })
+        )
+        dome.position.set(x, y, z)
+        dome.scale.setScalar(Math.max(0.1, r))
+        dome.renderOrder = 8
+        this.group.add(dome)
+      }
+      const icon = lightIcon(i === this.selected)
+      icon.position.set(x, y, z)
+      this.group.add(icon)
     })
     this.options.view.redraw()
   }

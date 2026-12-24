@@ -190,6 +190,14 @@ export class TerrainEditor {
   waterType = 0
   /** The height of the water the brush fills; null: the water where the stroke starts, else the ground there. */
   waterLevel: number | null = null
+  /** The depth in yards stored with filled water (how strong it looks); null: from the ground under it. */
+  waterDepth: number | null = null
+  /** The water brush leaves alone ground that is above the surface. */
+  waterBelowGround = false
+  /** Filled water can be fished in. */
+  waterFishable = true
+  /** Filled water is deep water: swimming in it tires (the fatigue bar). */
+  waterFatigue = false
   /** The stamp brush's shape ('image': the picture given to setStampImage). */
   get stampShape(): StampShape {
     return this._stampShape
@@ -861,12 +869,15 @@ export class TerrainEditor {
       this.shift = e.shiftKey
       if (this.selecting) this.selecting.add = !e.shiftKey
       if (this._tool === 'objects') this.objects.move(e)
+      if (this.lightTool) this.lights.move(e)
     },
     up: () => {
       if (this._tool === 'objects') this.objects.up()
+      this.lights.up()
       this.endStroke()
     },
-    click: () => this.on
+    click: () => this.on,
+    hot: (x, y) => this.on && this.lightTool && this.lights.iconAt(x, y) >= 0
   }
 
   /** The brush's operation for the keys held now. */
@@ -993,6 +1004,26 @@ export class TerrainEditor {
     this.strokeOrigin = { ...centre, y: this.waterLevel ?? 0 }
     this.strokeLevel = this.waterLevel ?? 0
     this.waterPainter.paintTile(stroke, tile as unknown as WaterTile, this.waterBrush(), dry)
+    const edits = this.waterPainter.finish(stroke)
+    if (!edits) return false
+    this.showWater([tile as unknown as WaterTile])
+    this.pushStep({ water: edits, tiles: [tile.y * 64 + tile.x] })
+    return true
+  }
+
+  /** Gives all the tile's water the brush's liquid, level, depth, fishing and fatigue. */
+  applyTileWater(): boolean {
+    const tile = this.tileHere()
+    if (this.waterLevel === null)
+      throw new Error('Type a level first (or Ctrl+click water on the map to pick its level).')
+    this.strokeOrigin = {
+      x: tile.x * TILE_SIZE - ZEROPOINT + TILE_SIZE / 2,
+      z: tile.y * TILE_SIZE - ZEROPOINT + TILE_SIZE / 2,
+      y: this.waterLevel
+    }
+    this.strokeLevel = this.waterLevel
+    const stroke = this.waterPainter.begin()
+    this.waterPainter.applyToTile(stroke, tile as unknown as WaterTile, this.waterBrush())
     const edits = this.waterPainter.finish(stroke)
     if (!edits) return false
     this.showWater([tile as unknown as WaterTile])
@@ -1445,6 +1476,22 @@ export class TerrainEditor {
     })
   }
 
+  /**
+   * Swaps one ground effect for another on the tile under the camera, or on every loaded tile (one undo step).
+   * False: nothing had it.
+   */
+  swapGroundEffect(from: GroundEffect, to: GroundEffect, everyTile: boolean): boolean {
+    const tiles = everyTile ? [...this.view.terrainTiles()].map((m) => m.tile as PaintTile) : [this.tileHere() as PaintTile]
+    const stroke = this.texturePainter.begin()
+    for (const tile of tiles) this.texturePainter.swapEffect(stroke, tile, from.ids, to.id)
+    const done = this.texturePainter.finish(stroke)
+    if (!done) return false
+    this.effectNotice = ''
+    this.showPaint(done.tiles)
+    this.pushStep({ paint: done.edits, tiles: [...new Set(done.edits.map((e) => e.tile))] })
+    return true
+  }
+
   /** One frame of the shading brush: the vertex colours move toward the picked colour (Shift: back to neutral). */
   private shadeDab(at: { x: number; z: number }, dt: number): void {
     if (!this.colorStroke) return
@@ -1487,6 +1534,10 @@ export class TerrainEditor {
       radius: this.brush.radius,
       type: this.liquidType,
       level: this.strokeLevel,
+      belowGround: this.waterBelowGround,
+      fishable: this.waterFishable,
+      deep: this.waterFatigue,
+      ...(this.waterDepth === null ? {} : { depth: this.waterDepth }),
       ...(this.waterAngle > 0 && origin
         ? {
             slope: {

@@ -18,6 +18,8 @@ export interface MySqlSettings {
   charactersDatabase: string
   /** Database the DBC page imports DBC files into (one table per file). */
   dbcDatabase: string
+  /** Saves are written to SQL files in Exports\SQL; the databases are left unchanged. */
+  saveToSql: boolean
   /**
    * Retired: every core plugin picks its own query set now (pluginQueries). A value other than the default
    * left here by an older version is moved into those choices once at start (see QueryCatalog).
@@ -289,6 +291,7 @@ export const defaultSettings: Settings = {
     worldDatabase: 'world',
     charactersDatabase: 'characters',
     dbcDatabase: 'dbc',
+    saveToSql: false,
     querySet: 'trinitycore-3.3.5'
   },
   exports: { path: '' },

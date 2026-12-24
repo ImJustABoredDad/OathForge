@@ -266,7 +266,11 @@ export function registerIpc({
     (_e, kind: 'creature' | 'gameobject', query: string, descending: boolean, offset: number, limit: number) =>
       mapObjects.templateList(kind, query, descending, offset, limit)
   )
-  ipcMain.handle(IpcChannel.worldSaveEdits, (_e, edits: WorldEdits) => mapObjects.save(edits))
+  ipcMain.handle(IpcChannel.worldWaypointActions, () => mapObjects.waypointActions())
+  ipcMain.handle(IpcChannel.worldSaveEdits, async (_e, edits: WorldEdits) => {
+    const exported = !!recorder.sqlFolder()
+    return { ...(await mapObjects.save(edits)), exported }
+  })
   ipcMain.handle(IpcChannel.worldSaveTerrain, (_e, mapId: number, tiles: TerrainEdit[]) =>
     world.saveTerrain(mapId, tiles)
   )

@@ -172,26 +172,31 @@ export class InfoPanel {
     const parts: HTMLElement[] = [this.head(o, d), this.actions(o, d)]
     const editor = this.options.editor
     this.el.classList.toggle('editing', !!editor?.edits(o))
+    // What a moving creature is doing now (walking, or waiting at a point), while editing it too.
+    if (o.kind === 'creature' && this.options.view.selection === o && this.moves(d)) {
+      this.liveLine = h('div', { class: 'map-info-live' })
+      parts.push(this.liveLine)
+    }
     if (editor?.edits(o)) {
       parts.push(...editor.sections(o, d))
       if (d.kind === 'creature') parts.push(this.creatureSections(d)[1]!)
       else parts.push(this.objectSections(d)[1]!)
       parts.push(this.pluginSlot(o))
       this.el.replaceChildren(...parts)
+      this.startLive()
       return
-    }
-    if (o.kind === 'creature' && this.options.view.selection === o && this.moves(d)) {
-      this.liveLine = h('div', { class: 'map-info-live' })
-      parts.push(this.liveLine)
     }
     parts.push(...(d.kind === 'creature' ? this.creatureSections(d) : this.objectSections(d)))
     if (d.path) parts.push(this.waypoints(d))
     parts.push(this.pluginSlot(o))
     this.el.replaceChildren(...parts)
-    if (this.liveLine || this.waypointRows.length) {
-      this.updateLive()
-      this.timer = window.setInterval(() => this.updateLive(), LIVE_MS)
-    }
+    this.startLive()
+  }
+
+  private startLive(): void {
+    if (!this.liveLine && !this.waypointRows.length) return
+    this.updateLive()
+    this.timer = window.setInterval(() => this.updateLive(), LIVE_MS)
   }
 
   private moves(d: ObjectDetails): boolean {

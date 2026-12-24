@@ -19,6 +19,7 @@ import {
   pluginPageDefs,
   setCurrentPage
 } from './plugins/registry'
+import { onProvidersChange } from './plugins/providers'
 
 // The saved theme and accent colour, before anything else draws (this window and plugin windows).
 void window.api.settings.get().then((s) => applyAppearance(s.appearance))
@@ -42,6 +43,10 @@ let currentArgs: PageArgs | undefined
 let current: PageInstance = {}
 let pageCleanups: Dispose[] = []
 
+/** A plugin swapped a provider since the open page was drawn: what it drew still holds the old piece. */
+let piecesSwapped = false
+onProvidersChange(() => (piecesSwapped = true))
+
 /** Draws a page into the content area, then lets plugins add to it. */
 async function show(id: string, render: PageDef['render'], args?: PageArgs): Promise<void> {
   closeCurrent()
@@ -49,6 +54,7 @@ async function show(id: string, render: PageDef['render'], args?: PageArgs): Pro
   currentArgs = args
   // Before drawing, so the page (and plugins' editor hooks on it) know which page it is.
   setCurrentPage(id)
+  piecesSwapped = false
   try {
     current = (await render(pageRoot, args)) ?? {}
   } catch (err) {
@@ -153,7 +159,7 @@ function openMainWindow(): void {
   })
   // Plugins start after the first page has drawn, and can be turned on, off and reloaded at any
   // time: the open page is drawn again with their additions (editor tabs, buttons…) when it has
-  // no unsaved changes; otherwise (and on the Editor, which is slow to draw) only its header slot
+  // no unsaved changes; otherwise (and on the Editor, which is slow to draw, unless a provider changed) only its header slot
   // and page-open handlers run again.
   let running = ''
   watchPlugins(() => {
@@ -163,7 +169,7 @@ function openMainWindow(): void {
     if (now === running) return
     running = now
     const page = allPages().find((p) => p.id === currentId)
-    if (page && currentId !== 'map' && currentId !== 'plugins' && !page.action && !current.isDirty?.())
+    if (page && (currentId !== 'map' || piecesSwapped) && currentId !== 'plugins' && !page.action && !current.isDirty?.())
       void show(currentId, page.render, currentArgs)
     else decorate()
   })

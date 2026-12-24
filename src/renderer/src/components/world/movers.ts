@@ -1,6 +1,7 @@
 import { DynamicDrawUsage, Group, InstancedMesh, Matrix4, Vector3 } from 'three'
 import { placementMatrix } from '@shared/placement'
 import { ZEROPOINT, type MapObject, type ModelRef, type WaypointPath } from '@shared/world'
+import type { WaypointAction } from '@shared/world-edit'
 import { refKey, type DoodadLayer, type ModelAsset, type ModelAssets } from './models'
 import { matrixScale } from './math'
 
@@ -44,6 +45,7 @@ const NO_ROUTE_RETRY_S = 1
 const ANIM_STAND = 0
 const ANIM_WALK = 4
 const ANIM_RUN = 5
+const ANIM_MOUNT = 91
 /** waypoint_data.move_type that runs (the others walk; land and take off keep the creature's pace). */
 const MOVE_TYPE_RUN = 1
 
@@ -76,9 +78,37 @@ interface Timeline {
   runs: Uint8Array
   /** Seconds per cycle. */
   total: number
+  /** The emotes of the points' actions, by when in the cycle they happen. */
+  emotes: Emote[]
 }
 
-function timelineOf(path: WaypointPath, walkSpeed: number, runSpeed: number): Timeline | null {
+/** An emote at a time of the cycle; `until` is when the walker leaves the point it happens at. */
+interface Emote {
+  at: number
+  until: number
+  animation: number
+  state: boolean
+}
+
+/** The emotes a path's actions make its walker do. */
+function emotesOf(path: WaypointPath, leave: Float64Array, total: number, actions: Map<number, WaypointAction>): Emote[] {
+  const out: Emote[] = []
+  for (let i = 0; i < leave.length; i++) {
+    if (!path.actionChances[i]) continue
+    for (const e of actions.get(path.actions[i]!)?.emotes ?? []) {
+      const at = (leave[i]! - path.delays[i]! / 1000 + e.after) % total
+      out.push({ at, until: leave[i]!, animation: e.animation, state: e.state })
+    }
+  }
+  return out.sort((a, b) => a.at - b.at)
+}
+
+function timelineOf(
+  path: WaypointPath,
+  walkSpeed: number,
+  runSpeed: number,
+  actions: Map<number, WaypointAction>
+): Timeline | null {
   const n = path.pointIds.length
   if (n < 2) return null
   const nodes = Array.from(
@@ -100,7 +130,7 @@ function timelineOf(path: WaypointPath, walkSpeed: number, runSpeed: number): Ti
     leave[i] = t
     t += walk[i]!
   }
-  return t > 0 ? { path, nodes, leave, walk, runs, total: t } : null
+  return t > 0 ? { path, nodes, leave, walk, runs, total: t, emotes: emotesOf(path, leave, t, actions) } : null
 }
 
 interface Located {
@@ -246,8 +276,10 @@ function nextRandom(m: Mover): number {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296
 }
 
+/** The animation a creature stands in: its emote state, else Stand. */
+const idle = (ref: ModelRef): number => ref.animation ?? ANIM_STAND
 const withAnimation = (ref: ModelRef, animation: number): ModelRef =>
-  animation === ANIM_STAND ? ref : { ...ref, animation }
+  animation === idle(ref) ? ref : { ...ref, animation }
 
 export class MoverLayer {
   readonly root = new Group()
@@ -277,6 +309,10 @@ export class MoverLayer {
   private readonly lastCamera = new Vector3()
   /** Creatures that must move whatever the distance (the selected one, the one the camera follows). */
   private readonly pinned = new Set<string>()
+  /** Walkers to start at a point of their path when they are next made (see playFrom). */
+  private readonly replays = new Map<string, number>()
+  /** Waypoint actions by id, for the emotes walkers do at their points. */
+  private actions = new Map<number, WaypointAction>()
   /** A creature held at its spawn point (the Map editor is dragging it), or null. */
   private frozen: string | null = null
 
@@ -308,6 +344,15 @@ export class MoverLayer {
     }
   }
 
+  /** The waypoint actions came in: walkers' timelines are made again with their emotes. */
+  setActions(actions: WaypointAction[]): void {
+    this.actions = new Map(actions.map((a) => [a.id, a]))
+    this.timelines.clear()
+    for (const [key, m] of [...this.active]) if (m.timeline) this.restart(key)
+    this.scanFrom.set(Infinity, 0, 0)
+    this.lastReconcile = -Infinity
+  }
+
   /** Whether a creature moves at all: walks a path (of two points or more) or wanders. */
   moves(o: MapObject): boolean {
     const path = this.pathOf(o)
@@ -327,6 +372,16 @@ export class MoverLayer {
   private pathOf(o: MapObject): WaypointPath | undefined {
     const walker = this.walkerOf(o)
     return walker.movement === 2 ? this.paths.get(walker.path) : undefined
+  }
+
+  /** Puts a walker at a point of its path (its index), setting off from it at once. */
+  playFrom(key: string, point: number): void {
+    if (this.frozen === key) this.freeze(null)
+    const m = this.active.get(key)
+    if (m?.timeline) m.phase = m.timeline.leave[point]! - (performance.now() - this.start) / 1000
+    else this.replays.set(key, point)
+    this.scanFrom.set(Infinity, 0, 0)
+    this.lastReconcile = -Infinity
   }
 
   /** Holds a creature at its spawn point (null: lets it go): the Map editor is moving or turning it. */
@@ -409,7 +464,7 @@ export class MoverLayer {
     for (const m of this.active.values()) {
       if (m.state !== 'live') continue
       this.step(m, time)
-      this.animateAs(m, m.moving ? (m.running ? ANIM_RUN : ANIM_WALK) : ANIM_STAND)
+      this.animateAs(m, m.moving ? (m.running ? ANIM_RUN : ANIM_WALK) : this.standing(m, time))
     }
     for (const group of this.groups.values()) {
       const mesh = group.mesh
@@ -440,6 +495,7 @@ export class MoverLayer {
     this.lastPlace.clear()
     this.failed.clear()
     this.pinned.clear()
+    this.replays.clear()
   }
 
   /** Brings the set of moving creatures up to date with the camera. */
@@ -476,7 +532,7 @@ export class MoverLayer {
     const mover = this.makeMover(obj, key, origin)
     this.active.set(key, mover)
     // It goes live once its standing model is in.
-    const group = this.hold(mover, ANIM_STAND)
+    const group = this.hold(mover, idle(mover.ref))
     if (group.state === 'ready') this.goLive(mover, group)
   }
 
@@ -485,6 +541,8 @@ export class MoverLayer {
     if (mover.state === 'live' || this.active.get(mover.key) !== mover) return
     mover.state = 'live'
     this.join(mover, group)
+    // The models of its emotes, so a short one isn't over before it has loaded.
+    if (!this.mounted(mover)) for (const e of mover.timeline?.emotes ?? []) this.hold(mover, e.animation)
     // Its helm and shoulders are taken over from the static copy before that goes.
     this.carry(mover, true)
     this.statics.remove(mover.key)
@@ -521,7 +579,7 @@ export class MoverLayer {
             made.state = 'failed'
             this.assets.releaseM2(ref)
             // Without its standing model a creature can't be drawn here: it stays in the static layer.
-            if (animation === ANIM_STAND) {
+            if (animation === idle(mover.ref)) {
               for (const m of [...this.active.values()]) {
                 if (m.held.has(key) && m.state === 'pending') {
                   this.failed.add(m.key)
@@ -533,7 +591,7 @@ export class MoverLayer {
           }
           made.asset = asset
           made.state = 'ready'
-          if (animation === ANIM_STAND) {
+          if (animation === idle(mover.ref)) {
             for (const m of [...this.active.values()]) if (m.held.has(key)) this.goLive(m, made)
           }
           this.changed()
@@ -567,11 +625,42 @@ export class MoverLayer {
     const group = this.hold(m, animation)
     if (group.state !== 'ready') {
       // Walking without a walk animation (the model has none, or it didn't load): stand.
-      if (group.state === 'failed' && animation !== ANIM_STAND) this.animateAs(m, ANIM_STAND)
+      if (group.state === 'failed' && animation !== idle(m.ref)) this.animateAs(m, idle(m.ref))
       return
     }
     this.leave(m)
+    // An emote done once starts from its beginning (when nobody else is in the middle of it).
+    const once = m.timeline?.emotes.some((e) => !e.state && e.animation === animation)
+    if (once && !group.movers.length) group.asset!.animator?.restart()
     this.join(m, group)
+  }
+
+  private mounted(m: Mover): boolean {
+    return !!m.ref.attachments?.some((a) => a.ref.animation === ANIM_MOUNT)
+  }
+
+  /** What a walker does while it stands at `time`: a one-off emote while that lasts, else its emote state. */
+  private standing(m: Mover, time: number): number {
+    const tl = m.timeline
+    if (!tl?.emotes.length || this.mounted(m)) return idle(m.ref)
+    let t = (time + m.phase) % tl.total
+    if (t < 0) t += tl.total
+    for (const e of tl.emotes) {
+      if (e.state) continue
+      const since = (t - e.at + tl.total) % tl.total
+      if (since < Math.min(this.lasts(m, e.animation), e.until - e.at)) return e.animation
+    }
+    // The last state set before now; before the lap's first, the one the lap before left.
+    let state: Emote | undefined
+    for (const e of tl.emotes) if (e.state && (e.at <= t || !state || state.at > t)) state = e
+    return state ? state.animation : idle(m.ref)
+  }
+
+  /** Seconds one play of an animation takes (a guess until its model is in). */
+  private lasts(m: Mover, animation: number): number {
+    const model = this.groups.get(refKey(withAnimation(m.ref, animation)))?.asset?.model
+    const sequence = model?.animation && model.sequences[model.animation.sequence]
+    return sequence ? sequence.duration / 1000 : 2
   }
 
   private makeMover(obj: MapObject, key: string, origin: Vector3): Mover {
@@ -582,11 +671,15 @@ export class MoverLayer {
     let phase = 0
     if (path) {
       const id = `${path.id}|${walker.walkSpeed}|${walker.runSpeed}`
-      if (!this.timelines.has(id)) this.timelines.set(id, timelineOf(path, walker.walkSpeed, walker.runSpeed))
+      if (!this.timelines.has(id)) this.timelines.set(id, timelineOf(path, walker.walkSpeed, walker.runSpeed, this.actions))
       timeline = this.timelines.get(id) ?? null
       if (timeline) {
         const at = path.pointIds.indexOf(walker.startPoint)
         phase = timeline.leave[at >= 0 ? at : 0]!
+        const replay = this.replays.get(key)
+        if (replay !== undefined && replay < timeline.leave.length)
+          phase = timeline.leave[replay]! - (performance.now() - this.start) / 1000
+        this.replays.delete(key)
       }
     }
     // Facing as spawned: the placement's forward axis.

@@ -19,6 +19,13 @@ import type {
  * Reads WotLK M2 models (version 264) and their .skin files: geometry, textures, render
  * batches, bones with their animation tracks, attachment points, particle emitters and the
  * animated colors, transparency and texture coordinates. Ribbons, lights and cameras are not read.
+ *
+ * Also reads the Burning Crusade's (260–263), which some custom patches still carry: the views
+ * are inside the model (no .skin), every track has one timeline for all sequences, and some
+ * records and header fields differ. Their particle emitters are left out.
+ *
+ * And Legion and later's (272–274), which retroports bring along still wrapped in chunks: the model is
+ * the MD21 chunk, with the same header. The other chunks are not read, so textures need their names.
  */
 
 const SEQUENCE_SIZE = 64
@@ -57,6 +64,64 @@ const EMITTER_TRACKS: [keyof EmitterTracks, number, TrackKind][] = [
 const SEQUENCE_IN_MODEL = 0x20
 const SEQUENCE_ALIAS = 0x40
 
+/** Where the header's arrays are and how big the records that differ are, by format. */
+const WOTLK = {
+  bones: 44,
+  vertices: 60,
+  colors: 72,
+  textures: 80,
+  weights: 88,
+  uvAnims: 96,
+  materials: 112,
+  textureLookup: 128,
+  texCoordLookup: 136,
+  transparencyLookup: 144,
+  uvAnimLookup: 152,
+  bounds: 160,
+  attachments: 240,
+  emitters: 296,
+  sequenceSize: SEQUENCE_SIZE,
+  sequenceFlags: 12,
+  boneSize: BONE_SIZE,
+  bonePivot: 76,
+  attachmentSize: 40,
+  trackSize: TRACK_SIZE
+}
+/** Burning Crusade: two more header arrays (playable animations, flipbooks) and the views in place. */
+const TBC: typeof WOTLK = {
+  bones: 52,
+  vertices: 68,
+  colors: 84,
+  textures: 92,
+  weights: 100,
+  uvAnims: 116,
+  materials: 132,
+  textureLookup: 148,
+  texCoordLookup: 156,
+  transparencyLookup: 164,
+  uvAnimLookup: 172,
+  bounds: 180,
+  attachments: 260,
+  emitters: 316,
+  sequenceSize: 68,
+  sequenceFlags: 16,
+  boneSize: 112,
+  bonePivot: 100,
+  attachmentSize: 48,
+  trackSize: 28
+}
+const TBC_VIEWS = 76
+
+/** A track's keys for one sequence: where their times and values start, and in which buffer. */
+interface Keys {
+  source: Buffer
+  time: number
+  value: number
+  count: number
+  /** Taken off every time (a shared timeline counts from the first sequence's start). */
+  start: number
+}
+
 interface Arr {
   count: number
   offset: number
@@ -71,21 +136,34 @@ export class M2File {
   readonly model: M2Model
   private readonly sequenceFlags: number[] = []
   private readonly aliases: number[] = []
+  /** A Burning Crusade model (see the top of the file). */
+  private readonly old: boolean
+  private readonly layout: typeof WOTLK
+  private readonly emitterSize: number
+  /** Old models: each sequence's part of the shared timeline. */
+  private readonly spans: [number, number][] = []
 
   constructor(
-    private readonly data: Buffer,
-    skin: Buffer,
+    private data: Buffer,
+    /** The .skin file; not needed (null) by a Burning Crusade model. */
+    skin: Buffer | null,
     readonly path: string,
     animationNames: Map<number, string>,
     /** Reads ModelName<id>-<variation>.anim for sequences stored outside the model. */
     private readonly readAnim: (id: number, variation: number) => Buffer | null
   ) {
+    // Chunked: everything, offsets included, is inside the MD21 chunk.
+    if (data.toString('ascii', 0, 4) === 'MD21') this.data = data = data.subarray(8, 8 + data.readUInt32LE(4))
     if (data.toString('ascii', 0, 4) !== 'MD20') throw new Error(`${path} is not an M2 model.`)
     const version = data.readUInt32LE(4)
-    if (version < 264 || version > 272)
+    if (version < 260 || version > 274)
       throw new Error(`${path}: M2 version ${version} is not supported (3.3.5 uses 264).`)
+    this.old = version < 264
+    // Cataclysm added 16 bytes to every particle emitter.
+    this.emitterSize = version >= 272 ? EMITTER_SIZE + 16 : EMITTER_SIZE
+    const layout = (this.layout = this.old ? TBC : WOTLK)
 
-    const vertices = arr(data, 60)
+    const vertices = arr(data, layout.vertices)
     const n = vertices.count
     const positions = new Float32Array(n * 3)
     const normals = new Float32Array(n * 3)
@@ -110,7 +188,7 @@ export class M2File {
     }
 
     const textures: M2Texture[] = []
-    const tex = arr(data, 80)
+    const tex = arr(data, layout.textures)
     for (let i = 0; i < tex.count; i++) {
       const o = tex.offset + i * 16
       const name = arr(data, o + 8)
@@ -124,26 +202,33 @@ export class M2File {
     const sequences: M2Sequence[] = []
     const seq = arr(data, 28)
     for (let i = 0; i < seq.count; i++) {
-      const o = seq.offset + i * SEQUENCE_SIZE
+      const o = seq.offset + i * layout.sequenceSize
       const id = data.readUInt16LE(o)
       sequences.push({
         id,
         variation: data.readUInt16LE(o + 2),
-        duration: data.readUInt32LE(o + 4),
+        duration: this.old ? data.readUInt32LE(o + 8) - data.readUInt32LE(o + 4) : data.readUInt32LE(o + 4),
         name: animationNames.get(id) ?? `Animation ${id}`
       })
-      this.sequenceFlags.push(data.readUInt32LE(o + 12))
-      this.aliases.push(data.readUInt16LE(o + 62))
+      const flags = data.readUInt32LE(o + layout.sequenceFlags)
+      // Old models keep every sequence's keys in the model itself.
+      this.sequenceFlags.push(this.old ? (flags | SEQUENCE_IN_MODEL) & ~SEQUENCE_ALIAS : flags)
+      this.aliases.push(data.readUInt16LE(o + layout.sequenceSize - 2))
+      if (this.old) this.spans.push([data.readUInt32LE(o + 4), data.readUInt32LE(o + 8)])
     }
 
     const bones: M2Bone[] = []
-    const boneArr = arr(data, 44)
+    const boneArr = arr(data, layout.bones)
     for (let i = 0; i < boneArr.count; i++) {
-      const o = boneArr.offset + i * BONE_SIZE
+      const o = boneArr.offset + i * layout.boneSize
       bones.push({
         parent: data.readInt16LE(o + 8),
         flags: data.readUInt32LE(o + 4),
-        pivot: [data.readFloatLE(o + 76), data.readFloatLE(o + 80), data.readFloatLE(o + 84)]
+        pivot: [
+          data.readFloatLE(o + layout.bonePivot),
+          data.readFloatLE(o + layout.bonePivot + 4),
+          data.readFloatLE(o + layout.bonePivot + 8)
+        ]
       })
     }
 
@@ -152,9 +237,9 @@ export class M2File {
     for (let i = 0; i < loops.count; i++) globalLoops.push(data.readUInt32LE(loops.offset + i * 4))
 
     const attachments: M2Attachment[] = []
-    const att = arr(data, 240)
+    const att = arr(data, layout.attachments)
     for (let i = 0; i < att.count; i++) {
-      const o = att.offset + i * 40
+      const o = att.offset + i * layout.attachmentSize
       attachments.push({
         id: data.readUInt32LE(o),
         bone: data.readUInt16LE(o + 4),
@@ -163,22 +248,29 @@ export class M2File {
     }
 
     // ── Skin: indices, submeshes, batches ──
-    if (skin.toString('ascii', 0, 4) !== 'SKIN') throw new Error(`${path}: bad .skin file.`)
-    const skinVerts = arr(skin, 4)
-    const skinTris = arr(skin, 12)
+    // An old model's first view is in the model: the .skin header without its magic, offsets from the model's start.
+    let at = 0
+    if (this.old) {
+      const views = arr(data, TBC_VIEWS)
+      if (!views.count) throw new Error(`${path}: the model has no views.`)
+      skin = data
+      at = views.offset - 4
+    } else if (skin?.toString('ascii', 0, 4) !== 'SKIN') throw new Error(`${path}: bad .skin file.`)
+    const skinVerts = arr(skin!, at + 4)
+    const skinTris = arr(skin!, at + 12)
     const lookup = new Uint16Array(skinVerts.count)
-    for (let i = 0; i < skinVerts.count; i++) lookup[i] = skin.readUInt16LE(skinVerts.offset + i * 2)
+    for (let i = 0; i < skinVerts.count; i++) lookup[i] = skin!.readUInt16LE(skinVerts.offset + i * 2)
     const indices = new Uint32Array(skinTris.count)
-    for (let i = 0; i < skinTris.count; i++) indices[i] = lookup[skin.readUInt16LE(skinTris.offset + i * 2)] ?? 0
+    for (let i = 0; i < skinTris.count; i++) indices[i] = lookup[skin!.readUInt16LE(skinTris.offset + i * 2)] ?? 0
 
     const submeshes: M2Submesh[] = []
-    const sub = arr(skin, 28)
+    const sub = arr(skin!, at + 28)
     for (let i = 0; i < sub.count; i++) {
       const o = sub.offset + i * 48
       submeshes.push({
-        id: skin.readUInt16LE(o),
-        start: skin.readUInt16LE(o + 8) + (skin.readUInt16LE(o + 2) << 16),
-        count: skin.readUInt16LE(o + 10)
+        id: skin!.readUInt16LE(o),
+        start: skin!.readUInt16LE(o + 8) + (skin!.readUInt16LE(o + 2) << 16),
+        count: skin!.readUInt16LE(o + 10)
       })
     }
 
@@ -186,41 +278,41 @@ export class M2File {
       const a = arr(data, at)
       return Array.from({ length: a.count }, (_, i) => data.readInt16LE(a.offset + i * 2))
     }
-    const materials = arr(data, 112)
-    const textureLookup = u16s(128)
-    const texCoordLookup = u16s(136)
-    const transparencyLookup = u16s(144)
-    const uvAnimLookup = u16s(152)
-    const weights = arr(data, 88)
-    const colors = arr(data, 72)
+    const materials = arr(data, layout.materials)
+    const textureLookup = u16s(layout.textureLookup)
+    const texCoordLookup = u16s(layout.texCoordLookup)
+    const transparencyLookup = u16s(layout.transparencyLookup)
+    const uvAnimLookup = u16s(layout.uvAnimLookup)
+    const weights = arr(data, layout.weights)
+    const colors = arr(data, layout.colors)
 
     const batches: M2Batch[] = []
-    const bat = arr(skin, 36)
+    const bat = arr(skin!, at + 36)
     for (let i = 0; i < bat.count; i++) {
       const o = bat.offset + i * 24
-      const colorIndex = skin.readInt16LE(o + 8)
-      const materialIndex = skin.readUInt16LE(o + 10)
-      const textureCount = skin.readUInt16LE(o + 14)
-      const textureCombo = skin.readUInt16LE(o + 16)
-      const texCoordCombo = skin.readUInt16LE(o + 18)
-      const weightCombo = skin.readUInt16LE(o + 20)
-      const uvCombo = skin.readUInt16LE(o + 22)
+      const colorIndex = skin!.readInt16LE(o + 8)
+      const materialIndex = skin!.readUInt16LE(o + 10)
+      const textureCount = skin!.readUInt16LE(o + 14)
+      const textureCombo = skin!.readUInt16LE(o + 16)
+      const texCoordCombo = skin!.readUInt16LE(o + 18)
+      const weightCombo = skin!.readUInt16LE(o + 20)
+      const uvCombo = skin!.readUInt16LE(o + 22)
       const mat = materialIndex < materials.count ? materials.offset + materialIndex * 4 : -1
       let opacity = 1
       const weightIndex = transparencyLookup[weightCombo] ?? -1
       if (weightIndex >= 0 && weightIndex < weights.count) {
-        opacity *= this.firstValue(weights.offset + weightIndex * TRACK_SIZE, 'short') ?? 1
+        opacity *= this.firstValue(weights.offset + weightIndex * layout.trackSize, 'short') ?? 1
       }
       if (colorIndex >= 0 && colorIndex < colors.count) {
-        opacity *= this.firstValue(colors.offset + colorIndex * 40 + TRACK_SIZE, 'short') ?? 1
+        opacity *= this.firstValue(colors.offset + colorIndex * layout.trackSize * 2 + layout.trackSize, 'short') ?? 1
       }
       batches.push({
-        submesh: skin.readUInt16LE(o + 4),
+        submesh: skin!.readUInt16LE(o + 4),
         texture: textureLookup[textureCombo] ?? -1,
         flags: mat >= 0 ? data.readUInt16LE(mat) : 0,
         blend: mat >= 0 ? data.readUInt16LE(mat + 2) : 0,
         opacity: Math.max(0, Math.min(1, opacity)),
-        priority: skin.readInt8(o + 1),
+        priority: skin!.readInt8(o + 1),
         envMap: texCoordLookup[texCoordCombo] === -1,
         colorIndex: colorIndex < colors.count ? colorIndex : -1,
         weightIndex: weightIndex < weights.count ? weightIndex : -1,
@@ -230,7 +322,7 @@ export class M2File {
               texture2: textureLookup[textureCombo + 1] ?? -1,
               uvSet2: texCoordLookup[texCoordCombo + 1] ?? 0,
               uvAnim2: uvCombo === 0xffff ? -1 : (uvAnimLookup[uvCombo + 1] ?? -1),
-              shader: skin.readUInt16LE(o + 2)
+              shader: skin!.readUInt16LE(o + 2)
             }
           : {})
       })
@@ -259,9 +351,9 @@ export class M2File {
       attachments,
       globalLoops,
       globalTracks: this.boneTracks(-1),
-      particles: this.emitters(),
+      particles: this.old ? [] : this.emitters(),
       animation: null,
-      bounds: { min: box(160), max: box(172) }
+      bounds: { min: box(layout.bounds), max: box(layout.bounds + 12) }
     }
     this.model.globalExtra = this.extraTracks(-1, this.data)
     const stand = sequences.findIndex((s) => s.id === 0)
@@ -291,10 +383,11 @@ export class M2File {
   private extraTracks(sequence: number, buffer: Buffer | null): ExtraTracks {
     const data = this.data
     const read = (at: number, kind: TrackKind): KeyTrack | undefined => this.anyTrack(at, sequence, buffer, kind)
-    const emitterArr = arr(data, 296)
+    const emitterArr = arr(data, this.layout.emitters)
+    if (this.old) emitterArr.count = 0
     const emitters: EmitterTracks[] = []
     for (let i = 0; i < emitterArr.count; i++) {
-      const o = emitterArr.offset + i * EMITTER_SIZE
+      const o = emitterArr.offset + i * this.emitterSize
       const tracks: EmitterTracks = {}
       for (const [name, at, kind] of EMITTER_TRACKS) {
         const t = read(o + at, kind)
@@ -302,30 +395,31 @@ export class M2File {
       }
       emitters.push(tracks)
     }
-    const uvArr = arr(data, 96)
+    const uvArr = arr(data, this.layout.uvAnims)
+    const step = this.layout.trackSize
     const uv: BoneTracks[] = []
     for (let i = 0; i < uvArr.count; i++) {
-      const o = uvArr.offset + i * UV_ANIM_SIZE
+      const o = uvArr.offset + i * step * (UV_ANIM_SIZE / TRACK_SIZE)
       const tracks: BoneTracks = {}
       const translation = read(o, 'vec3')
-      const rotation = read(o + 20, 'quatf')
-      const scale = read(o + 40, 'vec3')
+      const rotation = read(o + step, 'quatf')
+      const scale = read(o + step * 2, 'vec3')
       if (translation) tracks.translation = translation
       if (rotation) tracks.rotation = rotation
       if (scale) tracks.scale = scale
       uv.push(tracks)
     }
-    const colorArr = arr(data, 72)
+    const colorArr = arr(data, this.layout.colors)
     const colors: ExtraTracks['colors'] = []
     for (let i = 0; i < colorArr.count; i++) {
-      const o = colorArr.offset + i * COLOR_SIZE
+      const o = colorArr.offset + i * step * (COLOR_SIZE / TRACK_SIZE)
       const color = read(o, 'vec3')
-      const alpha = read(o + 20, 'short')
+      const alpha = read(o + step, 'short')
       colors.push({ ...(color ? { color } : {}), ...(alpha ? { alpha } : {}) })
     }
-    const weightArr = arr(data, 88)
+    const weightArr = arr(data, this.layout.weights)
     const weights: (KeyTrack | undefined)[] = []
-    for (let i = 0; i < weightArr.count; i++) weights.push(read(weightArr.offset + i * 20, 'short'))
+    for (let i = 0; i < weightArr.count; i++) weights.push(read(weightArr.offset + i * step, 'short'))
     return { emitters, uv, colors, weights }
   }
 
@@ -352,13 +446,14 @@ export class M2File {
       return { times, values, width }
     }
     for (let i = 0; i < list.count; i++) {
-      const o = list.offset + i * EMITTER_SIZE
-      if (o + EMITTER_SIZE > d.length) break
+      const o = list.offset + i * this.emitterSize
+      if (o + this.emitterSize > d.length) break
       out.push({
         flags: d.readUInt32LE(o + 4),
         position: [d.readFloatLE(o + 8), d.readFloatLE(o + 12), d.readFloatLE(o + 16)],
         bone: d.readUInt16LE(o + 20),
-        texture: d.readUInt16LE(o + 22),
+        // Flag 0x10000000: three textures packed into the field, the first in its low 5 bits.
+        texture: d.readUInt16LE(o + 22) & (d.readUInt32LE(o + 4) & 0x10000000 ? 0x1f : 0xffff),
         blend: d[o + 40],
         emitterType: d[o + 41],
         particleType: d[o + 44],
@@ -385,6 +480,49 @@ export class M2File {
   }
 
   /**
+   * Where a track's keys for a sequence are (-1: a global track's), or null when it has none. WotLK
+   * has a list per sequence; older models one list, of which the sequence's time span is the part.
+   */
+  private keys(at: number, sequence: number, buffer: Buffer | null, stride: number): Keys | null {
+    const data = this.data
+    const global = data.readInt16LE(at + 2) >= 0
+    let found: Keys
+    if (this.old) {
+      const t = arr(data, at + 12)
+      const v = arr(data, at + 20)
+      const all = Math.min(t.count, v.count)
+      if (!all || t.offset + all * 4 > data.length) return null
+      let first = 0
+      let count = all
+      const [start, end] = global || sequence < 0 ? [0, Infinity] : (this.spans[sequence] ?? [0, 0])
+      if (end !== Infinity) {
+        const time = (k: number): number => data.readUInt32LE(t.offset + k * 4)
+        while (first < all && time(first) < start) first++
+        count = 0
+        while (first + count < all && time(first + count) <= end) count++
+        // No key of its own: the one before holds.
+        if (!count) {
+          first = Math.max(0, first - 1)
+          count = 1
+        }
+      }
+      found = { source: data, time: t.offset + first * 4, value: v.offset + first * stride, count, start }
+    } else {
+      const times = arr(data, at + 4)
+      const values = arr(data, at + 12)
+      const index = sequence < 0 ? 0 : sequence
+      if (index >= times.count || index >= values.count) return null
+      const source = global ? data : buffer
+      if (!source) return null
+      const t = arr(data, times.offset + index * 8)
+      const v = arr(data, values.offset + index * 8)
+      if (!t.count || !v.count || t.offset + t.count * 4 > source.length) return null
+      found = { source, time: t.offset, value: v.offset, count: Math.min(t.count, v.count), start: 0 }
+    }
+    return found.value + found.count * stride > found.source.length ? null : found
+  }
+
+  /**
    * A track of any value type. With sequence -1 only tracks on global sequences are read;
    * otherwise only the others, from `buffer` (the model or the sequence's .anim file).
    */
@@ -393,20 +531,11 @@ export class M2File {
     const interpolation = data.readUInt16LE(at)
     const globalSequence = data.readInt16LE(at + 2)
     if (sequence < 0 !== globalSequence >= 0) return undefined
-    const times = arr(data, at + 4)
-    const values = arr(data, at + 12)
-    const index = sequence < 0 ? 0 : sequence
-    if (index >= times.count || index >= values.count) return undefined
-    const source = globalSequence >= 0 ? data : buffer
-    if (!source) return undefined
-    const t = arr(data, times.offset + index * 8)
-    const v = arr(data, values.offset + index * 8)
-    if (!t.count || !v.count) return undefined
-    if (t.offset + t.count * 4 > source.length) return undefined
     const { size, width } = KIND[kind]
-    const keys = Math.min(t.count, v.count)
     const spline = interpolation >= 2 ? 3 : 1
-    if (v.offset + keys * size * spline > source.length) return undefined
+    const found = this.keys(at, sequence, buffer, size * spline)
+    if (!found) return undefined
+    const { source, count: keys } = found
     const out: KeyTrack = {
       interpolation,
       globalSequence,
@@ -414,8 +543,8 @@ export class M2File {
       values: new Float32Array(keys * width)
     }
     for (let k = 0; k < keys; k++) {
-      out.times[k] = source.readUInt32LE(t.offset + k * 4)
-      const o = v.offset + k * size * spline
+      out.times[k] = Math.max(0, source.readUInt32LE(found.time + k * 4) - found.start)
+      const o = found.value + k * size * spline
       for (let c = 0; c < width; c++) {
         out.values[k * width + c] =
           kind === 'quat'
@@ -432,7 +561,7 @@ export class M2File {
 
   /** Every bone's tracks for a sequence; -1 reads only the tracks on global sequences. */
   private boneTracks(sequence: number): BoneTracks[] {
-    const bones = arr(this.data, 44)
+    const bones = arr(this.data, this.layout.bones)
     let buffer: Buffer | null = this.data
     if (sequence >= 0 && !(this.sequenceFlags[sequence]! & SEQUENCE_IN_MODEL)) {
       const s = this.model?.sequences[sequence] ?? null
@@ -440,11 +569,11 @@ export class M2File {
     }
     const result: BoneTracks[] = []
     for (let i = 0; i < bones.count; i++) {
-      const o = bones.offset + i * BONE_SIZE
+      const o = bones.offset + i * this.layout.boneSize
       const tracks: BoneTracks = {}
       const translation = this.track(o + 16, sequence, buffer, 'vec3')
-      const rotation = this.track(o + 36, sequence, buffer, 'quat')
-      const scale = this.track(o + 56, sequence, buffer, 'vec3')
+      const rotation = this.track(o + 16 + this.layout.trackSize, sequence, buffer, 'quat')
+      const scale = this.track(o + 16 + this.layout.trackSize * 2, sequence, buffer, 'vec3')
       if (translation) tracks.translation = translation
       if (rotation) tracks.rotation = rotation
       if (scale) tracks.scale = scale
@@ -459,22 +588,12 @@ export class M2File {
     const globalSequence = data.readInt16LE(at + 2)
     // Global tracks belong to globalTracks only; sequence tracks skip them.
     if (sequence < 0 !== globalSequence >= 0) return undefined
-    const times = arr(data, at + 4)
-    const values = arr(data, at + 12)
-    const index = sequence < 0 ? 0 : sequence
-    if (index >= times.count || index >= values.count) return undefined
-    const source = globalSequence >= 0 || !external ? data : external
-    if (!source) return undefined
-    const t = arr(data, times.offset + index * 8)
-    const v = arr(data, values.offset + index * 8)
-    if (!t.count || !v.count) return undefined
-    if (t.offset + t.count * 4 > source.length) return undefined
-
-    const keys = Math.min(t.count, v.count)
     const stride = kind === 'quat' ? 4 : 3
     const elementSize = kind === 'quat' ? 8 : 12
     const spline = interpolation >= 2 ? 3 : 1 // hermite/bezier store value, in- and out-tangent
-    if (v.offset + keys * elementSize * spline > source.length) return undefined
+    const found = this.keys(at, sequence, external, elementSize * spline)
+    if (!found) return undefined
+    const { source, count: keys } = found
     const out: KeyTrack = {
       interpolation,
       globalSequence,
@@ -482,8 +601,8 @@ export class M2File {
       values: new Float32Array(keys * stride)
     }
     for (let k = 0; k < keys; k++) {
-      out.times[k] = source.readUInt32LE(t.offset + k * 4)
-      const o = v.offset + k * elementSize * spline
+      out.times[k] = Math.max(0, source.readUInt32LE(found.time + k * 4) - found.start)
+      const o = found.value + k * elementSize * spline
       if (kind === 'quat') {
         for (let c = 0; c < 4; c++) out.values[k * 4 + c] = compressedQuat(source.readInt16LE(o + c * 2))
       } else {
@@ -496,6 +615,11 @@ export class M2File {
   /** The first key of a fixed16 or float track (texture weight, color alpha), for a still image. */
   private firstValue(at: number, kind: 'short' | 'float'): number | null {
     const data = this.data
+    if (this.old) {
+      const all = arr(data, at + 20)
+      if (!all.count || all.offset + 4 > data.length) return null
+      return kind === 'short' ? data.readInt16LE(all.offset) / 32767 : data.readFloatLE(all.offset)
+    }
     const values = arr(data, at + 12)
     for (let s = 0; s < values.count; s++) {
       const v = arr(data, values.offset + s * 8)

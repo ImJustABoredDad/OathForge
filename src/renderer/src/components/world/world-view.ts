@@ -162,6 +162,8 @@ export interface ViewTool {
   up(e: PointerEvent): void
   /** A left click the view would use to select: true when the tool used it instead. */
   click(e: PointerEvent): boolean
+  /** Something of the tool's that can be grabbed is at a client position (the cursor shows it). */
+  hot?(clientX: number, clientY: number): boolean
 }
 
 export interface WorldViewOptions {
@@ -690,6 +692,12 @@ export class WorldView {
       if (!start || start.button !== 0 || e.button !== 0) return
       if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return
       if (this.tool?.click(e)) return
+      const waypoint = this.pickAnyPoint(e.clientX, e.clientY)
+      if (waypoint) {
+        this.selectObject(waypoint.creature)
+        this.highlightPoint(waypoint.point)
+        return
+      }
       this.selectObject(this.pickObject(e.clientX, e.clientY))
     })
     this.canvas.addEventListener('dblclick', (e) => {
@@ -1168,7 +1176,8 @@ export class WorldView {
     this.gizmo.setMode(mode)
     // Scale: one handle (models scale evenly); rotate: the up axis only unless a full turn was given.
     this.gizmo.setSpace(mode === 'rotate' && euler ? 'local' : 'world')
-    this.gizmo.showX = this.gizmo.showZ = mode === 'translate' || (mode === 'rotate' && !!euler)
+    // Scale's one handle is named XYZ, so it needs all three shown too.
+    this.gizmo.showX = this.gizmo.showZ = mode !== 'rotate' || !!euler
     this.gizmo.showY = true
     if (this.gizmo.object !== this.gizmoTarget) this.gizmo.attach(this.gizmoTarget)
     this.invalidate()
@@ -1177,6 +1186,14 @@ export class WorldView {
   /** The cursor is over one of the gizmo's handles (a press there drags the gizmo). */
   get gizmoHot(): boolean {
     return !!this.gizmo.object && this.gizmo.axis !== null
+  }
+
+  /** Sends a walking creature back to a point of its path (its index) to walk on from there. */
+  playFrom(o: MapObject, point: number): void {
+    this.movers.pin(objectKey(o))
+    this.movers.playFrom(objectKey(o), point)
+    this.lastLabelPick = 0
+    this.invalidate()
   }
 
   /** Holds a creature at its spawn point while the editor drags or turns it (null: lets it walk again). */
@@ -1308,12 +1325,60 @@ export class WorldView {
         rect.left + ((p.x + 1) / 2) * rect.width - clientX,
         rect.top + ((1 - p.y) / 2) * rect.height - clientY
       )
-      if (off < bestOff) {
+      // Points on the same spot: the marked one wins, so it is the one dragged.
+      if (off < bestOff || (i === this.pointIndex && off < POINT_PICK_RADIUS && off <= bestOff + 0.5)) {
         bestOff = off
         best = i
       }
     }
     return best
+  }
+
+  /**
+   * The waypoint under the cursor on any path drawn (the Waypoints layer), and the creature that walks it
+   * (of several, the one nearest the point); null when there is none.
+   */
+  pickAnyPoint(clientX: number, clientY: number): { creature: MapObject; point: number } | null {
+    if (!this.options.showPaths) return null
+    const rect = this.canvas.getBoundingClientRect()
+    this.camera.apply(this.view)
+    const walkers = new Map<number, MapObject[]>()
+    for (const o of this.allObjects) {
+      if (o.kind !== 'creature' || !o.path || !this.spawned(o) || (this.pickFilter && !this.pickFilter(o))) continue
+      const list = walkers.get(o.path)
+      if (list) list.push(o)
+      else walkers.set(o.path, [o])
+    }
+    const p = new Vector3()
+    let best: { creature: MapObject; point: number } | null = null
+    let bestOff = POINT_PICK_RADIUS
+    for (const [id, creatures] of walkers) {
+      const points = this.pathsById.get(id)?.points
+      if (!points) continue
+      for (let i = 0; i < points.length / 3; i++) {
+        const [x, y, z] = [points[i * 3]!, points[i * 3 + 1]!, points[i * 3 + 2]!]
+        p.set(x, y + PATH_LIFT, z).project(this.view)
+        if (p.z < -1 || p.z > 1) continue
+        const off = Math.hypot(
+          rect.left + ((p.x + 1) / 2) * rect.width - clientX,
+          rect.top + ((1 - p.y) / 2) * rect.height - clientY
+        )
+        if (off >= bestOff) continue
+        const away = (o: MapObject): number => Math.hypot(o.matrix[12]! - x, o.matrix[13]! - y, o.matrix[14]! - z)
+        bestOff = off
+        best = { creature: creatures.reduce((a, b) => (away(b) < away(a) ? b : a)), point: i }
+      }
+    }
+    return best
+  }
+
+  /** Where a render position shows, in client pixels (null: behind the camera). */
+  screenPoint(x: number, y: number, z: number): { x: number; y: number } | null {
+    this.camera.apply(this.view)
+    const p = new Vector3(x, y, z).project(this.view)
+    if (p.z < -1 || p.z > 1) return null
+    const rect = this.canvas.getBoundingClientRect()
+    return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height }
   }
 
   /** The waypoint marked in the view (its index in the selected path), or -1. */
@@ -1514,7 +1579,8 @@ export class WorldView {
 
   private setHovered(o: MapObject | null, x: number, y: number): void {
     const turn = this.gizmo.mode === 'rotate' && o && o === this.selected
-    this.canvas.style.cursor = this.gizmoHot || turn ? 'grab' : o ? 'pointer' : ''
+    const grab = this.gizmoHot || turn || (!!this.pointer && !!this.tool?.hot?.(x, y))
+    this.canvas.style.cursor = grab ? 'grab' : o ? 'pointer' : ''
     if (o === this.hovered && !o) return
     this.hovered = o
     this.updateRings()
@@ -1642,6 +1708,11 @@ export class WorldView {
     const map = this.map!
     this.pathsById = new Map(data.paths.map((p) => [p.id, p]))
     this.rebuildPaths()
+    // For the emotes walkers do at their points; without them they only stand there.
+    void window.api.world
+      .waypointActions()
+      .then((actions) => this.movers.setActions(actions))
+      .catch(() => {})
     this.objectBuckets = new Map()
     this.looseObjects = []
     this.allObjects = [...data.creatures, ...data.gameObjects]
@@ -1871,6 +1942,18 @@ export class WorldView {
    */
   groundNear(x: number, z: number, y: number): number | null {
     return this.serverGround.heightAt(x, z, y) ?? this.groundAt(x, z)
+  }
+
+  /**
+   * The height something at a render position should stand at: the highest floor (the server's vmaps) or terrain
+   * below it, with a little room above for one just sunk in. Under all of those: the nearest ground to it.
+   */
+  async floorHeight(x: number, y: number, z: number): Promise<number | null> {
+    const top = y + 3
+    const floor = await this.serverGround.raycast(new Vector3(x, top, z), new Vector3(x, y - 500, z))
+    const terrain = this.groundAt(x, z)
+    const below = [floor?.y, terrain].filter((h): h is number => h !== undefined && h !== null && h <= top)
+    return below.length ? Math.max(...below) : this.groundNear(x, z, y)
   }
 
   /** The AreaTable id of the terrain chunk at a render position (0 when its tile isn't on screen). */

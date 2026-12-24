@@ -79,12 +79,24 @@ export interface SpawnEdit {
   state?: number
 }
 
+/** One waypoint action (the waypoint_scripts rows of an id) in words. */
+export interface WaypointAction {
+  id: number
+  summary: string
+  /** The emotes it has the creature do: seconds after arriving, the animation (0: stand), and whether it's kept up. */
+  emotes?: { after: number; animation: number; state: boolean }[]
+}
+
 export interface WaypointEdit {
   position: [number, number, number]
   /** Radians, or null for none. */
   orientation: number | null
   delay: number
   moveType: number
+  /** waypoint_data.action: the waypoint_scripts id run on reaching the point (0: none). */
+  action: number
+  /** waypoint_data.action_chance: the percent chance that the action runs. */
+  actionChance: number
 }
 
 /**
@@ -120,6 +132,8 @@ export interface WorldEditResult {
   gameObjects: Record<number, number>
   /** New paths' negative ids → their ids. */
   paths: Record<number, number>
+  /** "Save to SQL files" is on: the changes went to a file, not the database. */
+  exported?: boolean
 }
 
 /**

@@ -1,5 +1,11 @@
 import {
+  faArrowsDownToLine,
+  faBezierCurve,
+  faPlay,
+  faChevronLeft,
+  faChevronRight,
   faLocationDot,
+  faPen,
   faRoute,
   faTrash,
   faTrashCan,
@@ -9,7 +15,14 @@ import {
 import { MOVEMENT_TYPE } from '@shared/creature/enums'
 import { objectMatrix, rotatedMatrix, spawnMatrix, toServer, yawRotation } from '@shared/spawn'
 import type { MapObject, ObjectDetails, WaypointPath } from '@shared/world'
-import type { DeleteImpactItem, SpawnEdit, SpawnTemplate, WaypointEdit, WorldEdits } from '@shared/world-edit'
+import type {
+  DeleteImpactItem,
+  SpawnEdit,
+  SpawnTemplate,
+  WaypointAction,
+  WaypointEdit,
+  WorldEdits
+} from '@shared/world-edit'
 import { openModal } from '../modal'
 import { ALL_PHASES, type ViewTool, type WorldView } from '../world/world-view'
 import { errorMessage, h } from '../../lib/dom'
@@ -163,6 +176,13 @@ export class MapEditor implements ViewTool {
   placing: SpawnTemplate | null = null
   /** Clicks on the ground add waypoints to the selected creature's path. */
   addingPoints = false
+  /** The creature whose points are being edited on the map (its guid), or null. */
+  private editingGuid: number | null = null
+  /** How far the waypoint list is scrolled, kept while the panel is drawn again. */
+  private listScroll = 0
+  /** The waypoint actions to pick from, read when a point is first shown (null: not read yet). */
+  private actions: WaypointAction[] | null = null
+  private loadingActions = false
 
   private spawns = new Map<string, SpawnEdit>()
   private deleted = new Map<string, { kind: MapObject['kind']; guid: number }>()
@@ -229,6 +249,11 @@ export class MapEditor implements ViewTool {
       return
     }
     const marked = o.kind === 'creature' && o.path ? view.markedPoint : -1
+    // The move arrows would sit on the point being dragged; the turn ring sets its facing.
+    if (this.editingPath && !(this.gizmoMode === 'rotate' && marked >= 0)) {
+      view.setGizmo(null)
+      return
+    }
     if (this.gizmoMode === 'scale') {
       // Game objects and waypoints aren't scaled; a creature once its template scale is read.
       if (o.kind !== 'creature' || marked >= 0 || !this.baseScales.has(o.entry)) {
@@ -305,9 +330,19 @@ export class MapEditor implements ViewTool {
     return this.busy
   }
 
-  /** Stops placing and adding points (Esc). True if there was something to stop. */
+  /** Whether the selected creature's path is being edited on the map. */
+  private get editingPath(): boolean {
+    const o = this.view.selection
+    return o?.kind === 'creature' && o.guid === this.editingGuid
+  }
+
+  /** Stops placing, adding points and editing a path (Esc). True if there was something to stop. */
   stopTool(): boolean {
-    if (!this.placing && !this.addingPoints) return false
+    if (!this.placing && !this.addingPoints) {
+      if (!this.editingPath) return false
+      this.editingGuid = null
+      this.syncGizmo()
+    }
     this.placing = null
     this.addingPoints = false
     this.options.onChange()
@@ -509,7 +544,9 @@ export class MapEditor implements ViewTool {
         position: toServer(path.points[i * 3]!, path.points[i * 3 + 1]!, path.points[i * 3 + 2]!),
         orientation: Number.isNaN(f) ? null : f,
         delay: path.delays[i]!,
-        moveType: path.moveTypes[i]!
+        moveType: path.moveTypes[i]!,
+        action: path.actions[i]!,
+        actionChance: path.actionChances[i]!
       })
     }
     draft = { id: o.path, guid: o.guid, fromTemplate, points }
@@ -530,7 +567,9 @@ export class MapEditor implements ViewTool {
         position: toServer(path.points[i * 3]!, path.points[i * 3 + 1]!, path.points[i * 3 + 2]!),
         orientation: Number.isNaN(f) ? null : f,
         delay: path.delays[i]!,
-        moveType: path.moveTypes[i]!
+        moveType: path.moveTypes[i]!,
+        action: path.actions[i]!,
+        actionChance: path.actionChances[i]!
       })
     }
     return out
@@ -605,7 +644,9 @@ export class MapEditor implements ViewTool {
       position: toServer(at.x, at.y, at.z),
       orientation: null,
       delay: 0,
-      moveType: previous?.moveType ?? 0
+      moveType: previous?.moveType ?? 0,
+      action: 0,
+      actionChance: 100
     })
     this.pathChanged(o)
     this.view.highlightPoint(index)
@@ -680,7 +721,10 @@ export class MapEditor implements ViewTool {
     }
     if (selected?.kind === 'creature') {
       const point = view.pickPoint(e.clientX, e.clientY)
+      // While a path is edited nothing else is dragged: a miss is the camera's.
+      if (point < 0 && this.editingPath) return false
       if (point >= 0) {
+        view.highlightPoint(point)
         this.drag = { kind: 'point', o: selected, point, moved: false }
         // It waits at its spawn point while its path is being changed, then walks the new one.
         view.freezeCreature(selected)
@@ -790,7 +834,8 @@ export class MapEditor implements ViewTool {
       })
       return true
     }
-    return false
+    // A click that misses doesn't select something else while a path is edited.
+    return this.editingPath
   }
 
   // ── Saving ───────────────────────────────────────────────────────
@@ -828,6 +873,11 @@ export class MapEditor implements ViewTool {
       }
       const result = await window.api.world.saveEdits(edits)
       this.clear()
+      if (result.exported) {
+        await view.reloadObjects(true)
+        this.options.setStatus('Written to Exports\\SQL. The database is unchanged, so the map shows it as before.', 'ok')
+        return true
+      }
       this.options.setStatus('Checking saved spawns...')
       try {
         await view.reloadObjects(true)
@@ -897,6 +947,8 @@ export class MapEditor implements ViewTool {
     this.originalPaths.clear()
     this.placing = null
     this.addingPoints = false
+    this.editingGuid = null
+    this.actions = null
     this.drag = null
   }
 
@@ -1233,27 +1285,38 @@ export class MapEditor implements ViewTool {
   }
 
   private waypointSection(o: MapObject, d: ObjectDetails): HTMLElement {
-    const view = this.view
     const fromTemplate = o.path > 0 && !!d.path?.fromTemplate && d.path.id === o.path
     this.setSharedPath(fromTemplate)
-    const button = (icon: typeof faRoute, text: string, title: string, click: () => void, cls = ''): HTMLElement => {
-      const b = h('button', { class: `btn small ${cls}`, title }, fa(icon), text)
-      b.addEventListener('click', click)
-      return b
-    }
     const parts: HTMLElement[] = []
+    const note = (text: string, cls = 'muted'): HTMLElement => h('div', { class: `map-info-note ${cls}` }, text)
     if (!o.path) {
       parts.push(
-        h('div', { class: 'muted map-info-note' }, 'No waypoint path.'),
+        note('No waypoint path.'),
         h(
           'div',
           { class: 'map-info-actions' },
-          button(faRoute, 'Add Path', 'Give it a new path; then click the ground to add points', () => this.addPath(o))
+          this.button(faRoute, 'Add Path', 'Give it a new path; then click the ground to add points', () =>
+            this.addPath(o)
+          )
         )
       )
     } else {
       const points = this.pointsOf(o)
-      const adding = button(
+      const editing = this.editingPath
+      const edit = this.button(
+        faPen,
+        editing ? 'Done Editing' : 'Edit on Map',
+        'Drag any point of the path; nothing else gets selected or moved (Esc to stop)',
+        () => {
+          this.editingGuid = editing ? null : o.guid
+          this.addingPoints = false
+          this.placing = null
+          this.syncGizmo()
+          this.options.onChange()
+        },
+        editing ? 'active' : ''
+      )
+      const adding = this.button(
         faLocationDot,
         this.addingPoints ? 'Adding Points…' : 'Add Points',
         'Click the ground to add points after the marked one (Esc to stop)',
@@ -1264,117 +1327,32 @@ export class MapEditor implements ViewTool {
         },
         this.addingPoints ? 'active' : ''
       )
-      const remove = button(faXmark, 'Remove Path', 'Take the path off this creature and delete its points', () =>
+      const remove = this.button(faXmark, 'Remove Path', 'Take the path off this creature and delete its points', () =>
         this.removePath(o)
       )
       if (fromTemplate) {
         remove.setAttribute('disabled', '')
         remove.title = 'This is the template’s path (creature_template_addon): remove it from the template instead.'
-      }
-      const notes: HTMLElement[] = []
-      if (fromTemplate) {
-        notes.push(
-          h(
-            'div',
-            { class: 'map-info-note map-edit-warning' },
-            `Shared path: it comes from creature_template_addon, so every spawn of entry ${o.entry} without its own path walks it.`
+        parts.push(
+          note(
+            `Shared path: it comes from creature_template_addon, so every spawn of entry ${o.entry} without its own path walks it.`,
+            'map-edit-warning'
           )
         )
       }
-      if (o.movement !== 2) {
-        notes.push(h('div', { class: 'muted map-info-note' }, 'Stored only: set Movement to Waypoint (2) to walk it.'))
+      if (o.movement !== 2) parts.push(note('Stored only: set Movement to Waypoint (2) to walk it.'))
+      parts.push(h('div', { class: 'map-info-actions' }, edit, adding, remove))
+      if (!points.length) parts.push(note('No points yet: click the ground to add them.'))
+      else {
+        const marked = this.view.markedPoint
+        parts.push(
+          points[marked]
+            ? this.pointCard(o, points, marked, fromTemplate)
+            : note('Click a point on the map or in the list to edit it.'),
+          this.pointList(points)
+        )
       }
-      const marked = view.markedPoint
-      const rows = points.map((w, i) => {
-        const cell = (value: number, step: number, commit: (n: number) => void, title: string): HTMLElement => {
-          const input = h('input', { type: 'number', class: 'num map-edit-input', step: String(step), title })
-          input.value = String(Math.round(value * 100) / 100)
-          input.addEventListener('change', () => {
-            const n = Number(input.value)
-            if (input.value.trim() !== '' && Number.isFinite(n)) commit(n)
-          })
-          return h('td', {}, input)
-        }
-        const facing = h('input', {
-          type: 'number',
-          class: 'num map-edit-input',
-          step: '1',
-          title: 'Facing while it waits here (degrees); empty for none'
-        })
-        facing.value = w.orientation === null ? '' : String(Math.round((((w.orientation * DEG) % 360) + 360) % 360))
-        facing.addEventListener('change', () => {
-          const text = facing.value.trim()
-          const n = Number(text)
-          this.editPoint(o, i, { orientation: text === '' || !Number.isFinite(n) ? null : n / DEG }, fromTemplate)
-        })
-        const move = h(
-          'select',
-          { class: 'map-edit-input' },
-          ...MOVE_TYPES.map((t, n) => h('option', { value: String(n) }, t))
-        )
-        move.value = String(w.moveType)
-        move.addEventListener('change', () => this.editPoint(o, i, { moveType: Number(move.value) }, fromTemplate))
-        const del = h('button', { class: 'icon-btn', title: 'Delete this point' }, fa(faTrash))
-        del.addEventListener('click', () => this.deletePoint(o, i, fromTemplate))
-        const setAxis = (axis: number) => (n: number) => {
-          const p: [number, number, number] = [...w.position]
-          p[axis] = n
-          this.editPoint(o, i, { position: p }, fromTemplate)
-        }
-        const row = h(
-          'tr',
-          { class: i === marked ? 'picked' : '' },
-          h('td', { class: 'map-edit-index', title: 'Mark this point and fly to it' }, String(i + 1)),
-          cell(w.position[0], 0.1, setAxis(0), 'X'),
-          cell(w.position[1], 0.1, setAxis(1), 'Y'),
-          cell(w.position[2], 0.1, setAxis(2), 'Z'),
-          cell(
-            w.delay,
-            100,
-            (n) => this.editPoint(o, i, { delay: Math.max(0, Math.round(n)) }, fromTemplate),
-            'Wait (ms)'
-          ),
-          h('td', {}, move),
-          h('td', {}, facing),
-          h('td', {}, del)
-        )
-        row.firstElementChild!.addEventListener('click', () => {
-          view.highlightPoint(i)
-          view.focusPoint(...w.position)
-          this.options.onChange()
-        })
-        return row
-      })
-      parts.push(
-        ...notes,
-        h('div', { class: 'map-info-actions' }, adding, remove),
-        points.length
-          ? h(
-              'div',
-              { class: 'map-waypoints map-edit-waypoints' },
-              h(
-                'table',
-                {},
-                h(
-                  'thead',
-                  {},
-                  h('tr', {}, ...['#', 'X', 'Y', 'Z', 'Wait ms', 'Move', 'Facing°', ''].map((t) => h('th', {}, t)))
-                ),
-                h('tbody', {}, ...rows)
-              )
-            )
-          : h('div', { class: 'muted map-info-note' }, 'No points yet: click the ground to add them.'),
-        h(
-          'div',
-          { class: 'muted map-info-note' },
-          'Drag a point to move it · click it to mark it · new points go after the marked one'
-        ),
-        h(
-          'div',
-          { class: 'muted map-info-note' },
-          'Changing the path sets Movement to Waypoint (2), and it walks the new path here at once. In game, the world server reads paths and spawns at start-up: restart it after saving.'
-        )
-      )
+      parts.push(note('Saved paths load in game when the world server restarts.'))
     }
     const changed = !!o.path && (this.paths.has(o.path) || o.path < 0)
     return h(
@@ -1390,6 +1368,271 @@ export class MapEditor implements ViewTool {
     )
   }
 
+  private button(icon: typeof faRoute, text: string, title: string, click: () => void, cls = ''): HTMLElement {
+    const b = h('button', { class: `btn small ${cls}`, title }, fa(icon), text)
+    b.addEventListener('click', click)
+    return b
+  }
+
+  /** Marks a point of the selected creature's path and flies to it. */
+  private pickRow(index: number, point: WaypointEdit): void {
+    this.view.highlightPoint(index)
+    this.view.focusPoint(...point.position)
+    this.syncGizmo()
+    this.options.onChange()
+  }
+
+  /** Every field of the marked point. */
+  private pointCard(o: MapObject, points: WaypointEdit[], i: number, fromTemplate: boolean): HTMLElement {
+    const w = points[i]!
+    const set = (patch: Partial<WaypointEdit>): void => this.editPoint(o, i, patch, fromTemplate)
+    const num = (value: string, step: number, title: string, commit: (n: number) => void): HTMLInputElement => {
+      const input = h('input', { type: 'number', class: 'num map-edit-input', step: String(step), title })
+      input.value = value
+      input.addEventListener('change', () => {
+        const n = Number(input.value)
+        if (input.value.trim() !== '' && Number.isFinite(n)) commit(n)
+      })
+      return input
+    }
+    const round = (n: number): string => String(Math.round(n * 1000) / 1000)
+    const axis = (a: number): HTMLInputElement =>
+      num(round(w.position[a]!), 0.1, 'XYZ'[a]!, (n) => {
+        const position: [number, number, number] = [...w.position]
+        position[a] = n
+        set({ position })
+      })
+    const facing = h('input', {
+      type: 'number',
+      class: 'num map-edit-input',
+      step: '1',
+      placeholder: 'none',
+      title: 'Which way it faces while it waits here, in degrees; empty for none'
+    })
+    facing.value = w.orientation === null ? '' : String(degreesOf(w.orientation))
+    facing.addEventListener('change', () => {
+      const text = facing.value.trim()
+      const n = Number(text)
+      set({ orientation: text === '' || !Number.isFinite(n) ? null : n / DEG })
+    })
+    const move = h(
+      'select',
+      { class: 'map-edit-input' },
+      ...MOVE_TYPES.map((t, n) => h('option', { value: String(n) }, t))
+    )
+    move.value = String(w.moveType)
+    move.addEventListener('change', () => set({ moveType: Number(move.value) }))
+
+    const step = (by: number): void => {
+      const next = (i + by + points.length) % points.length
+      this.pickRow(next, points[next]!)
+    }
+    const icon = (glyph: typeof faTrash, title: string, click: () => void): HTMLElement => {
+      const b = h('button', { class: 'icon-btn', title }, fa(glyph))
+      b.addEventListener('click', click)
+      return b
+    }
+    const snap = h(
+      'button',
+      { class: 'btn', type: 'button', title: 'Put this point on the floor or ground under it (or above, if it is below everything)' },
+      fa(faArrowsDownToLine),
+      'Snap to Ground'
+    )
+    snap.addEventListener('click', () => void this.snapPoint(o, i, w, fromTemplate))
+    const smooth = h(
+      'button',
+      { class: 'btn', type: 'button', title: 'Add a point on each side of this one, on a curve through its neighbours' },
+      fa(faBezierCurve),
+      'Smooth'
+    )
+    smooth.addEventListener('click', () => void this.smoothPoint(o, points, i, fromTemplate))
+    const play = h(
+      'button',
+      { class: 'btn', type: 'button', title: 'Put the creature on the point before this one and let it walk on, to see this point in action' },
+      fa(faPlay),
+      'Play'
+    )
+    play.addEventListener('click', () => {
+      if (points.length < 2) return this.options.setStatus('Playing needs at least two points.', 'error')
+      this.view.playFrom(o, (i - 1 + points.length) % points.length)
+    })
+    const fields: [string, HTMLElement][] = [
+      ['Position', h('div', { class: 'map-edit-xyz' }, axis(0), axis(1), axis(2))],
+      ['', h('div', { class: 'map-wp-tools' }, snap, smooth, play)],
+      [
+        'Wait (seconds)',
+        num(round(w.delay / 1000), 0.5, 'How long it stands here', (n) =>
+          set({ delay: Math.max(0, Math.round(n * 1000)) })
+        )
+      ],
+      ['Move', move],
+      ['Facing (°)', facing],
+      ['Action', this.actionSelect(w.action, (action) => set({ action }))],
+      [
+        'Action chance (%)',
+        num(String(w.actionChance), 1, 'Percent chance that the action runs', (n) =>
+          set({ actionChance: Math.min(100, Math.max(0, Math.round(n))) })
+        )
+      ]
+    ]
+    return h(
+      'div',
+      { class: 'map-wp-card' },
+      h(
+        'div',
+        { class: 'map-wp-head' },
+        icon(faChevronLeft, 'Previous point', () => step(-1)),
+        h('strong', {}, `Point ${i + 1} of ${points.length}`),
+        icon(faChevronRight, 'Next point', () => step(1)),
+        icon(faTrash, 'Delete this point', () => this.deletePoint(o, i, fromTemplate))
+      ),
+      h('dl', { class: 'map-edit-fields' }, ...fields.flatMap(([label, el]) => [h('dt', {}, label), h('dd', {}, el)])),
+      // What the picked action does, in full (the dropdown cuts it short).
+      w.action
+        ? h('div', { class: 'map-info-note' }, this.actions?.find((a) => a.id === w.action)?.summary ?? '')
+        : '',
+      w.orientation !== null && !w.delay
+        ? h('div', { class: 'map-info-note map-edit-warning' }, 'The facing is only used with a wait above 0.')
+        : ''
+    )
+  }
+
+  /** Picks what happens at a point, out of waypoint_scripts. */
+  /** Sets a waypoint's height to the floor or terrain it belongs on. */
+  private async snapPoint(o: MapObject, i: number, w: WaypointEdit, fromTemplate: boolean): Promise<void> {
+    // Map coordinates (Z up); the view's are (−Y, Z, −X).
+    const [x, y, z] = w.position
+    const height = await this.view.floorHeight(-y, z, -x)
+    if (height === null) return this.options.setStatus('No ground is loaded under this point.', 'error')
+    this.editPoint(o, i, { position: [x, y, height] }, fromTemplate)
+  }
+
+  /**
+   * Rounds the path off at a point: a new point halfway along the leg before it and the leg after it, on the
+   * Catmull-Rom curve through the neighbours (a path repeats, so it wraps round), put on the ground.
+   */
+  private async smoothPoint(o: MapObject, points: WaypointEdit[], i: number, fromTemplate: boolean): Promise<void> {
+    const n = points.length
+    if (n < 3) return this.options.setStatus('Smoothing needs at least three points.', 'error')
+    const at = (k: number): WaypointEdit => points[(k + n) % n]!
+    const added: { after: number; point: WaypointEdit }[] = []
+    // The leg after first, so inserting it doesn't move where the one before goes.
+    for (const from of [i, (i - 1 + n) % n]) {
+      const [a, b, c, d] = [at(from - 1), at(from), at(from + 1), at(from + 2)]
+      // Legs this short (yards) are smooth enough; more points would only crowd them.
+      if (Math.hypot(...b.position.map((v, k) => v - c.position[k]!)) < 2) continue
+      const mid = (k: number): number =>
+        (9 * (b.position[k]! + c.position[k]!) - a.position[k]! - d.position[k]!) / 16
+      const [x, y, z] = [mid(0), mid(1), mid(2)]
+      const height = await this.view.floorHeight(-y, z, -x)
+      added.push({
+        after: from,
+        point: {
+          position: [x, y, height ?? z],
+          orientation: null,
+          delay: 0,
+          moveType: c.moveType,
+          action: 0,
+          actionChance: 100
+        }
+      })
+    }
+    if (!added.length) return this.options.setStatus('The points here are already close together.', 'error')
+    this.record(`Smoothed waypoint ${i + 1} of ${nameOf(o)}`, [o], () => {
+      const draft = this.draftOf(o, fromTemplate)
+      if (!draft || draft.points.length !== n) return
+      // From the end of the list back, so the earlier places stay as they were.
+      for (const { after, point } of [...added].sort((p, q) => q.after - p.after)) draft.points.splice(after + 1, 0, point)
+      this.pathChanged(o)
+      this.view.highlightPoint(i + added.filter((p) => p.after < i).length)
+      this.options.onChange()
+    })
+  }
+
+  private actionSelect(value: number, commit: (id: number) => void): HTMLSelectElement {
+    if (!this.actions) this.loadActions()
+    const options: [number, string][] = [[0, 'None']]
+    for (const a of this.actions ?? []) {
+      const text = a.summary.length > 60 ? `${a.summary.slice(0, 59)}…` : a.summary
+      options.push([a.id, `${a.id} · ${text}`])
+    }
+    // A point may name an action that has no script (or the list isn't in yet): it stays picked.
+    if (value && !options.some(([id]) => id === value))
+      options.push([value, this.actions ? `${value} · no such script` : String(value)])
+    const select = h(
+      'select',
+      {
+        class: 'map-edit-input',
+        title: this.actions?.find((a) => a.id === value)?.summary ?? 'What happens when it reaches this point'
+      },
+      ...options.map(([id, label]) => h('option', { value: String(id) }, label))
+    )
+    select.value = String(value)
+    select.addEventListener('change', () => commit(Number(select.value)))
+    return select
+  }
+
+  private loadActions(): void {
+    if (this.loadingActions) return
+    this.loadingActions = true
+    void window.api.world
+      .waypointActions()
+      .catch((err) => {
+        this.options.setStatus(`Couldn’t read the waypoint actions: ${errorMessage(err)}`, 'error')
+        return []
+      })
+      .then((actions) => {
+        this.actions = actions
+        this.loadingActions = false
+        this.options.onEdited()
+      })
+  }
+
+  /** The path at a glance; a click picks the point to edit. */
+  private pointList(points: WaypointEdit[]): HTMLElement {
+    const marked = this.view.markedPoint
+    const rows = points.map((w, i) => {
+      const row = h(
+        'tr',
+        { class: i === marked ? 'picked' : '' },
+        h('td', {}, String(i + 1)),
+        h('td', {}, w.delay ? `${w.delay / 1000} s` : '–'),
+        h('td', {}, MOVE_TYPES[w.moveType] ?? String(w.moveType)),
+        h('td', { class: w.delay ? '' : 'muted' }, w.orientation === null ? '–' : `${degreesOf(w.orientation)}°`),
+        h(
+          'td',
+          { title: this.actions?.find((a) => a.id === w.action)?.summary ?? '' },
+          w.action ? `${w.action}${w.actionChance < 100 ? ` (${w.actionChance}%)` : ''}` : '–'
+        )
+      )
+      row.addEventListener('click', () => this.pickRow(i, w))
+      return row
+    })
+    const list = h(
+      'div',
+      { class: 'map-waypoints map-wp-list' },
+      h(
+        'table',
+        {},
+        h('thead', {}, h('tr', {}, ...['#', 'Wait', 'Move', 'Facing', 'Action'].map((t) => h('th', {}, t)))),
+        h('tbody', {}, ...rows)
+      )
+    )
+    const scroll = this.listScroll
+    list.addEventListener('scroll', () => (this.listScroll = list.scrollTop))
+    // Once it is on the page: where it was, with the marked point in sight.
+    queueMicrotask(() => {
+      list.scrollTop = scroll
+      const row = rows[marked]
+      if (!row) return
+      const head = 24
+      if (row.offsetTop - head < list.scrollTop) list.scrollTop = row.offsetTop - head
+      else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)
+        list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight
+    })
+    return list
+  }
+
   /** The toolbar's hint for the current tool, or '' for none. */
   hint(): string {
     if (this.placing) {
@@ -1397,8 +1640,14 @@ export class MapEditor implements ViewTool {
       return `Spawning ${kind} ${this.placing.entry} (${this.placing.name || 'no name'}): click the ground to put one down · Esc to stop`
     }
     if (this.addingPoints) return 'Adding waypoints: click the ground · Esc to stop'
+    if (this.editingPath) return 'Editing waypoints: drag a point to move it · Esc to stop'
     return ''
   }
+}
+
+/** A facing in radians as whole degrees, 0–359. */
+function degreesOf(radians: number): number {
+  return Math.round((((radians * DEG) % 360) + 360) % 360) % 360
 }
 
 /** A spawn's name for the history. */
@@ -1423,6 +1672,7 @@ function toWaypointPath(draft: PathDraft, walked: boolean): WaypointPath {
   const n = draft.points.length
   const points = new Float32Array(n * 3)
   draft.points.forEach((w, i) => {
+    // Map coordinates (Z up); the view's are (−Y, Z, −X).
     const [x, y, z] = w.position
     points.set([-y, z, -x], i * 3)
   })
@@ -1432,6 +1682,8 @@ function toWaypointPath(draft: PathDraft, walked: boolean): WaypointPath {
     delays: Uint32Array.from(draft.points, (w) => w.delay),
     facings: Float32Array.from(draft.points, (w) => (w.orientation === null ? NaN : w.orientation)),
     moveTypes: Uint8Array.from(draft.points, (w) => w.moveType),
+    actions: Uint32Array.from(draft.points, (w) => w.action),
+    actionChances: Uint8Array.from(draft.points, (w) => w.actionChance),
     points,
     walked
   }

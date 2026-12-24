@@ -196,20 +196,16 @@ const TOOLS: { id: TerrainTool; label: string; icon: IconDefinition; hint: [stri
     id: 'objects',
     label: 'Objects',
     icon: faCubes,
-    hint: [
-      ['Drag in', 'Drop a model from the list on the right'],
-      ['Shift+click', 'Place the picked model'],
-      ['Click', 'Select (Ctrl+click: add, Ctrl+drag: box)'],
-      ['T R G', 'Move, turn, size with the gizmo'],
-      ['Del, H', 'Delete, hide · Ctrl+C / Ctrl+V copy']
-    ]
+    // The object tool lists its mouse and keys in its own panel, folded away.
+    hint: []
   },
   {
     id: 'light',
     label: 'Lights',
     icon: faLightbulb,
     hint: [
-      ['Click', 'Select the light whose circle it is in'],
+      ['Click', 'Select a light: its bulb icon or circle'],
+      ['Drag', 'Move it by its icon (Ctrl: up and down)'],
       ['Shift+click', 'Move the selected light there'],
       ['Colours', 'On the right, at the time of day shown']
     ]
@@ -579,12 +575,67 @@ export function createTerrainPanel(
   waterLevel.addEventListener('input', () => {
     editor.waterLevel =
       waterLevel.value.trim() === '' || Number.isNaN(Number(waterLevel.value)) ? null : Number(waterLevel.value)
+    for (const b of nudges) b.disabled = editor.waterLevel === null
   })
+  const nudges = [-1, -0.25, 0.25, 1].map((by) => {
+    const b = h(
+      'button',
+      { class: 'btn', type: 'button', title: `${by < 0 ? 'Lower' : 'Raise'} the level by ${Math.abs(by)} yd` },
+      `${by < 0 ? '−' : '+'}${Math.abs(by)}`
+    ) as HTMLButtonElement
+    b.addEventListener('click', () => {
+      if (editor.waterLevel === null) return
+      editor.waterLevel = Math.round((editor.waterLevel + by) * 100) / 100
+      waterLevel.value = String(editor.waterLevel)
+    })
+    return b
+  })
+  const waterDepth = h('input', {
+    type: 'number',
+    step: '1',
+    min: '0',
+    max: '28',
+    placeholder: 'From the ground',
+    title: 'How deep filled water looks, in yards (0 clear, 28 the strongest); empty: as deep as the ground under it'
+  })
+  waterDepth.addEventListener('input', () => {
+    const v = Number(waterDepth.value)
+    editor.waterDepth = waterDepth.value.trim() === '' || Number.isNaN(v) ? null : Math.max(0, Math.min(28, v))
+  })
+  const waterCheck = (
+    label: string,
+    title: string,
+    set: (on: boolean) => void
+  ): { el: HTMLElement; box: HTMLInputElement } => {
+    const box = h('input', { type: 'checkbox' }) as HTMLInputElement
+    box.addEventListener('change', () => set(box.checked))
+    return { el: h('label', { class: 'terrain-check', title }, box, h('span', {}, label)), box }
+  }
+  const belowGround = waterCheck(
+    'Only where the ground is lower',
+    'The brush leaves alone ground that is above the surface',
+    (on) => (editor.waterBelowGround = on)
+  )
+  const fishable = waterCheck(
+    'Fishing allowed',
+    'Filled water can be fished in',
+    (on) => (editor.waterFishable = on)
+  )
+  const fatigue = waterCheck(
+    'Deep water (fatigue)',
+    'Swimming in filled water brings up the fatigue bar (the server needs new map files)',
+    (on) => (editor.waterFatigue = on)
+  )
   const waterBox = h(
     'div',
     { class: 'terrain-group' },
     h('label', { class: 'terrain-row' }, h('span', {}, 'Liquid'), waterType),
-    h('label', { class: 'terrain-row' }, h('span', {}, 'Level'), waterLevel)
+    h('label', { class: 'terrain-row' }, h('span', {}, 'Level'), waterLevel),
+    h('div', { class: 'water-nudges' }, ...nudges),
+    belowGround.el,
+    h('label', { class: 'terrain-row' }, h('span', {}, 'Depth look'), waterDepth),
+    fishable.el,
+    fatigue.el
   )
   const stampShape = h(
     'select',
@@ -978,6 +1029,11 @@ export function createTerrainPanel(
         waterLevel.value.trim() === '' || Number.isNaN(Number(waterLevel.value)) ? null : Number(waterLevel.value)
       if (document.activeElement !== waterLevel || typed !== editor.waterLevel)
         waterLevel.value = editor.waterLevel === null ? '' : String(editor.waterLevel)
+      for (const b of nudges) b.disabled = editor.waterLevel === null
+      if (document.activeElement !== waterDepth) waterDepth.value = String(editor.waterDepth ?? '')
+      belowGround.box.checked = editor.waterBelowGround
+      fishable.box.checked = editor.waterFishable
+      fatigue.box.checked = editor.waterFatigue
     }
     const lighting = editor.tool === 'shade' || editor.tool === 'shadow' || editor.tool === 'water'
     speed.hidden = chunky || editor.tool === 'paint' || lighting || (stamping && editor.stampMode === 'once')
