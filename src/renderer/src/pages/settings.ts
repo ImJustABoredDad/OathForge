@@ -2,9 +2,11 @@ import {
   faCircleCheck,
   faCircleXmark,
   faDatabase,
+  faDownload,
   faFloppyDisk,
   faFolderOpen,
   faFileExport,
+  faFileLines,
   faStar,
   faGear,
   faHardDrive,
@@ -12,6 +14,7 @@ import {
   faPlug,
   faSliders,
   faRotateLeft,
+  faRotateRight,
   faSpinner,
   faTriangleExclamation,
   faWandMagicSparkles
@@ -28,18 +31,23 @@ import {
   type PluginQuerySettings,
   type PluginSettingValues
 } from '@shared/settings'
+import type { PluginOffer } from '@shared/plugin-store'
 import type { PluginQuerySetGroup } from '@shared/queries'
 import { CORE_PLUGIN_META } from '@shared/core-plugins'
 import { CORE_PLUGINS } from '../core-plugins'
-import { setVersion, versionList } from '../plugins/versions'
+import { versionList } from '../plugins/versions'
+import { BUILT_IN_VERSIONS, builtInVersion, type VersionDatabases } from '@shared/versions'
 import type { SettingField, SettingsValue } from '@shared/plugin-api'
 import { unsavedChangesModal } from '../components/modal'
+import { askToUpdatePlugin } from '../components/plugin-store'
 import { debounce, errorMessage, h } from '../lib/dom'
+import { noteShown } from '../lib/log'
 import { fa } from '../lib/icons'
 import { invalidateLookups } from '../lib/lookup-cache'
 import type { PageInstance } from './index'
 import { fillSlot } from '../plugins/registry'
 import { pageHeader } from '../components/page-header'
+import { toast } from '../components/toast'
 import { sameFolder } from '@shared/text'
 import { folderInput } from '../components/folder-input'
 import { applyAppearance } from '../lib/theme'
@@ -158,6 +166,14 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
           : 'Documents, because the folders above can’t be written to'
     exportsNote.textContent = `In use: ${f.root} (${where}). Sessions go in ${f.sessions}, DBC files in ${f.dbc}.`
   }
+
+  const openLog = h('button', { class: 'btn' }, fa(faFileLines), 'Open Log')
+  openLog.addEventListener('click', () => void window.api.logs.open().catch((err) => toast(errorMessage(err), 'error')))
+  const openLogs = h('button', { class: 'btn' }, fa(faFolderOpen), 'Open Folder')
+  openLogs.addEventListener(
+    'click',
+    () => void window.api.logs.openFolder().catch((err) => toast(errorMessage(err), 'error'))
+  )
 
   // ── Client data panel ────────────────────────────────────────────
   const dbcFolder = folderInput({
@@ -363,6 +379,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     for (const [key, input] of mysqlInputs) input.value = String(draft.mysql[key])
     showAppearance()
     void loadQuerySets().then(drawPluginPanels)
+    void loadOffers().catch(() => {}) // Without internet there is no version row.
     dbcInput.value = draft.clientData.dbcPath
     exportInput.value = draft.clientData.dbcExportPath
     exportsFolder.input.value = draft.exports.path
@@ -409,6 +426,8 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     el.dataset.kind = kind
     el.replaceChildren(...content)
     el.title = el.textContent ?? ''
+    // Not the page's own status: it follows what is being typed (a failed save is logged by errorMessage).
+    if (kind === 'error' && el !== pageStatus) noteShown(el.title)
   }
 
   const isDirty = (): boolean => JSON.stringify(draft) !== JSON.stringify(saved)
@@ -435,8 +454,8 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       await window.api.settings.update('exports', draft.exports)
       await window.api.settings.update('appearance', draft.appearance)
       const result = await window.api.settings.update('clientData', draft.clientData)
+      const versionChanged = draft.gameVersion.selected !== saved.gameVersion.selected
       await window.api.settings.update('gameVersion', draft.gameVersion)
-      setVersion(draft.gameVersion.selected)
       await window.api.settings.update('pluginQueries', draft.pluginQueries)
       await saveAll(draft.pluginSettings)
       saved = {
@@ -453,6 +472,8 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       fillInputs()
       update()
       setStatus(pageStatus, 'ok', fa(faCircleCheck), 'Saved')
+      // Every list, index and plugin was made for the other version's tables: the app starts over with the new one.
+      if (versionChanged) window.location.reload()
       return true
     } catch (err) {
       setStatus(pageStatus, 'error', fa(faCircleXmark), `Could not save: ${errorMessage(err)}`)
@@ -524,16 +545,61 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
   const corePanels = h('div', { class: 'plugin-setting-panels core-setting-panels' })
   const pluginPanels = h('div', { class: 'plugin-setting-panels' })
 
-  // ── Query sets (which SQL each core plugin, the app and each plugin runs; see main/database/queries.ts) ──
+  // ── Query sets (which SQL each plugin runs; the game version decides it for the app and its core plugins) ──
   let queryGroups: PluginQuerySetGroup[] = []
+  let coreQueryProblem: string | null = null
   async function loadQuerySets(): Promise<void> {
-    try {
-      queryGroups = await window.api.plugins.querySets()
-    } catch {
-      queryGroups = []
-    }
+    queryGroups = await window.api.plugins.querySets().catch(() => [])
+    coreQueryProblem = await window.api.plugins.coreQueryProblem().catch(() => null)
   }
-  const defaultSetOf = (g: PluginQuerySetGroup): string => g.sets.find((x) => x.isDefault)?.id ?? g.sets[0]?.id ?? ''
+
+  // ── Plugin updates: the installed plugins the website has too. Only the Update button installs one. ──
+  let offers: PluginOffer[] = []
+  async function loadOffers(fresh = false): Promise<void> {
+    offers = await window.api.plugins.offers(fresh)
+    drawPluginPanels()
+  }
+  const checkUpdates = h('button', { class: 'btn' }, fa(faRotateRight), 'Check for Updates')
+  checkUpdates.addEventListener('click', async () => {
+    checkUpdates.disabled = true
+    try {
+      await loadOffers(true)
+      const count = offers.filter((o) => o.newer).length
+      toast(count ? `${plural(count, 'plugin update')} found.` : 'Every plugin from the website is up to date.')
+    } catch (err) {
+      toast(errorMessage(err), 'error')
+    } finally {
+      checkUpdates.disabled = false
+    }
+  })
+
+  function versionRow(offer: PluginOffer): HTMLElement {
+    const update = h('button', { class: 'btn primary' }, fa(faDownload), `Update to ${offer.version}`)
+    update.addEventListener('click', () => askToUpdatePlugin(offer, () => void loadOffers().catch(() => {})))
+    const text = !offer.newer
+      ? `${offer.installed}, up to date`
+      : offer.needsApp
+        ? `${offer.installed}. Version ${offer.version} needs Oath Forge ${offer.needsApp}: update the app first.`
+        : offer.installed
+    return setting(
+      'Version',
+      'The version in your plugins folder. When the Oath Forge website has a newer one, a button here installs it. Nothing updates by itself.',
+      [
+        h(
+          'div',
+          { class: 'plugin-version' },
+          h('span', { class: 'muted' }, text),
+          offer.newer && !offer.needsApp ? update : null
+        )
+      ]
+    )
+  }
+
+  /** The set a plugin runs without a choice of its own: the game version's when it ships one, else its default set. */
+  const defaultSetOf = (g: PluginQuerySetGroup): string => {
+    const version = builtInVersion(draft.gameVersion.selected)?.querySet
+    return (g.sets.find((x) => x.id === version && !x.error) ?? g.sets.find((x) => x.isDefault) ?? g.sets[0])?.id ?? ''
+  }
   /** The set in use in the draft: the choice, or the default set. */
   const chosenSet = (g: PluginQuerySetGroup): string => {
     const own = draft.pluginQueries.selected[g.pluginId]
@@ -550,7 +616,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
           'option',
           { value: x.id },
           x.name +
-            (x.isDefault ? ' (default)' : '') +
+            (x.id === defaultSetOf(g) ? ' (default)' : '') +
             (x.error ? ' (can’t be used)' : ` · ${plural(x.statements, 'statement')}`)
         )
       )
@@ -592,7 +658,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     folder.addEventListener('click', () => void window.api.plugins.openQueryFolder(g.pluginId))
     return setting(
       'Query Set',
-      'The SQL it runs, one file per server. The default set is TrinityCore 3.3.5, a file in the queries folder next to the exe.\n\nFor another server, make a copy, change the statements that differ and pick the copy: a statement it leaves out is taken from the text the app ships with. Saved changes to a set file are used right away.',
+      'The SQL it runs, one file per server. Without a choice the plugin runs the set of the game version (Game Version above) when it has one, else the set it was written for.\n\nFor another server, make a copy, change the statements that differ and pick the copy: a statement it leaves out is taken from the default set. Saved changes to a set file are used right away.',
       [h('div', { class: 'setting-actions' }, select, copy, folder), note]
     )
   }
@@ -602,6 +668,8 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     const group = queryGroups.find((g) => g.pluginId === id)
     const fields = pluginsWithSettings().find((p) => p.id === id)?.fields ?? []
     const rows: Node[] = []
+    const offer = offers.find((o) => o.id === id)
+    if (offer) rows.push(versionRow(offer))
     if (group?.sets.length) rows.push(querySetRow(group))
     let section: string | undefined
     for (const f of fields) {
@@ -612,27 +680,54 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     return rows
   }
 
-  /** The game version: which plugin's version the whole app is set up for. */
+  /** Picks a game version, with the database names that go with it (the last ones used, or the server's usual ones). */
+  function pickVersion(id: string): void {
+    const { authDatabase, worldDatabase, charactersDatabase } = draft.mysql
+    const databases: Record<string, VersionDatabases> = {
+      ...draft.gameVersion.databases,
+      [draft.gameVersion.selected]: { authDatabase, worldDatabase, charactersDatabase }
+    }
+    Object.assign(draft.mysql, databases[id] ?? builtInVersion(id)?.databases)
+    draft.gameVersion = { selected: id, databases }
+    // A plugin set to a server's own query set follows the new version; one with a set of the user's keeps it.
+    const shipped = new Set(BUILT_IN_VERSIONS.map((v) => v.querySet))
+    draft.pluginQueries = {
+      selected: Object.fromEntries(Object.entries(draft.pluginQueries.selected).filter(([, set]) => !shipped.has(set)))
+    }
+    fillInputs()
+  }
+
+  /** The game version: which one the whole app is set up for. */
   function gameVersionRows(): Node[] {
     const packs = versionList()
     const select = h(
       'select',
       { 'aria-label': 'Game version' },
-      h('option', { value: '' }, 'TrinityCore 3.3.5 (built in)'),
       ...packs.map((p) => h('option', { value: p.id }, p.name))
     )
     // A version whose plugin is off or gone can't be run: shown as the built-in one until it is back.
     select.value = packs.some((p) => p.id === draft.gameVersion.selected) ? draft.gameVersion.selected : ''
     select.addEventListener('change', () => {
-      draft.gameVersion = { selected: select.value }
+      pickVersion(select.value)
       update()
     })
     return [
       groupTitle('Game Version', 'The game and server version the app is set up for.'),
       setting(
         'Game Version',
-        'Which game version the whole app follows: TrinityCore 3.3.5 (built in), or the version a game version plugin brings (turn it on on the Plugins page; plugin.json "gameVersion").\n\nWhile a version is selected its query sets are offered by every tool below and used by those that picked none, its table definitions and value lists replace 3.3.5’s, and its file readers (DBC, client files, maps) are the ones in use. Save to apply.',
-        [select]
+        'Which game version the whole app follows: TrinityCore 3.3.5, AzerothCore 3.3.5, or the version a game version plugin brings (turn it on on the Plugins page; plugin.json "gameVersion").\n\nWhile a version is selected the app and every default plugin run its SQL, and every tool shows the columns and values its tables have. A plugin’s version can also bring its own file readers (DBC, client files, maps).\n\nPicking a version also fills in its database names above: the ones you last used with it, or the server’s usual ones. Save to apply; the app’s window starts over.',
+        [
+          select,
+          ...(coreQueryProblem
+            ? [
+                h(
+                  'span',
+                  { class: 'field-note', 'data-kind': 'warning' },
+                  `${coreQueryProblem} The shipped statements are used there.`
+                )
+              ]
+            : [])
+        ]
       )
     ]
   }
@@ -718,7 +813,6 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
 
   function drawPluginPanels(): void {
     const coreList: [string, string][] = [
-      ['app', 'Oath Forge'],
       ...CORE_PLUGINS.filter((p) => CORE_PLUGIN_META[p.id]!.prefixes.length).map((p): [string, string] => [
         p.id,
         p.name
@@ -728,17 +822,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       ...gameVersionRows(),
       ...coreList.flatMap(([id, name]) => {
         const rows = [...pluginRows(id), ...(id === 'editor' ? editorRows : [])]
-        return rows.length
-          ? [
-              groupTitle(
-                name,
-                id === 'app'
-                  ? 'The app’s own statements: the connection test, name lookups, the schema read and the recorder.'
-                  : `The core plugin "${name}": the SQL it runs, and any settings it declares.`
-              ),
-              ...rows
-            ]
-          : []
+        return rows.length ? [groupTitle(name, `The settings of the default plugin "${name}".`), ...rows] : []
       })
     ]
     corePanels.replaceChildren(
@@ -748,11 +832,11 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
               'div',
               { class: 'settings-heading' },
               fa(faStar, 'core-star'),
-              h('h2', {}, 'Core Plugins'),
+              h('h2', {}, 'Default Plugins'),
               h(
                 'span',
                 { class: 'muted' },
-                'The app and its built-in tools: each runs its SQL from the query set picked here.'
+                'The app and its built-in tools. The game version decides the SQL they all run.'
               )
             ),
             h(
@@ -768,6 +852,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     for (const p of pluginsWithSettings()) if (!coreIds.has(p.id)) others.set(p.id, p.name)
     for (const g of queryGroups)
       if (!coreIds.has(g.pluginId) && !others.has(g.pluginId)) others.set(g.pluginId, g.pluginName)
+    for (const o of offers) if (!others.has(o.id)) others.set(o.id, o.name)
     const panels = [...others]
       .sort((a, b) => a[1].localeCompare(b[1]))
       .map(([id, name]) =>
@@ -775,7 +860,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
           id,
           name,
           faPlug,
-          `Settings and query sets of the plugin "${name}". Settings are saved in settings.json under pluginSettings.${id}.`
+          `Version, settings and query sets of the plugin "${name}". Settings are saved in settings.json under pluginSettings.${id}.`
         )
       )
       .filter((p): p is HTMLElement => p !== null)
@@ -787,7 +872,9 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
               { class: 'settings-heading' },
               fa(faPlug),
               h('h2', {}, 'Plugins'),
-              h('span', { class: 'muted' }, 'Settings and query sets of the plugins that are on.')
+              h('span', { class: 'muted' }, 'Updates, settings and query sets of your plugins.'),
+              h('span', { class: 'spacer' }),
+              checkUpdates
             ),
             ...panels
           ]
@@ -968,7 +1055,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
         panelHeader(
           faHardDrive,
           'Data Settings',
-          'DBC files for names, and the WoW client for 3D models and icons. The server’s maps are under Core Plugins → Editor.'
+          'DBC files for names, and the WoW client for 3D models and icons. The server’s maps are under Default Plugins → Editor.'
         ),
         h(
           'div',
@@ -997,13 +1084,13 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
             [dbcFolder.row, dbcStatus],
             'dbc-path'
           )
-          // The server's maps, vmaps and mmaps are the Editor's: Core Plugins → Editor.
+          // The server's maps, vmaps and mmaps are the Editor's: Default Plugins → Editor.
         )
       ),
       h(
         'section',
         { class: 'panel' },
-        panelHeader(faSliders, 'Other Settings', 'Where the app’s exports go.'),
+        panelHeader(faSliders, 'Other Settings', 'Where the app’s exports go, and its log files.'),
         h(
           'div',
           { class: 'panel-body setting-list' },
@@ -1018,7 +1105,15 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
             'Only needed if you want exported DBC files kept in a folder of their own, outside the Exports folder.\n\nOff: they go to the DBC folder inside the Exports folder above.\n\nOn: pick their folder below.',
             [check(customExportBox, 'Export DBC files to their own folder, outside the Exports folder')]
           ),
-          exportFolderRow
+          exportFolderRow,
+          setting(
+            'Logs',
+            'Every warning and error of the app and its plugins is written to OathForge.log, with the time and where it came from. Send that file along when you report a problem.\n\nPlugins have log files of their own in the plugins folder inside it. A file that reaches 5 MB is kept as .1.log and a new one is started.',
+            [
+              h('div', { class: 'setting-actions' }, openLog, openLogs),
+              h('span', { class: 'field-note' }, 'In the logs folder next to settings.json.')
+            ]
+          )
         )
       )
     )

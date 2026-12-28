@@ -8,6 +8,7 @@ import { confirmModal, openModal } from '../../components/modal'
 import { pageHeader } from '../../components/page-header'
 import { indexOf } from '../../data/indexes'
 import { errorMessage, h } from '../../lib/dom'
+import { noteShown } from '../../lib/log'
 import { fa } from '../../lib/icons'
 import { invalidateLookups } from '../../lib/lookup-cache'
 import type { PageInstance } from '../index'
@@ -198,7 +199,9 @@ export function renderSetMaker(root: HTMLElement, subheader: HTMLElement): PageI
         { class: 'gear-stack' },
         section(
           'Shared stats',
-          h('div', { class: 'muted' }, 'StatsCount is always 10.'),
+          ...(itemTemplate.fields.some((f) => f.column === 'StatsCount')
+            ? [h('div', { class: 'muted' }, 'StatsCount is always 10.')]
+            : []),
           ...stats.map(({ type, amount }, i) =>
             h('div', { class: 'gear-stat' }, h('span', { class: 'muted' }, String(i + 1)), type, amount)
           )
@@ -232,6 +235,7 @@ export function renderSetMaker(root: HTMLElement, subheader: HTMLElement): PageI
   )
 
   function message(text: string, kind: 'ok' | 'error' | 'busy' = 'busy') {
+    if (kind === 'error') noteShown(text)
     status.textContent = text
     status.title = text
     status.dataset.kind = kind

@@ -1,8 +1,10 @@
-// Writes ../smart-data.js from the TrinityCore source: every SmartAI event, action and target with
-// its parameter names, which script types an event may be used in, and whether the core marks
-// it unused. Run it again after updating the server source (the editor then follows the server).
+// Writes ../smart-data.js from the TrinityCore source, or ../smart-data-ac.js from the AzerothCore source:
+// every SmartAI event, action and target with its parameter names, which script types an event may be
+// used in, and whether the core marks it unused. Run it again after updating the server source (the editor then follows the server).
 //
-//   node dev/generate.cjs [path to the TrinityCore source, default D:\TrinityCore\Source]
+//   node dev/generate.cjs [path to the server source, default D:\TrinityCore\Source]
+//
+// Which server it is shows in its header (AzerothCore's enums mark where its own additions start).
 //
 // What it reads (src/server/game/AI/SmartScripts):
 //   SmartScriptMgr.h   the SMART_EVENT / SMART_ACTION / SMARTAI_TARGETS enums and their comments, the
@@ -16,7 +18,34 @@ const path = require('node:path')
 const root = path.resolve(process.argv[2] || 'D:/TrinityCore/Source')
 const dir = path.join(root, 'src', 'server', 'game', 'AI', 'SmartScripts')
 const header = fs.readFileSync(path.join(dir, 'SmartScriptMgr.h'), 'utf8').replace(/\r\n/g, '\n')
-const source = fs.readFileSync(path.join(dir, 'SmartScriptMgr.cpp'), 'utf8').replace(/\r\n/g, '\n')
+// Without the lines that are commented out: a `// case SMART_X: …` isn't a case.
+const source = fs
+  .readFileSync(path.join(dir, 'SmartScriptMgr.cpp'), 'utf8')
+  .replace(/\r\n/g, '\n')
+  .replace(/^[ \t]*\/\/.*$/gm, '')
+
+const azerothCore = /SMART_EVENT_AC_START/.test(header)
+const server = azerothCore ? 'AzerothCore' : 'TrinityCore'
+/** The constants the parameter structs size their arrays with. */
+const COUNTS = { SMART_ACTION_PARAM_COUNT: 6, MAX_EQUIPMENT_ITEMS: 3 }
+
+/**
+ * The structs of entries AzerothCore's size functions leave out or name otherwise (SmartScript.cpp reads
+ * these members); null: it takes no parameters.
+ */
+const EXTRA_STRUCTS = azerothCore
+  ? {
+      SMART_ACTION_ADD_IMMUNITY: 'immunity',
+      SMART_ACTION_REMOVE_IMMUNITY: 'immunity',
+      SMART_ACTION_RANDOM_MUSIC: 'randomMusic',
+      SMART_ACTION_CUSTOM_CAST: 'castCustom',
+      SMART_ACTION_CONE_SUMMON: 'coneSummon',
+      SMART_ACTION_PLAYER_TALK: 'playerTalk',
+      SMART_ACTION_VORTEX_SUMMON: 'summonVortex',
+      SMART_ACTION_CU_ENCOUNTER_START: null,
+      SMART_TARGET_ROLE_SELECTION: 'roleSelection'
+    }
+  : {}
 
 /** The text between the braces that open at `from` (the index of the "{"). */
 function block(text, from) {
@@ -28,6 +57,9 @@ function block(text, from) {
   throw new Error('unbalanced braces')
 }
 
+/** The enums' own range markers (SMART_EVENT_END, SMART_ACTION_AC_START), not entries such as GAME_EVENT_END. */
+const isMarker = (name) => /^SMART_(EVENT|ACTION|TARGET|AI_TARGETS)_((TC|AC)_)?(START_?|END)$/.test(name)
+
 /** `enum NAME { A = 1, // comment ... }` → [{ id, name, comment }] */
 function enumeration(name, prefix) {
   const at = header.search(new RegExp(`enum ${name}\\s*\\n\\{`))
@@ -36,7 +68,7 @@ function enumeration(name, prefix) {
   const list = []
   for (const line of body.split('\n')) {
     const m = /^\s*(\w+)\s*=\s*(\d+)\s*,?\s*(?:\/\/\s*(.*))?$/.exec(line)
-    if (!m || m[1].endsWith('_END')) continue
+    if (!m || isMarker(m[1])) continue
     list.push({ id: Number(m[2]), name: m[1].slice(prefix.length), comment: (m[3] || '').trim() })
   }
   return list
@@ -58,9 +90,14 @@ function structs(name) {
     if (!after) continue
     const fields = []
     for (const decl of inner.split(';')) {
-      const f = /^\s*(?:\/\/.*\n\s*)*([\w:]+)\s+(\w+)(?:\[(\w+)\])?\s*$/.exec(decl.replace(/\/\/.*$/gm, '').trim())
+      // `uint32 name`, `uint32 name[COUNT]` or `std::array<uint32, COUNT> name`
+      const text = decl
+        .replace(/\/\/.*$/gm, '')
+        .trim()
+        .replace(/^std::array<\s*([\w:]+)\s*,\s*(\w+)\s*>\s+(\w+)$/, '$1 $3[$2]')
+      const f = /^([\w:]+)\s+(\w+)(?:\[(\w+)\])?$/.exec(text)
       if (!f) continue
-      const count = f[3] === undefined ? 1 : f[3] === 'SMART_ACTION_PARAM_COUNT' ? 6 : Number(f[3])
+      const count = f[3] === undefined ? 1 : (COUNTS[f[3]] ?? Number(f[3]))
       if (count === 1) fields.push({ name: f[2], type: f[1] })
       else for (let i = 1; i <= count; i++) fields.push({ name: `${f[2]}${i}`, type: f[1] })
     }
@@ -106,7 +143,7 @@ const scriptTypes = enumeration('SmartScriptType', 'SMART_SCRIPT_TYPE_').map((t)
 const status = (comment) =>
   /UNUSED|DO NOT REUSE|DEPRECATED/i.test(comment)
     ? 'unused'
-    : /RESERVED|PENDING CHERRYPICK|NEEDS CHERRYPICK|don't use on 3\.3\.5a|NYI/i.test(comment)
+    : /RESERVED|NOT SUPPORTED YET|PENDING CHERRYPICK|NEEDS CHERRYPICK|don't use on 3\.3\.5a|used on 4\.3\.4|NYI/i.test(comment)
       ? 'unavailable'
       : ''
 
@@ -118,9 +155,12 @@ function build(kind, enumName, prefix, holder, structName) {
   const invokers = kind === 'event' ? invokerEvents() : null
   return list.map((e) => {
     const full = prefix + e.name
-    const struct = owner[full]
-    const fields = struct ? shape[struct] : null
+    const struct = owner[full] === undefined ? EXTRA_STRUCTS[full] : owner[full]
+    let fields = struct ? shape[struct] : null
     if (struct && !fields) throw new Error(`no struct ${struct} for ${full}`)
+    // Events share AzerothCore's minMaxRepeat; the comment says which of them read its two range fields.
+    if (struct === 'minMaxRepeat' && fields.length === 6)
+      fields = fields.slice(0, e.comment.replace(/\(.*\)/g, '').split(',').length)
     const item = {
       id: e.id,
       key: e.name,
@@ -150,11 +190,11 @@ const revision = (() => {
   }
 })()
 
-const data = { source: 'TrinityCore SmartScriptMgr.h' + (revision ? ' @ ' + revision : ''), scriptTypes, events, actions, targets }
-const out = path.join(__dirname, '..', 'smart-data.js')
+const data = { source: server + ' SmartScriptMgr.h' + (revision ? ' @ ' + revision : ''), scriptTypes, events, actions, targets }
+const out = path.join(__dirname, '..', azerothCore ? 'smart-data-ac.js' : 'smart-data.js')
 fs.writeFileSync(
   out,
-  '// Generated by dev/generate.cjs from the TrinityCore source. Do not edit: run the generator again.\n' +
+  `// Generated by dev/generate.cjs from the ${server} source. Do not edit: run the generator again.\n` +
     'export const SMART = ' +
     JSON.stringify(data) +
     '\n'

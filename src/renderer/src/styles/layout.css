@@ -32,7 +32,7 @@
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
 }
 
-/* The sidebar folded to icons: names are tooltips, headings are plain rules. */
+/* The sidebar folded to icons: names are tooltips, the heading is gone. */
 .sidebar.narrow {
   width: 60px;
 }
@@ -44,8 +44,7 @@
 
 .sidebar.narrow .sidebar-brand span,
 .sidebar.narrow .sidebar-btn > span,
-.sidebar.narrow .sidebar-group > span,
-.sidebar.narrow .sidebar-group .icon,
+.sidebar.narrow .sidebar-group,
 .sidebar.narrow .sidebar-btn .icon.sidebar-plugin-badge {
   display: none;
 }
@@ -53,18 +52,6 @@
 .sidebar.narrow .sidebar-btn {
   justify-content: center;
   padding: 0;
-}
-
-.sidebar.narrow .sidebar-group {
-  height: 1px;
-  margin: 8px 4px;
-  padding: 0;
-  cursor: default;
-  pointer-events: none;
-}
-
-.sidebar.narrow .sidebar-scroll > .sidebar-group:first-child {
-  display: none;
 }
 
 .sidebar-brand {
@@ -83,6 +70,125 @@
   height: 24px;
   flex-shrink: 0;
   object-fit: contain;
+}
+
+/* The account (components/account.ts), one box: two icons signed out; the picture, name and Log Out signed in. */
+.sidebar-account {
+  flex-shrink: 0;
+  display: flex;
+  margin-bottom: 8px;
+  overflow: hidden;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.sidebar-account .icon-btn {
+  flex: 1;
+  width: auto;
+  height: 34px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.sidebar-account .icon-btn + .icon-btn {
+  border-left: 1px solid var(--border);
+}
+
+.sidebar-account-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-account-open + .icon-btn {
+  flex: 0 0 32px;
+  height: auto;
+}
+
+.sidebar-account-open:hover,
+.sidebar-account .icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* The box clips what is outside it. */
+.sidebar-account button:focus-visible {
+  outline-offset: -2px;
+}
+
+.account-avatar {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.account-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sidebar-account-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.sidebar-account-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.sidebar-account-level {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+/* Folded: only the picture (Log Out is in Your Account), or the two icons under each other. */
+.sidebar.narrow .sidebar-account {
+  flex-direction: column;
+}
+
+.sidebar.narrow .sidebar-account-open {
+  justify-content: center;
+  padding: 5px 0;
+}
+
+.sidebar.narrow .sidebar-account .icon-btn {
+  flex: none;
+}
+
+.sidebar.narrow .sidebar-account .icon-btn + .icon-btn {
+  border-left: 0;
+  border-top: 1px solid var(--border);
+}
+
+.sidebar.narrow .sidebar-account-text,
+.sidebar.narrow .sidebar-account-open + .icon-btn {
+  display: none;
 }
 
 /* The pages: scrolls when there are more than fit; Launch WoW, Plugins and Settings stay under it. */
@@ -113,45 +219,85 @@
   padding-top: 4px;
 }
 
-/* A heading over a group of pages (Client, Database), with a rule above it; click to fold the group. */
+/* Launch WoW, Plugins, Settings and the fold button: one row of icons in a box like the account's (names are tooltips). */
+.sidebar-bar {
+  display: flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.sidebar-bar .sidebar-btn {
+  flex: 1 0 32px;
+  justify-content: center;
+  padding: 0;
+  border-radius: 0;
+}
+
+.sidebar-bar .sidebar-btn + .sidebar-btn {
+  border-left: 1px solid var(--border);
+}
+
+.sidebar-bar .sidebar-btn > span,
+.sidebar-bar .sidebar-btn .icon.sidebar-plugin-badge {
+  display: none;
+}
+
+/* The box clips what is outside it. */
+.sidebar-bar .sidebar-btn:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The open page's marker lies along the bottom of its icon. */
+.sidebar-bar .sidebar-btn.active::before {
+  inset: auto 6px 0;
+  width: auto;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+}
+
+/* Folded: the icons under each other. */
+.sidebar.narrow .sidebar-bar {
+  flex-direction: column;
+}
+
+.sidebar.narrow .sidebar-bar .sidebar-btn {
+  flex: none;
+}
+
+.sidebar.narrow .sidebar-bar .sidebar-btn + .sidebar-btn {
+  border-left: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* The groups of pages: the same row, over the list. */
+.sidebar-tabs {
+  flex-shrink: 0;
+  margin-bottom: 4px;
+}
+
+/* The group with the open page, while another one is shown. */
+.sidebar-tabs .sidebar-btn.here {
+  color: var(--accent-text);
+}
+
+/* The name of the group that is shown. */
 .sidebar-group {
   flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 12px 0 4px;
-  padding: 10px 10px 0;
-  border: 0;
-  border-top: 1px solid var(--border);
-  border-radius: 0;
-  background: transparent;
+  padding: 6px 10px;
   color: var(--text-muted);
-  font: inherit;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  text-align: left;
-  cursor: pointer;
 }
 
-.sidebar-group:hover {
-  color: var(--text);
-}
-
-.sidebar-group .icon {
-  font-size: 10px;
-  transition: transform 0.12s;
-}
-
-.sidebar-group.collapsed .icon {
-  transform: rotate(-90deg);
-}
-
-.sidebar-scroll > .sidebar-group:first-child {
-  margin-top: 0;
-  border-top: 0;
-  padding-top: 6px;
+.sidebar-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sidebar-btn {
@@ -197,7 +343,7 @@
   background: var(--accent-hover);
 }
 
-/* A plugin's sidebar item: the badge at the right end, centred on the row, in line with the group chevrons. */
+/* A plugin's sidebar item: the badge at the right end, centred on the row. */
 .sidebar-btn .icon.sidebar-plugin-badge {
   margin-left: auto;
   width: 12px;
@@ -227,6 +373,14 @@
 
 .page-header > .icon {
   color: var(--text-muted);
+}
+
+/* In a narrow window the note gives way, not the buttons. */
+.page-header > .muted {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .page-body {

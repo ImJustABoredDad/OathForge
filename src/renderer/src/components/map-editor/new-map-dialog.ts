@@ -1,7 +1,8 @@
-import { faEarthEurope, faPlus } from '@fortawesome/free-solid-svg-icons'
+import { faEarthEurope, faLocationArrow, faPlus } from '@fortawesome/free-solid-svg-icons'
 import { MAP_INSTANCE_TYPES, type NewMapResult } from '@shared/world-edit'
 import { plural } from '@shared/text'
 import { h } from '../../lib/dom'
+import { fa } from '../../lib/icons'
 import { infoTip } from '../info-tip'
 import { openModal } from '../modal'
 import { createAssetList, folderOf } from './asset-list'
@@ -23,20 +24,36 @@ interface TileGrid {
   selected(): number[]
 }
 
-/** The tile grid: click or drag to pick tiles (dragging from a picked tile unpicks). `locked`: tiles the map has. */
-function tileGrid(locked: Uint8Array | null, initial: number[], onChange: () => void, readOnly = false): TileGrid {
+/** Selecting one of the map's own tiles, in place of picking new ones. */
+interface TileSelect {
+  select(cell: number): void
+  /** A double click on a tile (it is selected by then). */
+  open(): void
+  /** Shown under the grid. */
+  button: HTMLElement
+}
+
+/**
+ * The tile grid: click or drag to pick tiles (dragging from a picked tile unpicks). `locked`: tiles the map has.
+ * With `single`, a click selects one of those instead.
+ */
+function tileGrid(locked: Uint8Array | null, initial: number[], onChange: () => void, single?: TileSelect): TileGrid {
   const picked = new Uint8Array(4096)
   for (const t of initial) picked[t] = 1
   const canvas = h('canvas', {
-    class: `tile-grid-canvas${readOnly ? ' read-only' : ''}`,
+    class: `tile-grid-canvas${single ? ' single' : ''}`,
     width: String(GRID),
     height: String(GRID)
   }) as HTMLCanvasElement
-  const idle = readOnly ? 'North is up.' : 'Click or drag to pick tiles; Shift+drag picks a rectangle.'
+  const idle = single
+    ? 'Click a tile to select it; double-click to go there.'
+    : 'Click or drag to pick tiles; Shift+drag picks a rectangle.'
   const hover = h('span', { class: 'field-note' }, idle)
   const count = h('span', { class: 'field-note' })
   const clear = h('button', { class: 'btn ghost', type: 'button' }, 'Clear')
   const ctx = canvas.getContext('2d')!
+  /** The tile selected with `single`. */
+  let selected: number | null = null
 
   const draw = (): void => {
     const css = getComputedStyle(canvas)
@@ -55,12 +72,17 @@ function tileGrid(locked: Uint8Array | null, initial: number[], onChange: () => 
       ctx.fillRect(k * CELL - 1, 0, 1, GRID)
       ctx.fillRect(0, k * CELL - 1, GRID, 1)
     }
+    if (selected !== null) {
+      // A little bigger than its cell, to stand out.
+      ctx.fillStyle = color('--accent')
+      ctx.fillRect((selected % 64) * CELL - 2, Math.floor(selected / 64) * CELL - 2, CELL + 3, CELL + 3)
+    }
     let n = 0
     for (const p of picked) n += p
     count.textContent = `${n} tile${n === 1 ? '' : 's'} picked`
   }
 
-  const cellAt = (e: PointerEvent): number | null => {
+  const cellAt = (e: MouseEvent): number | null => {
     const r = canvas.getBoundingClientRect()
     const x = Math.floor(((e.clientX - r.left) / r.width) * 64)
     const y = Math.floor(((e.clientY - r.top) / r.height) * 64)
@@ -86,8 +108,14 @@ function tileGrid(locked: Uint8Array | null, initial: number[], onChange: () => 
   }
   canvas.addEventListener('pointerleave', () => (hover.textContent = idle))
   canvas.addEventListener('pointerdown', (e) => {
-    if (readOnly) return
     const cell = cellAt(e)
+    if (single) {
+      if (e.button !== 0 || cell === null || !locked?.[cell]) return
+      selected = cell
+      draw()
+      single.select(cell)
+      return
+    }
     if (cell === null || locked?.[cell]) return
     canvas.setPointerCapture(e.pointerId)
     painting = picked[cell] ? 0 : 1
@@ -99,7 +127,7 @@ function tileGrid(locked: Uint8Array | null, initial: number[], onChange: () => 
     hover.textContent =
       cell === null
         ? idle
-        : `Tile ${cell % 64}_${Math.floor(cell / 64)}${readOnly ? (locked?.[cell] ? '' : ' (empty)') : locked?.[cell] ? ' (on the map already)' : ''}`
+        : `Tile ${cell % 64}_${Math.floor(cell / 64)}${single ? (locked?.[cell] ? '' : ' (empty)') : locked?.[cell] ? ' (on the map already)' : ''}`
     paint(cell)
   })
   const stop = (): void => {
@@ -108,6 +136,9 @@ function tileGrid(locked: Uint8Array | null, initial: number[], onChange: () => 
   }
   canvas.addEventListener('pointerup', stop)
   canvas.addEventListener('pointercancel', stop)
+  canvas.addEventListener('dblclick', (e) => {
+    if (single && selected !== null && cellAt(e) === selected) single.open()
+  })
   clear.addEventListener('click', () => {
     picked.fill(0)
     draw()
@@ -119,7 +150,13 @@ function tileGrid(locked: Uint8Array | null, initial: number[], onChange: () => 
       'div',
       { class: 'tile-grid' },
       canvas,
-      h('div', { class: 'tile-grid-info' }, hover, h('span', { class: 'spacer' }), ...(readOnly ? [] : [count, clear]))
+      h(
+        'div',
+        { class: 'tile-grid-info' },
+        hover,
+        h('span', { class: 'spacer' }),
+        ...(single ? [single.button] : [count, clear])
+      )
     ),
     selected: () => {
       const out: number[] = []
@@ -499,8 +536,33 @@ export async function newMapDialog(): Promise<NewMapResult | null> {
   })
 }
 
-/** A map's tiles as a picture (the tile grid, only to look at); the tile under the cursor is named under it. */
-export const tileOverview = (tiles: Uint8Array): HTMLElement => tileGrid(tiles, [], () => {}, true).el
+/**
+ * A map's tiles as a picture; the tile under the cursor is named under it. Click one the map has to select it;
+ * the Teleport button, or a double click, calls `teleport` with it.
+ */
+export function tileOverview(tiles: Uint8Array, teleport: (x: number, y: number) => void): HTMLElement {
+  let selected: number | null = null
+  const label = h('span', {}, 'Teleport')
+  const go = h(
+    'button',
+    { class: 'btn', type: 'button', title: 'Open the Editor over the selected tile (ADT)', disabled: true },
+    fa(faLocationArrow),
+    label
+  )
+  const open = (): void => {
+    if (selected !== null) teleport(selected % 64, Math.floor(selected / 64))
+  }
+  go.addEventListener('click', open)
+  return tileGrid(tiles, [], () => {}, {
+    select: (cell) => {
+      selected = cell
+      label.textContent = `Teleport to ${cell % 64}_${Math.floor(cell / 64)}`
+      go.disabled = false
+    },
+    open,
+    button: go
+  }).el
+}
 
 /** Edit mode's Add tiles: flat tiles where the map has none. Resolves the result, or null when cancelled. */
 export async function addTilesDialog(map: {

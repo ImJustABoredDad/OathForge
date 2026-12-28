@@ -9,6 +9,7 @@ import { openPicker } from '../../components/picker'
 import { confirmModal } from '../../components/modal'
 import { fa } from '../../lib/icons'
 import { h, errorMessage } from '../../lib/dom'
+import { noteShown } from '../../lib/log'
 import { invalidateLookups } from '../../lib/lookup-cache'
 import { indexOf } from '../../data/indexes'
 import type { PageInstance } from '../index'
@@ -17,7 +18,10 @@ import { ITEM_TABS } from './layout'
 import { findItemIssues } from './issues'
 
 function blank(): ItemRecord {
-  return { template: { ...defaultRow(itemTemplate), ...NEW_ITEM_OVERRIDES, StatsCount: 10 } }
+  const template = { ...defaultRow(itemTemplate), ...NEW_ITEM_OVERRIDES }
+  // Not every game version has it (AzerothCore counts the used stats itself).
+  if ('StatsCount' in template) template.StatsCount = 10
+  return { template }
 }
 
 export function renderSeries(root: HTMLElement, bar: HTMLElement, def: ItemSeriesDef): PageInstance {
@@ -120,6 +124,7 @@ export function renderSeries(root: HTMLElement, bar: HTMLElement, def: ItemSerie
   )
 
   function status(text: string, kind = '') {
+    if (kind === 'error') noteShown(text)
     message.textContent = text
     message.dataset.kind = kind
   }
@@ -211,7 +216,7 @@ export function renderSeries(root: HTMLElement, bar: HTMLElement, def: ItemSerie
       const originals = rows.map((row) => Number(row.Quality))
       rows = rows.map((row, i) => ({ ...row, Quality: qualities.get(i) ?? originals[i]! }))
       preview(base, originals)
-      if (!rows.every((r) => Number(r.StatsCount) <= 10)) {
+      if (!rows.every((r) => Number(r.StatsCount ?? 0) <= 10)) {
         status('Stats used cannot exceed 10.', 'error')
         return
       }

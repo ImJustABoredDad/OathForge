@@ -35,7 +35,7 @@ run('Compile', 'npm run build')
 
 console.log(`\n== Package ==\nOath Forge ${pkg.version} -> ${out}`)
 // Only the compiled app (out\) and the production node_modules go in; the source, the build
-// folder, this copy's own data (settings.json, queries, plugin-data, Data) and the folders the app
+// folder, this copy's own data (settings.json, queries, plugin-data, logs, Data) and the folders the app
 // makes next to its exe (Exports, Plugins) stay out.
 const ignore = [
   /^\/src(\/|$)/,
@@ -46,6 +46,7 @@ const ignore = [
   /^\/queries(\/|$)/,
   /^\/plugin-data(\/|$)/,
   /^\/Data(\/|$)/,
+  /^\/logs(\/|$)/,
   /^\/settings\.json$/,
   /^\/\.[^/]*/,
   /^\/tsconfig[^/]*$/,

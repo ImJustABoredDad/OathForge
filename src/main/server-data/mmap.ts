@@ -53,11 +53,22 @@ export interface NavTile {
   bmax: Vec
 }
 
-/** Parses a .mmtile (its 20-byte header, then Detour's tile data). */
+/** The size of the header before Detour's tile data: TrinityCore's, and AzerothCore's (it also stores the settings the tile was built with). */
+const TRINITYCORE_HEADER = 20
+const AZEROTHCORE_HEADER = 56
+
+/** AzerothCore's polygon flags (ground 1, magma 2, slime 4, water 8) as the ones here. */
+const fromAzerothCore = (flags: number): number =>
+  (flags & 1 ? NAV.ground : 0) | (flags & (2 | 4) ? NAV.magmaSlime : 0) | (flags & 8 ? NAV.water : 0)
+
+/** Parses a .mmtile (its header, then Detour's tile data). */
 export function parseNavTile(data: Buffer, gx: number, gy: number): NavTile | null {
-  if (data.length < 20 + 100 || data.readUInt32LE(0) !== TILE_MAGIC) return null
-  const o = 20
-  if (data.readUInt32LE(o) !== NAV_MAGIC || data.readInt32LE(o + 4) !== 7) return null
+  if (data.length < TRINITYCORE_HEADER + 100 || data.readUInt32LE(0) !== TILE_MAGIC) return null
+  const o = [TRINITYCORE_HEADER, AZEROTHCORE_HEADER].find(
+    (at) => data.length >= at + 100 && data.readUInt32LE(at) === NAV_MAGIC
+  )
+  if (o === undefined || data.readInt32LE(o + 4) !== 7) return null
+  const readFlags = o === AZEROTHCORE_HEADER ? fromAzerothCore : (flags: number): number => flags
   const int = (k: number): number => data.readInt32LE(o + k * 4)
   const float = (k: number): number => data.readFloatLE(o + k * 4)
   const polyCount = int(6)
@@ -82,7 +93,7 @@ export function parseNavTile(data: Buffer, gx: number, gy: number): NavTile | nu
       polyVerts[i * 6 + k] = data.readUInt16LE(p + 4 + k * 2)
       polyNeis[i * 6 + k] = data.readUInt16LE(p + 16 + k * 2)
     }
-    polyFlags[i] = data.readUInt16LE(p + 28)
+    polyFlags[i] = readFlags(data.readUInt16LE(p + 28))
     polyVertCount[i] = data[p + 30]!
     polyArea[i] = data[p + 31]! & 0x3f
     polyType[i] = data[p + 31]! >> 6

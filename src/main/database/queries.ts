@@ -10,20 +10,21 @@ import {
   type FSWatcher
 } from 'node:fs'
 import { basename, join } from 'node:path'
-import type { PluginQuerySetGroup, QuerySetInfo } from '@shared/queries'
-import { APP_QUERY_OWNER, coreOwnerOf } from '@shared/core-plugins'
+import type { QuerySetInfo } from '@shared/queries'
+import { APP_QUERY_OWNER, CORE_PLUGIN_META, coreOwnerOf } from '@shared/core-plugins'
 import type { SettingsStore } from '../settings/store'
 import type { VersionPack } from '../plugins/host'
-import { BUILT_IN_QUERIES, type QueryName } from './queries/trinitycore-335'
 import {
   DEFAULT_SET_ID,
-  DEFAULT_SET_NAME,
   defaultQueryFiles,
   formatQuerySet,
+  isStatement,
   ownerUses,
   QUERY_OWNERS,
-  statementsOf
+  SHIPPED_SETS,
+  type StatementName
 } from './query-files'
+import { builtInVersion } from '@shared/versions'
 import { errorText } from '@shared/text'
 
 export { formatQuerySet }
@@ -34,9 +35,11 @@ export { formatQuerySet }
  * (and "app", for the app's own statements) holding that plugin's statements: queries/creatures/trinitycore-3.3.5.sql.
  * The build ships them and the app writes any that are missing, so they can be read and edited like any other file,
  * and a copy of one is how a set for another server starts. A file only needs the statements that differ: one it leaves
- * out is taken from the text the app ships with (queries/trinitycore-335.ts), which also keeps an app update that adds a
- * statement working with a file written before it. Each core plugin picks its set on the Settings page; one that picked
- * none runs its TrinityCore 3.3.5 file. Saving a file, or picking another, takes effect on the next query.
+ * out is taken from the text the app ships with (queries/trinitycore-335.ts, queries/azerothcore.ts), which also keeps an app update that adds a
+ * statement working with a file written before it. The game version picked on the Settings page decides which set the app
+ * and every core plugin run: TrinityCore 3.3.5's, AzerothCore's, or a game version plugin's own files (TrinityCore 3.3.5's
+ * where it has none). Saving a file, or picking
+ * another version, takes effect on the next query.
  */
 
 interface LoadedSet {
@@ -54,8 +57,23 @@ let installed: QueryCatalog | null = null
  * The statement called `name` in the query set in use, with its `{token}`s filled in. Every
  * repository gets its SQL here. Tokens not given are left in place (the caller fills them later).
  */
-export function sql(name: QueryName, tokens?: Tokens, owner?: string): string {
-  return installed ? installed.sql(name, tokens, owner) : fill(BUILT_IN_QUERIES[name], tokens)
+export function sql(name: StatementName, tokens?: Tokens, owner?: string): string {
+  return installed ? installed.sql(name, tokens, owner) : fill(shipped(DEFAULT_SET_ID, name), tokens)
+}
+
+/**
+ * Whether the set in use has the statement. Some belong to one server only (AzerothCore's creature models,
+ * its smooth waypoints): the code that runs them asks first, and does what every other server needs without them.
+ */
+export function hasQuery(name: StatementName): boolean {
+  return installed ? installed.has(name) : Object.hasOwn(SHIPPED_SETS[DEFAULT_SET_ID]!.queries, name)
+}
+
+/** The statement as the app ships it in `set`, or in TrinityCore 3.3.5's when `set` is a server the app doesn't know. */
+function shipped(set: string, name: StatementName): string {
+  const text = (SHIPPED_SETS[set] ?? SHIPPED_SETS[DEFAULT_SET_ID]!).queries[name]
+  if (text === undefined) throw new Error(`The query set "${set}" has no query "${name}".`)
+  return text
 }
 
 export function fill(text: string, tokens?: Tokens): string {
@@ -88,7 +106,6 @@ export class QueryCatalog {
     installed = this
     this.splitOldFiles()
     this.ensureDefaultFiles()
-    this.moveGlobalChoice()
   }
 
   /** Where the game version plugins that are on are read from. */
@@ -113,16 +130,10 @@ export class QueryCatalog {
     return this.rootsOf(owner).map((dir) => join(dir, `${id}.sql`)).find((f) => existsSync(f)) ?? null
   }
 
-  /** The set ids `owner` can pick from, with the file of each. */
-  private setsOf(owner: string): { id: string; file: string }[] {
-    const seen = new Map<string, string>()
-    for (const dir of this.rootsOf(owner))
-      for (const f of sqlFiles(dir)) if (!seen.has(basename(f, '.sql'))) seen.set(basename(f, '.sql'), join(dir, f))
-    return [...seen].map(([id, file]) => ({ id, file }))
-  }
-
-  /** The set `owner` runs when it picked none: the selected game version's, when it has one for it, else TrinityCore 3.3.5. */
-  private defaultSetOf(owner: string): string {
+  /** The set `owner` runs: the selected game version's, when it has one for it, else TrinityCore 3.3.5's. */
+  private setIdOf(owner: string): string {
+    const builtIn = builtInVersion(this.settings.section('gameVersion').selected)
+    if (builtIn) return builtIn.querySet
     const pack = this.selectedPack()
     return pack?.querySet && this.fileOf(owner, pack.querySet) ? pack.querySet : DEFAULT_SET_ID
   }
@@ -173,27 +184,21 @@ export class QueryCatalog {
     }
   }
 
-  /** Older versions picked one set for everything (mysql.querySet): it becomes each plugin's own choice, once. */
-  private moveGlobalChoice(): void {
-    const legacy = this.settings.section('mysql').querySet
-    if (!legacy || legacy === DEFAULT_SET_ID) return
-    const selected = { ...this.settings.section('pluginQueries').selected }
-    for (const id of QUERY_OWNERS) selected[id] ??= legacy
-    void this.settings
-      .update('pluginQueries', { selected })
-      .then(() => this.settings.update('mysql', { ...this.settings.section('mysql'), querySet: DEFAULT_SET_ID }))
-      .catch((err: unknown) => console.error('Query set choice:', errorText(err)))
-  }
-
   /** The statement called `name` in the set in use; `{token}`s are replaced from `tokens`. */
-  sql(name: QueryName, tokens?: Tokens, owner?: string): string {
+  sql(name: StatementName, tokens?: Tokens, owner?: string): string {
     const who = owner ?? coreOwnerOf(name) ?? APP_QUERY_OWNER
-    return fill(this.load(who, this.setIdOf(who)).queries.get(name) ?? BUILT_IN_QUERIES[name], tokens)
+    const set = this.setIdOf(who)
+    return fill(this.load(who, set).queries.get(name) ?? shipped(set, name), tokens)
   }
 
-  /** The set `owner` runs: its choice, else the TrinityCore 3.3.5 file. */
-  private setIdOf(owner: string): string {
-    return this.settings.section('pluginQueries').selected[owner] || this.defaultSetOf(owner)
+  /** Whether the set in use has the statement (see hasQuery). */
+  has(name: StatementName): boolean {
+    const who = coreOwnerOf(name) ?? APP_QUERY_OWNER
+    const set = this.setIdOf(who)
+    return (
+      this.load(who, set).queries.has(name) ||
+      Object.hasOwn((SHIPPED_SETS[set] ?? SHIPPED_SETS[DEFAULT_SET_ID]!).queries, name)
+    )
   }
 
   /** The app's own sets (the files of queries/app). */
@@ -232,11 +237,11 @@ export class QueryCatalog {
     this.watch()
     let set: LoadedSet
     try {
-      if (id === DEFAULT_SET_ID) this.ensureDefaultFiles()
+      if (Object.hasOwn(SHIPPED_SETS, id)) this.ensureDefaultFiles()
       const file = this.fileOf(owner, id) ?? join(this.ownerFolder(owner), `${id}.sql`)
       const queries = parseQuerySet(readFileSync(file, 'utf8'))
       for (const name of queries.keys()) {
-        if (!Object.hasOwn(BUILT_IN_QUERIES, name)) throw new Error(`${id}.sql: "${name}" isn't a query the app runs.`)
+        if (!isStatement(name)) throw new Error(`${id}.sql: "${name}" isn't a query the app runs.`)
       }
       set = { id, queries, error: null }
     } catch (err) {
@@ -248,37 +253,14 @@ export class QueryCatalog {
     return set
   }
 
-  /**
-   * The query sets of the core plugins and of the app itself, for the Settings page: each picks a file of its own
-   * folder; one that picked none runs the TrinityCore 3.3.5 file.
-   */
-  coreGroups(): PluginQuerySetGroup[] {
+  /** What is wrong with the files the app and its core plugins run now, for the Settings page; null when all is well. */
+  coreProblem(): string | null {
     this.ensureDefaultFiles()
-    return QUERY_OWNERS.map((owner) => {
-      const own = this.settings.section('pluginQueries').selected[owner]
-      const fallback = this.defaultSetOf(owner)
-      const sets = this.setsOf(owner).map(({ id: setId, file }) => {
-        const loaded = this.load(owner, setId)
-        return {
-          id: setId,
-          name: setId === DEFAULT_SET_ID ? DEFAULT_SET_NAME : setId,
-          file,
-          statements: loaded.queries.size,
-          isDefault: setId === fallback,
-          error: loaded.error
-        }
-      })
-      return { pluginId: owner, pluginName: owner, selected: own && sets.some((s) => s.id === own) ? own : fallback, sets }
+    const problems = QUERY_OWNERS.flatMap((owner) => {
+      const { error } = this.load(owner, this.setIdOf(owner))
+      return error ? [`${CORE_PLUGIN_META[owner]?.name ?? 'Oath Forge'}: ${error}`] : []
     })
-  }
-
-  /** A set file with only the statements of one core plugin (to change for another server); returns its path. */
-  copyForCore(owner: string): string {
-    if (!QUERY_OWNERS.includes(owner)) throw new Error(`"${owner}" isn't a core plugin.`)
-    mkdirSync(this.ownerFolder(owner), { recursive: true })
-    const file = join(this.ownerFolder(owner), 'custom.sql')
-    if (!existsSync(file)) writeFileSync(file, formatQuerySet(`${owner} (copy)`, statementsOf(owner)))
-    return file
+    return problems.join(' ') || null
   }
 
   /** Reloads the sets when a file in the folder changes (hot swap). */

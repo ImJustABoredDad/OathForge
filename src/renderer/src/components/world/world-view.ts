@@ -107,6 +107,9 @@ const FOV = 54
 const UNLOAD_MARGIN = 300
 /** Noggit puts the camera this high above the ground when it jumps somewhere. */
 const ABOVE_GROUND = 50
+/** lookDownAt: how steeply it looks down (degrees), and the least room over the ground on the way to the spot. */
+const LOOK_DOWN_PITCH = 40
+const LOOK_DOWN_CLEARANCE = 40
 /** Time per frame spent posing animated models and running emitters (per layer). */
 const ANIMATE_BUDGET_MS = 3
 /** The sky model is drawn this far from the camera (inside the far plane). */
@@ -547,6 +550,8 @@ export class WorldView {
   private settleTimer = 0
   private snapToGround = false
   private snapAbove = ABOVE_GROUND
+  /** The render x, z lookDownAt looks at, while the camera waits for the ground. */
+  private snapTarget: { x: number; z: number } | null = null
   private disposed = false
 
   constructor() {
@@ -844,13 +849,31 @@ export class WorldView {
 
   /**
    * Moves the camera to a server position (X north, Y west, Z up): at height z, or `above` yards
-   * over the ground (50 unless given) once its tile is in.
+   * over the ground or water (50 unless given) once its tile is in.
    */
   goTo(x: number, y: number, z?: number, above = ABOVE_GROUND): void {
-    this.camera.position.set(-y, z ?? 0, -x)
+    // Until the ground is in, no lower than it was: not under the map.
+    this.camera.position.set(-y, z ?? Math.max(this.camera.position.y, above), -x)
     this.snapAbove = above
+    this.snapTarget = null
     this.snapToGround = z === undefined
     if (this.snapToGround) this.trySnap()
+    this.cameraMoved()
+  }
+
+  /**
+   * Moves the camera south of a server position, looking north and down at it from `above` yards over its ground
+   * or water (higher when there is higher ground on the way), once the tiles there are in.
+   */
+  lookDownAt(x: number, y: number, above: number): void {
+    const back = above / Math.tan((LOOK_DOWN_PITCH * Math.PI) / 180)
+    this.camera.setYaw(180)
+    this.camera.setPitch(LOOK_DOWN_PITCH)
+    this.camera.position.set(-y, Math.max(this.camera.position.y, above), -x + back)
+    this.snapAbove = above
+    this.snapTarget = { x: -y, z: -x }
+    this.snapToGround = true
+    this.trySnap()
     this.cameraMoved()
   }
 
@@ -971,7 +994,10 @@ export class WorldView {
     const tx = best >= 0 ? best % 64 : 32
     const ty = best >= 0 ? Math.floor(best / 64) : 32
     this.camera.position.set((tx + 0.5) * TILE_SIZE - ZEROPOINT, 200, (ty + 0.5) * TILE_SIZE - ZEROPOINT)
+    this.snapAbove = ABOVE_GROUND
+    this.snapTarget = null
     this.snapToGround = true
+    this.trySnap()
   }
 
   // ── Creatures and objects ────────────────────────────────────────
@@ -1844,6 +1870,7 @@ export class WorldView {
         if (tile.cancelled) return
         if (!data) {
           tile.state = 'missing'
+          if (this.snapToGround) this.trySnap()
           return
         }
         tile.data = data
@@ -1862,6 +1889,7 @@ export class WorldView {
         if (tile.cancelled) return
         console.warn(`Tile ${x}_${y}:`, err)
         tile.state = 'failed'
+        if (this.snapToGround) this.trySnap()
       })
   }
 
@@ -1973,12 +2001,58 @@ export class WorldView {
     return this.pick(clientX, clientY)
   }
 
+  /**
+   * The top of the terrain or the water over it at a render position: null where the map has nothing, undefined
+   * while its tile is still to come.
+   */
+  private surfaceAt(x: number, z: number): number | null | undefined {
+    const index = tileIndexAt(x, z)
+    if (index < 0 || !this.map?.tiles[index]) return null
+    const tile = this.tiles.get(index)
+    if (tile?.state === 'missing' || tile?.state === 'failed') return null
+    if (!tile?.terrain || !tile.data) return undefined
+    let top = this.groundAt(x, z)
+    const liquid = tile.data.liquid
+    if (liquid) {
+      // The highest corner of the liquid cells around the spot (a cell is a bit over 4 yards).
+      const lx = x - tile.data.origin[0]
+      const lz = z - tile.data.origin[2]
+      for (const v of liquid.indices) {
+        if (Math.abs(liquid.positions[v * 3]! - lx) > 5 || Math.abs(liquid.positions[v * 3 + 2]! - lz) > 5) continue
+        const y = liquid.positions[v * 3 + 1]!
+        if (top === null || y > top) top = y
+      }
+    }
+    return top
+  }
+
+  /** Puts the camera over the ground goTo, lookDownAt or a map's start wants it over, once the tiles are in. */
   private trySnap(): void {
     const p = this.camera.position
-    const ground = this.groundAt(p.x, p.z)
-    if (ground === null) return
-    p.y = ground + this.snapAbove
+    const target = this.snapTarget
+    if (!target) {
+      const surface = this.surfaceAt(p.x, p.z)
+      if (surface === undefined) return
+      p.y = (surface ?? 0) + this.snapAbove
+    } else {
+      // The surface at the spot looked at, and the highest from there back to the camera.
+      const STEPS = 16
+      let at: number | null = null
+      let highest = -Infinity
+      for (let i = 0; i <= STEPS; i++) {
+        const t = i / STEPS
+        const surface = this.surfaceAt(target.x + (p.x - target.x) * t, target.z + (p.z - target.z) * t)
+        if (surface === undefined) return
+        if (i === 0) at = surface
+        if (surface !== null) highest = Math.max(highest, surface)
+      }
+      const base = at ?? (highest > -Infinity ? highest : 0)
+      p.y = Math.max(base + this.snapAbove, highest + LOOK_DOWN_CLEARANCE)
+      const back = Math.hypot(p.x - target.x, p.z - target.z)
+      this.camera.setPitch((Math.atan2(p.y - base, back) * 180) / Math.PI)
+    }
     this.snapAbove = ABOVE_GROUND
+    this.snapTarget = null
     this.snapToGround = false
     this.cameraMoved()
   }

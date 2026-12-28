@@ -12,9 +12,9 @@ export type Queryable = Pool | PoolConnection
 export const MAX_ENTRY = 4294967295
 
 /** Checks an entry typed by the user or sent with a record, and returns it as a number. */
-export function checkEntry(entry: unknown, label = 'Entry', max = MAX_ENTRY): number {
-  if (typeof entry !== 'number' || !Number.isInteger(entry) || entry < 1 || entry > max)
-    throw new Error(`${label} must be a whole number above 0.`)
+export function checkEntry(entry: unknown, label = 'Entry', max = MAX_ENTRY, min = 1): number {
+  if (typeof entry !== 'number' || !Number.isInteger(entry) || entry < min || entry > max)
+    throw new Error(`${label} must be a whole number above ${min - 1}.`)
   return entry
 }
 

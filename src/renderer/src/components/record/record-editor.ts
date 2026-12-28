@@ -9,7 +9,8 @@ export interface SectionDef {
   title: string
   columns: string[]
   /** Fixed number of fields per row, for repeated groups (stat type + value…). Default: as many as fit. */
-  perRow?: number
+  /** Fields per row; a function gets the columns this game version has. */
+  perRow?: number | ((columns: string[]) => number | undefined)
 }
 
 export interface EditorIssue {
@@ -239,15 +240,18 @@ export class RecordEditor<R> {
     row: () => Row,
     extraHeader: Node[] = []
   ): HTMLElement {
-    const fields = def.columns.map((column) => this.field(table, prefix, column, row).el)
+    // A column this game version's table doesn't have is left out; a section with none left isn't shown.
+    const columns = def.columns.filter((column) => table.fields.some((f) => f.column === column))
+    const fields = columns.map((column) => this.field(table, prefix, column, row).el)
     const grid = h('div', { class: 'panel-body field-grid' }, ...fields)
-    if (def.perRow) {
+    const perRow = typeof def.perRow === 'function' ? def.perRow(columns) : def.perRow
+    if (perRow) {
       grid.classList.add('fixed')
-      grid.style.gridTemplateColumns = `repeat(${def.perRow}, minmax(0, 1fr))`
+      grid.style.gridTemplateColumns = `repeat(${perRow}, minmax(0, 1fr))`
     }
     return h(
       'section',
-      { class: 'panel' },
+      { class: 'panel', hidden: !columns.length },
       h('header', { class: 'panel-header' }, h('h2', {}, def.title), h('span', { class: 'spacer' }), ...extraHeader),
       grid
     )

@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { DbcJob } from '@shared/dbc-database'
 import type { RecordingState } from '@shared/recording'
+import type { UpdateProgress } from '@shared/updates'
+import type { Account } from '@shared/account'
 import { IpcChannel, RECORD_APIS, recordChannel, type Api, type RecordApiName } from '@shared/ipc'
 
 // The only bridge between the page and the main process. The page has no Node access;
@@ -95,6 +97,11 @@ const api: Api = {
     navmesh: (mapId, gx, gy) => ipcRenderer.invoke(IpcChannel.serverDataNavmesh, mapId, gx, gy),
     lineOfSight: (mapId, a, b) => ipcRenderer.invoke(IpcChannel.serverDataLineOfSight, mapId, a, b)
   },
+  logs: {
+    write: (entry) => ipcRenderer.invoke(IpcChannel.logWrite, entry),
+    open: () => ipcRenderer.invoke(IpcChannel.logOpen),
+    openFolder: () => ipcRenderer.invoke(IpcChannel.logOpenFolder)
+  },
   exportFolders: () => ipcRenderer.invoke(IpcChannel.exportFolders),
   dialog: {
     pickFolder: (title, defaultPath) => ipcRenderer.invoke(IpcChannel.pickFolder, title, defaultPath),
@@ -139,12 +146,19 @@ const api: Api = {
     check: (id) => ipcRenderer.invoke(IpcChannel.pluginCheck, id),
     query: (request) => ipcRenderer.invoke(IpcChannel.pluginQuery, request),
     querySets: () => ipcRenderer.invoke(IpcChannel.pluginQuerySets),
+    coreQueryProblem: () => ipcRenderer.invoke(IpcChannel.pluginCoreQueryProblem),
     copyQuerySet: (id) => ipcRenderer.invoke(IpcChannel.pluginCopyQuerySet, id),
     openQueryFolder: (id) => ipcRenderer.invoke(IpcChannel.pluginQueryFolder, id),
     writeFile: (id, path, text) => ipcRenderer.invoke(IpcChannel.pluginWriteFile, id, path, text),
     nodeStart: (id, restart) => ipcRenderer.invoke(IpcChannel.pluginNodeStart, id, restart),
     nodeStop: (id) => ipcRenderer.invoke(IpcChannel.pluginNodeStop, id),
     nodeCall: (id, name, args) => ipcRenderer.invoke(IpcChannel.pluginNodeCall, id, name, args),
+    library: (fresh) => ipcRenderer.invoke(IpcChannel.pluginLibrary, fresh),
+    install: (id) => ipcRenderer.invoke(IpcChannel.pluginInstall, id),
+    offers: (fresh) => ipcRenderer.invoke(IpcChannel.pluginOffers, fresh),
+    update: (id) => ipcRenderer.invoke(IpcChannel.pluginUpdate, id),
+    refusal: (id) => ipcRenderer.invoke(IpcChannel.pluginRefusal, id),
+    lapsed: () => ipcRenderer.invoke(IpcChannel.pluginLapsed),
     devTools: () => ipcRenderer.invoke(IpcChannel.pluginDevTools),
     onChanged: (callback) => {
       const listener = (_e: IpcRendererEvent, id: string): void => callback(id)
@@ -166,6 +180,29 @@ const api: Api = {
       const listener = (): void => callback()
       ipcRenderer.on(IpcChannel.recordingCloseRequested, listener)
       return () => ipcRenderer.removeListener(IpcChannel.recordingCloseRequested, listener)
+    }
+  },
+  account: {
+    get: () => ipcRenderer.invoke(IpcChannel.accountGet),
+    refresh: () => ipcRenderer.invoke(IpcChannel.accountRefresh),
+    login: (email, password) => ipcRenderer.invoke(IpcChannel.accountLogin, email, password),
+    signup: (name, email, password) => ipcRenderer.invoke(IpcChannel.accountSignup, name, email, password),
+    logout: (everywhere) => ipcRenderer.invoke(IpcChannel.accountLogout, everywhere),
+    onChange: (callback) => {
+      const listener = (_e: IpcRendererEvent, account: Account | null): void => callback(account)
+      ipcRenderer.on(IpcChannel.accountChanged, listener)
+      return () => ipcRenderer.removeListener(IpcChannel.accountChanged, listener)
+    }
+  },
+  updates: {
+    check: () => ipcRenderer.invoke(IpcChannel.updateCheck),
+    install: () => ipcRenderer.invoke(IpcChannel.updateInstall),
+    cancel: () => ipcRenderer.invoke(IpcChannel.updateCancel),
+    finished: () => ipcRenderer.invoke(IpcChannel.updateFinished),
+    onProgress: (callback) => {
+      const listener = (_e: IpcRendererEvent, progress: UpdateProgress): void => callback(progress)
+      ipcRenderer.on(IpcChannel.updateProgress, listener)
+      return () => ipcRenderer.removeListener(IpcChannel.updateProgress, listener)
     }
   },
   queries: {

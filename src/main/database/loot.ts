@@ -1,6 +1,8 @@
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise'
 import {
   LOOT_TABLES,
+  lootKeyOf,
+  lootRowKey,
   lootTemplate,
   type LootListItem,
   type LootRecord,
@@ -29,7 +31,7 @@ const CREATURE_COLUMN: Partial<Record<LootTableId, string>> = {
 }
 
 /**
- * The 12 *_loot_template tables. An entry is all rows with the same Entry; it is saved by
+ * The *_loot_template tables. An entry is all rows with the same Entry; it is saved by
  * replacing those rows in one transaction. Table names only ever come from LOOT_TABLES.
  */
 export class LootRepository {
@@ -57,8 +59,8 @@ export class LootRepository {
 
   async save(id: LootTableId, record: LootRecord): Promise<LootRecord> {
     const info = tableInfo(id)
-    const entry = checkEntry(record.entry)
-    const rows = prepareRows(record.rows, entry)
+    const entry = checkLootEntry(info, record.entry)
+    const rows = prepareRows(record.rows, entry, id)
     return this.db.transaction(async (conn) => {
       await conn.query(sql('loot.delete_entry', { table: info.table }), [entry])
       await insertRows(conn, info, rows)
@@ -68,7 +70,7 @@ export class LootRepository {
 
   async create(id: LootTableId, entry: number, copyFrom?: number): Promise<LootRecord> {
     const info = tableInfo(id)
-    checkEntry(entry)
+    checkLootEntry(info, entry)
     const [existing] = await this.db
       .pool()
       .query<RowDataPacket[]>(sql('loot.entry_exists', { table: info.table }), [entry])
@@ -79,7 +81,7 @@ export class LootRepository {
 
     const source = await this.load(id, copyFrom)
     if (!source) throw new Error(`Entry ${copyFrom} has no loot in ${info.table}.`)
-    const rows = prepareRows(source.rows, entry)
+    const rows = prepareRows(source.rows, entry, id)
     return this.db.transaction(async (conn) => {
       await insertRows(conn, info, rows)
       return (await this.load(id, entry, conn))!
@@ -93,6 +95,14 @@ export class LootRepository {
 
   async nextEntry(id: LootTableId): Promise<number> {
     const info = tableInfo(id)
+    if (info.entries) {
+      const taken = new Set((await this.list(id)).map((l) => l.entry))
+      const free = info.entries.find((e) => !taken.has(e.entry))
+      if (free) return free.entry
+      throw new Error(
+        `${info.table} already has every entry the server uses: ${info.entries.map((e) => `${e.entry} (${e.name})`).join(', ')}.`
+      )
+    }
     return readNumber(this.db.pool(), sql('loot.next_entry', { table: info.table }), [], 'next')
   }
 
@@ -141,6 +151,10 @@ export class LootRepository {
     const query = async (text: string, column: string, extraWhere = ''): Promise<void> =>
       add(await read(text, column, extraWhere))
 
+    if (info.entries) {
+      for (const { entry, name } of info.entries) if (!ids || ids.includes(entry)) result.set(entry, { name, count: 1 })
+      return result
+    }
     const creatureColumn = CREATURE_COLUMN[info.id]
     if (creatureColumn) {
       await query(sql('loot.sources_creature', { creatureColumn }), creatureColumn)
@@ -190,18 +204,26 @@ export function tableInfo(id: LootTableId): LootTableInfo {
   return info
 }
 
-/**
- * Validates the rows, forces their Entry, and checks the (Entry, Item) primary key.
- * `allowEmpty`: no rows is fine (a loot box may only hold money).
- */
-export function prepareRows(rows: Row[], entry: number, allowEmpty = false): Row[] {
-  if (!rows.length && !allowEmpty) throw new Error('Add at least one row. To remove the loot, use Delete.')
+/** A usable entry of that table: above 0, or one of its fixed entries when it has those. */
+function checkLootEntry(info: LootTableInfo, entry: unknown): number {
+  const { entries } = info
+  if (!entries) return checkEntry(entry)
+  if (!entries.some((e) => e.entry === entry))
+    throw new Error(`The server only uses entries ${entries.map((e) => e.entry).join(' and ')} of ${info.table}.`)
+  return entry as number
+}
+
+/** Validates the rows, forces their Entry, and checks the table's primary key. */
+function prepareRows(rows: Row[], entry: number, table: LootTableId): Row[] {
+  if (!rows.length) throw new Error('Add at least one row. To remove the loot, use Delete.')
   const clean = rows.map((row) => sanitizeRow(lootTemplate, { ...row, Entry: entry }))
-  const seen = new Set<number>()
+  const seen = new Set<string>()
+  const unique = lootRowKey(table).join(' + ')
   for (const row of clean) {
-    const item = Number(row.Item)
-    if (seen.has(item)) throw new Error(`Item ${item} is listed twice; each Item must be unique within an entry.`)
-    seen.add(item)
+    const key = lootKeyOf(table, row)
+    if (seen.has(key))
+      throw new Error(`Item ${Number(row.Item)} is listed twice; each ${unique} must be unique within an entry.`)
+    seen.add(key)
   }
   return clean
 }

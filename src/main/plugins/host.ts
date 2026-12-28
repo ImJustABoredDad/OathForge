@@ -9,8 +9,9 @@ import {
   writeFileSync,
   type FSWatcher
 } from 'node:fs'
+import { cp, rename, rm } from 'node:fs/promises'
 import { stripTypeScriptTypes } from 'node:module'
-import { dirname, extname, join, normalize, relative, sep } from 'node:path'
+import { basename, dirname, extname, join, normalize, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { PluginManifest } from '@shared/plugin-api'
 import { checkAppVersion } from '../../app-version'
@@ -106,7 +107,7 @@ export class PluginHost {
     this.folder = pluginsFolder().path
     this.dataFolder = join(dataFolder(), 'plugin-data')
     this.dbc = new DatabasePool(settings, (cfg) => cfg.dbcDatabase)
-    this.querySets = new PluginQuerySets(settings)
+    this.querySets = new PluginQuerySets(settings, (id) => this.versionPacks().find((p) => p.id === id)?.querySet)
     this.nodeScripts = new NodeScripts(
       (request) => this.query(request),
       settings,
@@ -180,6 +181,40 @@ export class PluginHost {
     for (let n = 2; existsSync(join(this.folder, id)); n++) id = `${base}-${n}`
     createFromTemplate(join(this.folder, id), id, name.trim() || id, template)
     return id
+  }
+
+  /** Moves a downloaded plugin into the plugins folder. A folder that is there already is never touched. */
+  async install(id: string, from: string, version: string): Promise<void> {
+    checkDownload(from, id, version)
+    const dir = join(this.folder, id)
+    if (existsSync(dir)) throw new Error(`There is already a folder "${id}" in the plugins folder.`)
+    await moveFolder(from, dir)
+  }
+
+  /**
+   * Puts the files in `from` (a new version) in place of an installed plugin's. Files the user or the plugin added to
+   * the folder (query sets, saved texts) come along; scripts the new version no longer has don't. The watcher then
+   * reloads the plugin if it's on.
+   */
+  async replace(id: string, from: string, version: string): Promise<void> {
+    const dir = this.pluginDir(id)
+    checkDownload(from, id, version)
+    await cp(dir, from, {
+      recursive: true,
+      force: false,
+      filter: (path) => !SCRIPT.test(path) && !/\.cjs$/i.test(path) && !SKIP_FOLDERS.has(basename(path))
+    })
+    await this.nodeScripts.stop(id)
+    const old = join(this.folder, `.old-${id}`)
+    await rm(old, { recursive: true, force: true })
+    await moveFolder(dir, old)
+    try {
+      await moveFolder(from, dir)
+    } catch (err) {
+      await moveFolder(old, dir)
+      throw err
+    }
+    await rm(old, { recursive: true, force: true }).catch(() => {}) // A file still open: gone at the next update.
   }
 
   /** Rewrites core.d.ts and the types folder in the plugin's folder. */
@@ -454,6 +489,25 @@ export class PluginHost {
     const response = await net.fetch(pathToFileURL(file).toString())
     return new Response(response.body, { headers })
   }
+}
+
+/** Renames a folder. Windows refuses while something (a virus scanner, Explorer) looks into it: tried for a while. */
+async function moveFolder(from: string, to: string): Promise<void> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await rename(from, to)
+    } catch (err) {
+      if (tries >= 10) throw err
+      await new Promise((next) => setTimeout(next, 200))
+    }
+  }
+}
+
+/** Whether an unpacked download is the plugin and version the website said. */
+function checkDownload(dir: string, id: string, version: string): void {
+  const manifest = readManifest(dir, id)
+  if (manifest.version !== version)
+    throw new Error(`The download says it is version ${manifest.version}, but it should be ${version}.`)
 }
 
 /** Reads and checks plugin.json; "main" comes back resolved (the default file when it's left out). */

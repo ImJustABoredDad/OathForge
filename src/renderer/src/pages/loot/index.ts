@@ -2,6 +2,7 @@ import { faSackDollar, faTableList, faTriangleExclamation } from '@fortawesome/f
 import type { LookupKind } from '@shared/lookups'
 import {
   LOOT_TABLES,
+  lootMinEntry,
   lootTableInfo,
   lootTemplate,
   type LootListItem,
@@ -28,8 +29,15 @@ const COUNT_LOOKUP: Partial<Record<LootTableId, LookupKind>> = {
   reference: 'referenceLoot'
 }
 
-const usedBy = (info: LootTableInfo, users: number): string =>
-  users === 0 ? `Not used by any ${info.user[0]}` : `Used by ${users} ${users === 1 ? info.user[0] : info.user[1]}`
+const usedBy = (info: LootTableInfo, users: number, entry: number): string => {
+  if (info.entries) {
+    const fixed = info.entries.find((e) => e.entry === entry)
+    return fixed ? `From ${fixed.from}` : 'Not used by the server'
+  }
+  return users === 0
+    ? `Not used by any ${info.user[0]}`
+    : `Used by ${users} ${users === 1 ? info.user[0] : info.user[1]}`
+}
 
 /** The Loot page: a tab per *_loot_template table, each with its own list and editor. */
 export async function renderLoot(root: HTMLElement): Promise<PageInstance> {
@@ -76,6 +84,8 @@ function config(id: LootTableId, subheader: HTMLElement): RecordPageConfig<LootR
     icon: faSackDollar,
     noun: `${info.label.toLowerCase()} loot`,
     hasName: false,
+    minEntry: lootMinEntry(info),
+    entryHint: info.entries && `${info.entries.map((e) => `${e.entry} = ${e.name}`).join(', ')}.`,
     subheader,
     lookupKind: COUNT_LOOKUP[id] ?? 'referenceLoot',
     savedMessage: `Saved. Restart worldserver or use .reload ${info.table} to apply.`,
@@ -89,7 +99,7 @@ function config(id: LootTableId, subheader: HTMLElement): RecordPageConfig<LootR
       matches: (l, q) => l.name.toLowerCase().includes(q),
       row: (l) => ({
         name: l.name || (id === 'reference' ? 'Reference loot' : `Entry ${l.entry}`),
-        sub: usedBy(info, l.users),
+        sub: usedBy(info, l.users, l.entry),
         meta: [
           { text: `${plural(l.rows, 'row')}` },
           ...(l.users === 0 ? [{ text: 'unused', className: 'list-rank' }] : [])
@@ -114,7 +124,7 @@ function config(id: LootTableId, subheader: HTMLElement): RecordPageConfig<LootR
         const [prefix, index, column] = key.split(':')
         return prefix === 'r' ? r.rows[Number(index)]?.[column!] : undefined
       },
-      subtitle: (r) => usedBy(info, r.users),
+      subtitle: (r) => usedBy(info, r.users, r.entry),
       chips: (r) => [`${plural(r.rows.length, 'row')}`, info.table]
     },
 
@@ -129,11 +139,13 @@ function config(id: LootTableId, subheader: HTMLElement): RecordPageConfig<LootR
     prepareDelete: async (entry) => {
       const usage = await api.usage(id, entry)
       const warnings = [
-        ...(usage.userCount
-          ? [
-              `${usedBy(info, usage.userCount)}${usage.users.length ? ` (${usage.users.join(', ')})` : ''}; it will drop nothing.`
-            ]
-          : []),
+        ...(usage.userCount && info.entries
+          ? [`${usage.users.join(', ')}: they will find nothing.`]
+          : usage.userCount
+            ? [
+                `${usedBy(info, usage.userCount, entry)}${usage.users.length ? ` (${usage.users.join(', ')})` : ''}; it will drop nothing.`
+              ]
+            : []),
         ...usage.referencedBy.map((r) => `${plural(r.rows, 'row')} in ${r.table} include this reference.`)
       ]
       return {

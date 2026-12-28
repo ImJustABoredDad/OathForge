@@ -1,5 +1,5 @@
 /**
- * The 12 *_loot_template tables. They all have the same columns; they differ in what
+ * The 12 *_loot_template tables, plus the ones only a game version has (AzerothCore's player_loot_template). They all have the same columns; they differ in what
  * Entry points to. Rules come from trinitycore.info and LootMgr.cpp (LootStoreItem::IsValid).
  */
 import type { FieldDef, Option, Row, TableDef } from '../schema'
@@ -17,6 +17,7 @@ export type LootTableId =
   | 'milling'
   | 'mail'
   | 'spell'
+  | 'player' // AzerothCore only
 
 export interface LootTableInfo {
   id: LootTableId
@@ -25,8 +26,20 @@ export interface LootTableInfo {
   label: string
   /** Singular/plural of what uses an entry ("creature"/"creatures"). */
   user: [string, string]
+  /** The only entries the server asks for, when they are fixed ones instead of another table's ids. */
+  entries?: LootTableEntry[]
 }
 
+/** An entry whose meaning is fixed by the server. */
+export interface LootTableEntry {
+  entry: number
+  /** What the lists call it. */
+  name: string
+  /** What it drops from. */
+  from: string
+}
+
+/** The loot tables of the game version selected: applyBuiltInVersion adds and removes the ones only that version has. */
 export const LOOT_TABLES: LootTableInfo[] = [
   {
     id: 'creature',
@@ -103,6 +116,20 @@ export const LOOT_TABLES: LootTableInfo[] = [
 ]
 
 export const lootTableInfo = (id: LootTableId): LootTableInfo => LOOT_TABLES.find((t) => t.id === id)!
+/** The lowest entry the table can have: 1, unless one of its fixed entries is 0. */
+export const lootMinEntry = (info: LootTableInfo): number => Math.min(1, ...(info.entries ?? []).map((e) => e.entry))
+
+/**
+ * What tells two rows of an entry apart: the Item, or whatever a game version's table has in its primary key besides
+ * Entry (AzerothCore's creature loot: Item, Reference and GroupId). Set by applyBuiltInVersion.
+ */
+export const LOOT_ROW_KEYS: Partial<Record<LootTableId, string[]>> = {}
+export const lootRowKey = (id: LootTableId): string[] => LOOT_ROW_KEYS[id] ?? ['Item']
+/** The row's own key within its entry, as one text to compare. */
+export const lootKeyOf = (id: LootTableId, row: Row): string =>
+  lootRowKey(id)
+    .map((column) => Number(row[column]) || 0)
+    .join('-')
 
 export const LOOT_MODE: Option[] = [
   { value: 0x1, label: 'Default', short: 'D', hint: 'LOOT_MODE_DEFAULT: normal loot' },

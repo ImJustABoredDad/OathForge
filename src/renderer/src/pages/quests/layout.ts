@@ -95,7 +95,14 @@ export const QUEST_TABS: EditorTab<QuestRecord>[] = [
     sections: [
       {
         title: 'Money & Experience',
-        columns: ['RewardXPDifficulty', 'RewardMoney', 'RewardBonusMoney', 'RewardHonor', 'RewardKillHonor']
+        columns: [
+          'RewardXPDifficulty',
+          'RewardMoney',
+          'RewardMoneyDifficulty',
+          'RewardBonusMoney',
+          'RewardHonor',
+          'RewardKillHonor'
+        ]
       },
       { title: 'Items', columns: n('RewardItem', 4, 'RewardAmount'), perRow: 2 },
       { title: 'Choice of One Item', columns: n('RewardChoiceItemID', 6, 'RewardChoiceItemQuantity'), perRow: 2 },
@@ -110,7 +117,7 @@ export const QUEST_TABS: EditorTab<QuestRecord>[] = [
       },
       { title: 'Chain', columns: ['RewardNextQuest', 'StartItem'] },
       { title: 'Map Point', columns: ['POIContinent', 'POIx', 'POIy', 'POIPriority'] },
-      { title: 'Other', columns: ['VerifiedBuild'] }
+      { title: 'Other', columns: ['Unknown0', 'VerifiedBuild'] }
     ]
   },
   {

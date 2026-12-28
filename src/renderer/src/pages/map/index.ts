@@ -50,6 +50,7 @@ import { confirmModal, unsavedChangesModal } from '../../components/modal'
 import { saveLights } from '../../components/map-editor/light-panel'
 import { ALL_PHASES, type WorldViewStatus } from '../../components/world/world-view'
 import { debounce, errorMessage, h } from '../../lib/dom'
+import { noteShown } from '../../lib/log'
 import { fa } from '../../lib/icons'
 import type { PageInstance } from '../index'
 import { provider } from '../../plugins/providers'
@@ -193,7 +194,10 @@ const LAYERS: { key: Toggle; icon: typeof faMap; title: string }[] = [
 /** Layers that tint the chunks: only one at a time. */
 const TINT_LAYERS: Toggle[] = ['showAreas', 'showImpass']
 
-/** `args.map`: the map to open (the Maps page's Open in Editor), else the last one. */
+/**
+ * `args.map`: the map to open (the Maps page's Open in Editor), else the last one. `args.tile`: `[x, y]` of an ADT
+ * of that map to start over (the Maps page's Teleport), else where the camera was left.
+ */
 export async function renderMap(root: HTMLElement, args?: PageArgs): Promise<PageInstance> {
   // Over the defaults: a setting that isn't there yet must read as its default, not undefined.
   let settings: MapViewSettings = { ...defaultSettings.mapView, ...(await window.api.settings.get()).mapView }
@@ -1262,17 +1266,9 @@ export async function renderMap(root: HTMLElement, args?: PageArgs): Promise<Pag
     if (area) flyToArea(area.x, area.z, area.name, false)
   })
 
-  /**
-   * Jumps over a spot (render x, z), high above the ground (trees and roofs stay below) and
-   * looking down at it from the south.
-   */
+  /** Jumps to look down at a spot (render x, z) from the south, high enough that trees and roofs stay below. */
   function flyToArea(x: number, z: number, name: string, zone: boolean): void {
-    const up = zone ? 220 : 120
-    // Back (south) by as much as the pitch needs to keep the spot in the middle of the view.
-    const back = up / Math.tan((40 * Math.PI) / 180)
-    view.camera.setYaw(180) // looking north
-    view.camera.setPitch(40)
-    view.goTo(-z - back, -x, undefined, up)
+    view.lookDownAt(-z, -x, zone ? 220 : 120)
     setStatus(`Flew to ${name}`, 'ok')
     view.el.querySelector('canvas')?.focus()
   }
@@ -1285,6 +1281,7 @@ export async function renderMap(root: HTMLElement, args?: PageArgs): Promise<Pag
   }
 
   function setStatus(text: string, kind: 'ok' | 'error' | 'busy' = 'busy'): void {
+    if (kind === 'error') noteShown(text)
     status.textContent = text
     status.dataset.kind = kind
     status.title = text
@@ -1391,7 +1388,8 @@ export async function renderMap(root: HTMLElement, args?: PageArgs): Promise<Pag
   })
 
   // ── Maps ─────────────────────────────────────────────────────────
-  async function open(id: number): Promise<void> {
+  /** `tile`: the ADT to put the camera over ([x, y]), else where it was left on the map. */
+  async function open(id: number, tile?: unknown): Promise<void> {
     const mine = ++ticket
     if (currentId !== null) saveCamera()
     setStatus('Opening…')
@@ -1419,6 +1417,13 @@ export async function renderMap(root: HTMLElement, args?: PageArgs): Promise<Pag
       if (!mapInfo.tileCount && !mapInfo.wmo) showMessage(`${mapInfo.name} has no terrain and no WMO to show.`)
       setStatus('')
       view.el.querySelector('canvas')?.focus()
+      if (Array.isArray(tile)) {
+        const [x, y] = tile.map(Number) as [number, number]
+        if (mapInfo.tiles[y * 64 + x]) {
+          const middle = (t: number): number => (t + 0.5) * TILE_SIZE - ZEROPOINT
+          flyToArea(middle(x), middle(y), `tile ${x}_${y}`, false)
+        }
+      }
     } catch (err) {
       if (mine !== ticket) return
       setStatus(`Couldn’t open map ${id}: ${errorMessage(err)}`, 'error')
@@ -1500,7 +1505,9 @@ export async function renderMap(root: HTMLElement, args?: PageArgs): Promise<Pag
         maps.find((m) => m.id === settings.mapId) ??
         maps.find((m) => m.id === DEFAULT_MAP) ??
         maps[0]!
-      void open(start.id)
+      void open(start.id, start.id === args?.map ? args.tile : undefined)
+      // Once: when the page is drawn again with the same args, the camera stays where it was left.
+      if (args) delete args.tile
     }
   } catch (err) {
     showMessage(`Couldn’t read the map list: ${errorMessage(err)}`)

@@ -29,14 +29,20 @@ import { MapObjectRepository } from './world/objects'
 import { exportFolders } from './exports'
 import { recorder } from './database/recorder'
 import { join } from 'node:path'
+import { startLogging } from './logs'
 import { WorldService } from './world/service'
 import { ServerData } from './server-data'
 import { WorldWorkers } from './world/workers'
 import { PluginHost, registerPluginScheme } from './plugins/host'
+import { PluginStore } from './plugins/store'
 import { QueryCatalog } from './database/queries'
 import { CoreBackends, lazy } from './core-backends'
+import { UpdateService } from './updates/service'
+import { AccountService } from './account/service'
+import { IpcChannel } from '@shared/ipc'
 
 useLocalProfile() // before the app is ready
+startLogging() // before anything else can go wrong
 registerPluginScheme() // must happen before the app is ready
 
 app.whenReady().then(async () => {
@@ -119,8 +125,17 @@ app.whenReady().then(async () => {
   // The Editor holds the world service, the server's maps and the worker threads that read the client's files.
   backends.onStop('editor', worldService, serverData, mapObjects, () => worldWorkers.close())
 
+  const updates = new UpdateService()
+  updates.start()
+  const account = new AccountService((now) => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IpcChannel.accountChanged, now)
+  })
+  await account.start()
+
   registerIpc({
     settings,
+    updates,
+    account,
     backends,
     versions,
     creatures,
@@ -145,6 +160,7 @@ app.whenReady().then(async () => {
     serverData,
     mapObjects,
     plugins,
+    pluginStore: new PluginStore(account, plugins),
     queries
   })
   createMainWindow(settings)

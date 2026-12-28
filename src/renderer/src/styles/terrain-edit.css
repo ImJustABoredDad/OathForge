@@ -740,8 +740,8 @@
   touch-action: none;
 }
 
-.tile-grid-canvas.read-only {
-  cursor: default;
+.tile-grid-canvas.single {
+  cursor: pointer;
 }
 
 .tile-grid-info {

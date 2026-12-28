@@ -22,6 +22,7 @@ import {
   prepareGiverQuests,
   writeGiverQuests
 } from './giver-quests'
+import { deleteCreatureModels, loadCreatureModels, prepareCreatureModels, writeCreatureModels } from './creature-models'
 import {
   deleteCreatureExtras,
   emptyExtras,
@@ -33,7 +34,7 @@ import {
 /**
  * Reads and writes creature_template, creature_template_addon, creature_equip_template,
  * creature_template_spell, _resistance, _movement, creature_onkill_reputation and the quests the
- * creature starts and ends.
+ * creature starts and ends. On a server that keeps the models in a table of their own (AzerothCore), that too.
  */
 export class CreatureRepository {
   changeId(from: number, to: number) {
@@ -54,7 +55,7 @@ export class CreatureRepository {
     const [addons] = await conn.query<RowDataPacket[]>(sql('creature.load_addon'), [entry])
     const [equipment] = await conn.query<RowDataPacket[]>(sql('creature.load_equipment'), [entry])
     return {
-      template: pickRow(creatureTemplate, templates[0]),
+      template: pickRow(creatureTemplate, { ...templates[0], ...(await loadCreatureModels(conn, entry)) }),
       addon: addons[0] ? pickRow(creatureTemplateAddon, addons[0]) : null,
       equipment: equipment.map((row) => pickRow(creatureEquipTemplate, row)),
       ...(await loadCreatureExtras(conn, entry)),
@@ -67,10 +68,12 @@ export class CreatureRepository {
     const rows = prepare(record, entry)
     const quests = prepareGiverQuests(CREATURE_QUEST_TABLES, record, entry)
     const extras = prepareCreatureExtras(record, entry)
+    const models = prepareCreatureModels(record.template)
     return this.db.transaction(async (conn) => {
       await lockRow(conn, sql('creature.lock_template'), [entry], `Creature ${entry}`)
       await conn.query(sql('creature.update_template'), [withoutKey(creatureTemplate, rows.template), entry])
       await writeChildren(conn, entry, rows)
+      await writeCreatureModels(conn, entry, models)
       await writeCreatureExtras(conn, entry, extras)
       await writeGiverQuests(conn, CREATURE_QUEST_TABLES, entry, quests, 'creatures')
       return (await this.load(entry, conn))!
@@ -105,6 +108,7 @@ export class CreatureRepository {
     }
     const rows = prepare(record, entry)
     const extras = prepareCreatureExtras(record, entry)
+    const models = prepareCreatureModels(record.template)
 
     return this.db.transaction(async (conn) => {
       await assertEntryFree(conn, sql('creature.name_of_entry'), [entry], entry)
@@ -114,6 +118,8 @@ export class CreatureRepository {
       await deleteGiverQuests(conn, CREATURE_QUEST_TABLES, entry, 'creatures')
       // Rows left at this entry (a creature deleted outside the app) are replaced, not merged.
       await deleteCreatureExtras(conn, entry)
+      await deleteCreatureModels(conn, entry)
+      await writeCreatureModels(conn, entry, models)
       await writeCreatureExtras(conn, entry, extras)
       return (await this.load(entry, conn))!
     })
@@ -131,6 +137,7 @@ export class CreatureRepository {
       }
       await deleteGiverQuests(conn, CREATURE_QUEST_TABLES, entry, 'creatures')
       await deleteCreatureExtras(conn, entry)
+      await deleteCreatureModels(conn, entry)
       await conn.query(sql('creature.delete_equipment'), [entry])
       await conn.query(sql('creature.delete_addon'), [entry])
       await conn.query(sql('creature.delete_template'), [entry])

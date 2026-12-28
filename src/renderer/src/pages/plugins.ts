@@ -3,6 +3,7 @@ import {
   faBug,
   faCircleCheck,
   faCircleXmark,
+  faDownload,
   faClipboardCheck,
   faFileCode,
   faFolderOpen,
@@ -11,13 +12,16 @@ import {
   faPuzzlePiece,
   faRotateRight,
   faStar,
+  faStore,
   faSpinner,
   faTable,
   faTriangleExclamation,
   faWindowRestore
 } from '@fortawesome/free-solid-svg-icons'
 import { openModal } from '../components/modal'
+import { askToUpdatePlugin, subscribersOnly } from '../components/plugin-store'
 import { pageHeader } from '../components/page-header'
+import { createTabs } from '../components/tabs'
 import { toast } from '../components/toast'
 import { errorMessage, h } from '../lib/dom'
 import { fa } from '../lib/icons'
@@ -27,11 +31,14 @@ import {
   pluginStates,
   reloadPlugin,
   setPluginEnabled,
+  SubscribersOnly,
   watchPlugins,
   type PluginState
 } from '../plugins/loader'
 import { EXTEND_TARGETS, type ExtendTarget, type PluginTemplate } from '@shared/plugins'
+import type { LibraryPlugin } from '@shared/plugin-store'
 import type { PageInstance } from '.'
+import { pluginLibrary } from './plugin-library'
 
 const STATUS_TEXT: Record<PluginState['status'], string> = {
   off: 'Off',
@@ -40,14 +47,28 @@ const STATUS_TEXT: Record<PluginState['status'], string> = {
   error: 'Failed'
 }
 
-type ButtonMaker = (icon: typeof faPlus, label: string, onClick: () => Promise<unknown>, kind?: string) => HTMLElement
+export type ButtonMaker = (
+  icon: typeof faPlus,
+  label: string,
+  onClick: () => Promise<unknown>,
+  kind?: string
+) => HTMLElement
+
+const TABS = [
+  { id: 'library', label: 'Library', icon: faStore },
+  { id: 'default', label: 'Default Plugins', icon: faStar },
+  { id: 'installed', label: 'Installed Plugins', icon: faPuzzlePiece }
+] as const
+type TabId = (typeof TABS)[number]['id']
+/** The tab that was open last. */
+const TAB_KEY = 'oathforge.pluginsTab'
 
 /**
- * The Plugins page: every plugin in the plugins folder, with its check (will it load, and what
- * it adds), turned on and off (with a warning the first times), reloaded, created.
+ * The Plugins page, in three tabs. Library: the website's plugins, to install. Default Plugins: the app's own tools (the
+ * core plugins). Installed Plugins: the plugins folder. The last two show each plugin with its check (will it load, and
+ * what it adds), turned on and off (with a warning the first times) and reloaded.
  */
 export function renderPlugins(root: HTMLElement): PageInstance {
-  const list = h('div', { class: 'plugin-list' })
   const status = h('span', { class: 'muted' })
 
   const button: ButtonMaker = (icon, label, onClick, kind = '') => {
@@ -65,23 +86,24 @@ export function renderPlugins(root: HTMLElement): PageInstance {
     return btn
   }
 
-  root.replaceChildren(
-    pageHeader(
-      faPuzzlePiece,
-      'Plugins',
-      status,
-      h('span', { class: 'spacer' }),
-      button(faBug, 'DevTools', () => window.api.plugins.devTools()),
-      button(faFolderOpen, 'Open Plugins Folder', () => window.api.plugins.openFolder()),
-      button(faArrowsRotate, 'Look for plugins', async () => {
-        await loadPlugins()
-        await checkAll()
-      }),
-      button(faPlus, 'New Plugin', async () => newPlugin(), 'primary')
-    ),
-    h(
-      'div',
-      { class: 'page-body plugins-page' },
+  const defaults = h('div', { class: 'plugin-list' })
+  const installed = h('div', { class: 'plugin-list' })
+  const library = pluginLibrary(
+    button,
+    async (id, name) => void (await turnOn(id, name)),
+    () => draw()
+  )
+  const panes: Record<TabId, HTMLElement[]> = {
+    library: [library.el],
+    default: [
+      h(
+        'p',
+        { class: 'muted plugins-intro' },
+        "The app's own tools. Turn one off and its page goes. Their query sets and settings are on the Settings page."
+      ),
+      defaults
+    ],
+    installed: [
       h(
         'p',
         { class: 'callout' },
@@ -90,75 +112,117 @@ export function renderPlugins(root: HTMLElement): PageInstance {
         'A plugin is a folder with a plugin.json and a script; "New Plugin" makes one to start from. ',
         'Saving a file of a plugin reloads it.'
       ),
-      list
-    )
+      installed
+    ]
+  }
+
+  const body = h('div', { class: 'page-body plugins-page' })
+  let open: TabId = 'library'
+  const tabs = createTabs([...TABS], (id) => show(id as TabId))
+  const show = (id: TabId): void => {
+    open = id
+    tabs.select(id)
+    localStorage.setItem(TAB_KEY, id)
+    body.replaceChildren(...panes[id])
+    body.scrollTo(0, 0)
+    draw()
+  }
+
+  root.replaceChildren(
+    pageHeader(
+      faPuzzlePiece,
+      'Plugins',
+      status,
+      h('span', { class: 'spacer' }),
+      button(faBug, 'DevTools', () => window.api.plugins.devTools()),
+      button(faFolderOpen, 'Open Plugins Folder', () => window.api.plugins.openFolder()),
+      button(faArrowsRotate, 'Refresh', async () => {
+        await loadPlugins()
+        await Promise.all([checkAll(), library.load(true)])
+      }),
+      button(faPlus, 'New Plugin', async () => newPlugin(() => show('installed')), 'primary')
+    ),
+    tabs.el,
+    body
   )
 
   const draw = (): void => {
     const all = pluginStates()
     const core = all.filter((s) => s.info.core)
-    const states = all.filter((s) => !s.info.core)
-    const running = all.filter((s) => s.status === 'active').length
-    status.textContent = all.length ? `${all.length} found, ${running} running` : ''
-    list.replaceChildren(
-      coreSection(core, button),
-      ...(states.length
-        ? states.map((s) => card(s, button))
-        : [
-            h(
-              'p',
-              { class: 'muted' },
-              'No plugins yet. Press "New Plugin" to make one, or put one in the plugins folder.'
-            )
-          ])
-    )
+    const own = all.filter((s) => !s.info.core)
+    const running = (states: PluginState[]): number => states.filter((s) => s.status === 'active').length
+    const updates = library.plugins().filter((p) => p.newer && !p.needsApp)
+    tabs.mark('installed', { dirty: updates.length > 0, error: own.some((s) => s.status === 'error') })
+    if (open === 'library') {
+      const count = library.plugins().length
+      status.textContent = count ? `${count} on the website` : ''
+      library.draw()
+    } else if (open === 'default') {
+      status.textContent = `${running(core)} of ${core.length} on`
+      defaults.replaceChildren(...core.map((s) => card(s, button)))
+    } else {
+      status.textContent = own.length ? `${own.length} installed, ${running(own)} running` : ''
+      installed.replaceChildren(
+        ...(own.length
+          ? own.map((s) => card(s, button, updateButton(updates.find((p) => p.id === s.info.id))))
+          : [
+              h(
+                'div',
+                { class: 'plugins-none' },
+                h('p', { class: 'muted' }, 'No plugins installed yet. Get one from the library, or make your own.'),
+                button(faStore, 'Open the Library', async () => show('library'))
+              )
+            ])
+      )
+    }
   }
+
+  const updateButton = (plugin?: LibraryPlugin): HTMLElement | null =>
+    plugin
+      ? button(
+          faDownload,
+          `Update to ${plugin.version}`,
+          async () => askToUpdatePlugin(plugin, () => void library.load()),
+          'primary'
+        )
+      : null
 
   const checkAll = async (): Promise<void> => {
     await Promise.all(pluginStates().map((s) => checkPlugin(s.info.id)))
   }
 
-  const stop = watchPlugins(draw)
-  draw()
+  // A plugin installed, updated or removed (also by hand, in the folder): the library compares again.
+  const versions = (): string =>
+    pluginStates()
+      .map((s) => `${s.info.id}:${s.info.manifest?.version}`)
+      .join()
+  let known = versions()
+  const stop = watchPlugins(() => {
+    if (known !== (known = versions())) void library.load()
+    draw()
+  })
+  show(TABS.find((t) => t.id === localStorage.getItem(TAB_KEY))?.id ?? 'library')
   void loadPlugins().then(checkAll)
+  void library.load()
   return { dispose: stop }
 }
 
-const CORE_OPEN_KEY = 'oathforge.corePluginsOpen'
-
-/** The core plugins (the app's own tools) in a section of their own that folds; each is a card like any plugin's. */
-function coreSection(states: PluginState[], button: ButtonMaker): HTMLElement {
-  let open = true
+/** Asks and turns a plugin on. False when it stays off; why is shown. */
+async function turnOn(id: string, name: string): Promise<boolean> {
   try {
-    open = localStorage.getItem(CORE_OPEN_KEY) !== 'closed'
-  } catch {
-    // No storage: open.
+    const refused = await window.api.plugins.refusal(id)
+    if (refused) throw new SubscribersOnly(refused)
+    if (!(await confirmEnable(name))) return false
+    await setPluginEnabled(id, true)
+    return true
+  } catch (err) {
+    if (err instanceof SubscribersOnly) void subscribersOnly(err.message)
+    else showProblems(name, errorMessage(err))
+    return false
   }
-  const running = states.filter((s) => s.status === 'active').length
-  const details = h(
-    'details',
-    { class: 'core-plugins' },
-    h(
-      'summary',
-      {},
-      fa(faStar, 'core-star'),
-      h('strong', {}, ' Core plugins'),
-      h('span', { class: 'muted' }, ` · ${running} of ${states.length} on · the app's own tools: turn one off and its page goes. Their query sets and settings are on the Settings page`)
-    ),
-    h('div', { class: 'plugin-list' }, ...states.map((s) => card(s, button)))
-  )
-  details.open = open
-  details.addEventListener('toggle', () => {
-    try {
-      localStorage.setItem(CORE_OPEN_KEY, details.open ? 'open' : 'closed')
-    } catch {
-      // Not remembered.
-    }
-  })
-  return details
 }
 
-function card(state: PluginState, button: ButtonMaker): HTMLElement {
+function card(state: PluginState, button: ButtonMaker, update: HTMLElement | null = null): HTMLElement {
   const { info } = state
   const m = info.manifest
   const id = info.id
@@ -170,11 +234,8 @@ function card(state: PluginState, button: ButtonMaker): HTMLElement {
     toggle.disabled = true
     void (async () => {
       try {
-        if (on && !info.core && !(await confirmEnable(m?.name ?? id))) {
-          toggle.checked = false
-          return
-        }
-        await setPluginEnabled(id, on)
+        if (on && !info.core) toggle.checked = await turnOn(id, m?.name ?? id)
+        else await setPluginEnabled(id, on)
       } catch (err) {
         toggle.checked = !on
         showProblems(m?.name ?? id, errorMessage(err))
@@ -201,9 +262,16 @@ function card(state: PluginState, button: ButtonMaker): HTMLElement {
       { class: 'panel-header' },
       info.core ? fa(faStar, 'core-star') : null,
       h('strong', {}, m?.name ?? id),
-      m ? h('span', { class: 'muted' }, `${info.core ? m.version : `v${m.version}`}${m.author ? ` · ${m.author}` : ''} · ${id}`) : null,
+      m
+        ? h(
+            'span',
+            { class: 'muted' },
+            `${info.core ? m.version : `v${m.version}`}${m.author ? ` · ${m.author}` : ''} · ${id}`
+          )
+        : null,
       h('span', { class: 'spacer' }),
       h('span', { class: `chip plugin-status ${state.status}` }, STATUS_TEXT[state.status]),
+      update,
       button(faClipboardCheck, 'Check', () => checkPlugin(id)),
       button(faRotateRight, 'Reload', () => reloadPlugin(id)),
       ...(info.core
@@ -331,7 +399,7 @@ const KINDS = [
 ] as const
 
 /** Asks for a name and a kind, and makes a plugin from that template (turned on). */
-function newPlugin(): void {
+function newPlugin(made: () => void): void {
   const name = h('input', { type: 'text', placeholder: 'My tool' })
   const target = h('select', {}, ...EXTEND_TARGETS.map((t) => h('option', { value: t.page }, t.title)))
   const targetRow = h('label', { class: 'new-plugin-target' }, 'The tool it adds to', target)
@@ -382,6 +450,7 @@ function newPlugin(): void {
           const template: PluginTemplate = kind === 'extend' ? { kind, page: target.value as ExtendTarget } : { kind }
           const id = await window.api.plugins.create(name.value, template)
           await loadPlugins()
+          made()
           if (!(await confirmEnable(name.value.trim()))) return
           await setPluginEnabled(id, true)
           void window.api.plugins.openFolder(id)

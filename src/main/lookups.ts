@@ -1,6 +1,7 @@
 import type { RowDataPacket } from 'mysql2/promise'
 import {
   LOOKUP_TITLES,
+  SIGNED_KINDS,
   type ItemCard,
   type LookupKind,
   type LookupResult,
@@ -13,6 +14,7 @@ import { escapeLike, withoutLimit } from './database/sql'
 import type { WorldDatabase } from './database/pool'
 import { ClientDataUnavailable, type ClientData, type NamedMap } from './dbc/client-data'
 import { sql } from './database/queries'
+import { columnsOf } from './database/schema-cache'
 import { plural } from '@shared/text'
 import { itemFacets } from '@shared/item/facets'
 import { GAMEOBJECT_TYPE_QUESTGIVER, NPC_FLAG_QUESTGIVER } from '@shared/quest/tables'
@@ -34,7 +36,16 @@ const NAMED_TABLES: Partial<
   pageText: { table: 'page_text', id: 'ID', name: 'Text' },
   // Text is empty when there is only a female version (Text1).
   broadcastText: { table: 'broadcast_text', id: 'ID', name: "COALESCE(NULLIF(Text, ''), Text1)" },
-  npcText: { table: 'npc_text', id: 'ID', name: "COALESCE(NULLIF(text0_0, ''), text0_1)" }
+  npcText: { table: 'npc_text', id: 'ID', name: "COALESCE(NULLIF(text0_0, ''), text0_1)" },
+  creatureImmunities: { table: 'creature_immunities', id: 'ID', name: 'Comment' }
+}
+
+/** The table a kind is named by. AzerothCore's broadcast_text has MaleText and FemaleText for Text and Text1. */
+function namedTable(kind: LookupKind): (typeof NAMED_TABLES)[LookupKind] {
+  const named = NAMED_TABLES[kind]
+  return kind === 'broadcastText' && columnsOf('broadcast_text')?.has('maletext')
+    ? { ...named!, name: "COALESCE(NULLIF(MaleText, ''), FemaleText)" }
+    : named
 }
 
 /** Kinds described by how many rows a world table has for the id. */
@@ -136,7 +147,8 @@ export class Lookups {
   }
 
   async resolve(kind: LookupKind, rawIds: (number | string)[]): Promise<ResolveResponse> {
-    const ids = [...new Set(rawIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))]
+    const signed = SIGNED_KINDS.has(kind)
+    const ids = [...new Set(rawIds.map(Number).filter((id) => Number.isInteger(id) && (signed ? id !== 0 : id > 0)))]
     const results: Record<string, Resolved> = {}
     if (ids.length === 0) return { results }
     for (const id of ids) results[id] = { label: null }
@@ -150,7 +162,7 @@ export class Lookups {
         }
         return { results }
       }
-      const named = NAMED_TABLES[kind]
+      const named = namedTable(kind)
       const counted = COUNTED_TABLES[kind]
       if (kind === 'display') return await this.resolveCreatureDisplays(ids)
       if (kind === 'gossipMenu') await this.resolveGossipMenus(ids, results)
@@ -185,10 +197,10 @@ export class Lookups {
     const q = rawQuery.trim()
     if (kind === 'itemSet') return searchMap(await this.itemSetMap(), q)
     if (kind === 'extendedCost') return searchMap(await this.extendedCostMap(), q)
-    const isNumber = /^\d+$/.test(q)
+    const isNumber = (SIGNED_KINDS.has(kind) ? /^-?\d+$/ : /^\d+$/).test(q)
     const like = `%${escapeLike(q)}%`
 
-    const named = NAMED_TABLES[kind]
+    const named = namedTable(kind)
     if (named) {
       const detail = (named.detail ? `, ${named.detail} AS detail` : '') + (named.extra ? `, ${named.extra}` : '')
       const rows = await this.query(

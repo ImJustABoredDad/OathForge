@@ -1,4 +1,4 @@
-import { lootTemplate, type LootTableId } from '@shared/loot/tables'
+import { lootKeyOf, lootRowKey, lootTemplate, type LootTableId } from '@shared/loot/tables'
 import { asNumber, validateRow, type Row } from '@shared/schema'
 import type { EditorIssue } from '../record/record-editor'
 
@@ -33,7 +33,8 @@ export function findLootIssues(
 
   if (record.rows.length === 0 && !allowEmpty) add('error', 'No rows yet. Add at least one row, then Save.')
 
-  const items = new Map<number, number>()
+  const items = new Map<string, number>()
+  const unique = lootRowKey(table).join(' + ')
   record.rows.forEach((row, i) => {
     const n = i + 1
     for (const [column, message] of Object.entries(validateRow(lootTemplate, { ...row, Entry: record.entry || 1 })))
@@ -42,14 +43,15 @@ export function findLootIssues(
     const item = asNumber(row.Item)
     const reference = asNumber(row.Reference)
     const chance = asNumber(row.Chance)
-    if (items.has(item))
+    const key = lootKeyOf(table, row)
+    if (items.has(key))
       add(
         'error',
-        `Row ${n}: Item ${item} is already used in row ${items.get(item)! + 1}; Item must be unique.`,
+        `Row ${n}: Item ${item} is already used in row ${items.get(key)! + 1}; ${unique} must be unique.`,
         i,
         'Item'
       )
-    items.set(item, i)
+    items.set(key, i)
 
     if (asNumber(row.MinCount) === 0)
       add('error', `Row ${n}: Min must be at least 1 (the server skips the row).`, i, 'MinCount')

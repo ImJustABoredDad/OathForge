@@ -37,6 +37,10 @@
   --recess: #1e2126;
   --error-line: #5e2a30;
   --warn-line: #5a4a26;
+  /* Writing over a picture that is dark in both themes (Your Account). */
+  --banner-text: #faf5ec;
+  --banner-shade: #09090bcc;
+  --banner-solid: #121216;
   --quality-1: #f0f0f0;
   --level-orange: #ff9a3c;
   --level-yellow: #e8d44d;

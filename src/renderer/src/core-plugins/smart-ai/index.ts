@@ -4,7 +4,9 @@ import type { PageDef } from '../../pages'
 import { createPluginApi } from '../../plugins/api'
 import { h } from '../../lib/dom'
 import { navigate } from '../../lib/navigation'
+import { currentVersion } from '../../plugins/versions'
 import { createSmartAiEditor } from './editor.js'
+import { useServer } from './smart-meta.js'
 
 const id = 'smart-ai'
 const pageId = 'smart-ai.scripts'
@@ -43,6 +45,8 @@ export function activateSmartAi(): Dispose {
     for (const remove of disposers.reverse()) remove()
   }
   try {
+    // Changing the game version reloads the window, so one look is enough.
+    useServer(currentVersion())
     renderEditor = createSmartAiEditor(api)
     // The map editor's selection panel: open the selected spawn's script, or start one.
     api.ui.addToSlot('map.selection', (root, selection) => {

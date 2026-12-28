@@ -280,17 +280,99 @@
   display: none;
 }
 
-/* Core plugins: the app's own tools, in a section that folds. */
-.core-plugins {
-  margin-bottom: 12px;
+.plugins-intro {
+  margin: 0;
 }
-.core-plugins > summary {
-  cursor: pointer;
-  padding: 6px 0;
+
+.plugins-none {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
 }
-.core-plugins .plugin-list {
-  margin-top: 6px;
+
+.plugins-none > p {
+  margin: 0;
 }
+
+/* The Library tab: the website's plugins, by category. */
+.plugin-library,
+.library-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.library-filter {
+  display: flex;
+  gap: 8px;
+}
+
+.library-filter > input {
+  max-width: 360px;
+}
+
+.library-filter > select {
+  width: 170px;
+}
+
+.library-groups h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.library-groups h2 > .muted {
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.library-groups p {
+  margin: 0;
+}
+
+.library-problem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--gap);
+}
+
+.library-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+
+.library-card > header,
+.library-card > footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control-h);
+}
+
+.library-card > header > strong {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.library-card > footer {
+  flex-wrap: wrap;
+  margin-top: auto;
+}
+
+/* The star of the app's own tools. */
 .core-star {
   color: var(--accent-text);
 }

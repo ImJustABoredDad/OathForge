@@ -191,6 +191,7 @@ WHERE v.ExtendedCost = ? ORDER BY v.entry, v.slot, v.item`,
     'SELECT entry, name, modelid1, modelid2, modelid3, modelid4 FROM creature_template {where} ORDER BY entry {order} LIMIT ? OFFSET ?',
   'map.delete_pool_member': 'DELETE FROM pool_members WHERE type = ? AND spawnId = ?',
   'map.delete_spawn_group_member': 'DELETE FROM spawn_group_spawns WHERE spawnType = ? AND spawnId = ?',
+  'map.delete_typed_spawn_link': 'DELETE FROM `{link}` WHERE spawnType = ? AND spawnId = ?',
   'map.delete_spawn_smart_scripts': 'DELETE FROM smart_scripts WHERE source_type = ? AND entryorguid = ?',
   'map.delete_linked_respawn':
     'DELETE FROM linked_respawn WHERE (guid = ? AND linkType IN (?)) OR (linkedGuid = ? AND linkType IN (?))',
@@ -200,6 +201,7 @@ WHERE v.ExtendedCost = ? ORDER BY v.entry, v.slot, v.item`,
   'map.count_pool_members': 'SELECT COUNT(*) AS n FROM pool_members WHERE type = ? AND spawnId IN (?)',
   'map.count_spawn_group_members':
     'SELECT COUNT(*) AS n FROM spawn_group_spawns WHERE spawnType = ? AND spawnId IN (?)',
+  'map.count_typed_spawn_link': 'SELECT COUNT(*) AS n FROM `{link}` WHERE spawnType = ? AND spawnId IN (?)',
   'map.count_spawn_smart_scripts':
     'SELECT COUNT(*) AS n FROM smart_scripts WHERE source_type = ? AND entryorguid IN (?)',
   'map.count_linked_respawns':
@@ -388,6 +390,7 @@ WHERE v.ExtendedCost = ? ORDER BY v.entry, v.slot, v.item`,
   'schema.lock_id': 'SELECT ?? FROM ?? WHERE ?? = ? FOR UPDATE',
   'schema.change_id': 'UPDATE ?? SET ?? = ? WHERE ?? = ?',
   'schema.change_script_owner': 'UPDATE smart_scripts SET entryorguid = ? WHERE source_type = ? AND entryorguid = ?',
+  'schema.change_spawn_entry': 'UPDATE ?? SET entry = ? WHERE spawnType = ? AND entry = ?',
   'schema.change_loot_item': 'UPDATE ?? SET Item = ? WHERE Item = ? AND Reference = 0',
   'schema.columns': 'SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()',
   'table.delete_row': 'DELETE FROM ?? WHERE ?? = ?',

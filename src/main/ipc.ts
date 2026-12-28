@@ -42,9 +42,14 @@ import type { SettingsStore } from './settings/store'
 import type { CoreBackends } from './core-backends'
 import type { VersionService } from './versions'
 import type { PluginHost } from './plugins/host'
+import type { PluginStore } from './plugins/store'
 import type { QueryCatalog } from './database/queries'
+import type { UpdateService } from './updates/service'
+import type { AccountService } from './account/service'
 import type { PluginQueryRequest, PluginTemplate, PluginWindowRequest } from '@shared/plugins'
 import { errorText } from '@shared/text'
+import type { LogEntry } from '@shared/logs'
+import { logFromWindow, openLogs } from './logs'
 import { CORE_QUERY_PREFIXES } from '@shared/core-plugins'
 
 export interface Services {
@@ -73,6 +78,9 @@ export interface Services {
   serverData: ServerData
   mapObjects: MapObjectRepository
   plugins: PluginHost
+  pluginStore: PluginStore
+  updates: UpdateService
+  account: AccountService
   queries: QueryCatalog
 }
 
@@ -110,6 +118,9 @@ export function registerIpc({
   world,
   serverData,
   plugins,
+  pluginStore,
+  updates,
+  account,
   queries
 }: Services): void {
   ipcMain.handle(IpcChannel.settingsGet, () => settings.get())
@@ -341,7 +352,11 @@ export function registerIpc({
   ipcMain.handle(IpcChannel.dbcItemSync, (_e, options: ItemSyncOptions) => dbcDatabase.syncItems(options))
 
   ipcMain.handle(IpcChannel.pluginList, () => plugins.list())
-  ipcMain.handle(IpcChannel.pluginSetEnabled, (_e, id: string, on: boolean) => plugins.setEnabled(id, on))
+  ipcMain.handle(IpcChannel.pluginSetEnabled, async (_e, id: string, on: boolean) => {
+    const refused = on ? await pluginStore.refusal(id) : null
+    if (refused) throw new Error(refused)
+    await plugins.setEnabled(id, on)
+  })
   ipcMain.handle(IpcChannel.pluginOpenFolder, async (_e, id?: string) => {
     const error = await plugins.openFolder(id)
     if (error) throw new Error(error)
@@ -358,10 +373,9 @@ export function registerIpc({
   })
   ipcMain.handle(IpcChannel.pluginCheck, (_e, id: string) => plugins.check(id))
   ipcMain.handle(IpcChannel.pluginQuery, (_e, request: PluginQueryRequest) => plugins.query(request))
-  ipcMain.handle(IpcChannel.pluginQuerySets, () => [...queries.coreGroups(), ...plugins.listQuerySets()])
-  ipcMain.handle(IpcChannel.pluginCopyQuerySet, (_e, id: string) =>
-    id in CORE_QUERY_PREFIXES || id === 'app' ? queries.copyForCore(id) : plugins.copyQuerySet(id)
-  )
+  ipcMain.handle(IpcChannel.pluginQuerySets, () => plugins.listQuerySets())
+  ipcMain.handle(IpcChannel.pluginCoreQueryProblem, () => queries.coreProblem())
+  ipcMain.handle(IpcChannel.pluginCopyQuerySet, (_e, id: string) => plugins.copyQuerySet(id))
   ipcMain.handle(IpcChannel.pluginQueryFolder, (_e, id: string) =>
     id in CORE_QUERY_PREFIXES || id === 'app' ? openQueriesFolder(queries.folder) : plugins.openQueryFolder(id)
   )
@@ -373,11 +387,20 @@ export function registerIpc({
   ipcMain.handle(IpcChannel.pluginNodeCall, (_e, id: string, name: string, args: unknown[]) =>
     plugins.nodeCall(id, name, args)
   )
+  ipcMain.handle(IpcChannel.pluginLibrary, (_e, fresh?: boolean) => pluginStore.library(fresh === true))
+  ipcMain.handle(IpcChannel.pluginInstall, (_e, id: string) => pluginStore.install(id))
+  ipcMain.handle(IpcChannel.pluginOffers, (_e, fresh?: boolean) => pluginStore.offers(fresh === true))
+  ipcMain.handle(IpcChannel.pluginUpdate, (_e, id: string) => pluginStore.update(id))
+  ipcMain.handle(IpcChannel.pluginRefusal, (_e, id: string) => pluginStore.refusal(id))
+  ipcMain.handle(IpcChannel.pluginLapsed, () => pluginStore.lapsed())
   ipcMain.handle(IpcChannel.pluginDevTools, (e) => e.sender.openDevTools({ mode: 'detach' }))
 
   // The Record button: writes go to every window as they're recorded.
   // Sessions go to <Exports>\Sessions (see exports.ts).
   const sessionsFolder = (): string => exportFolders(settings).sessions
+  ipcMain.handle(IpcChannel.logWrite, (_e, entry: LogEntry) => logFromWindow(entry))
+  ipcMain.handle(IpcChannel.logOpen, () => openLogs('file'))
+  ipcMain.handle(IpcChannel.logOpenFolder, () => openLogs('folder'))
   ipcMain.handle(IpcChannel.exportFolders, () => exportFolders(settings))
   recorder.onChange((state) => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IpcChannel.recordingChanged, state)
@@ -391,6 +414,27 @@ export function registerIpc({
     const error = await shell.openPath(folder)
     if (error) throw new Error(error)
   })
+
+  ipcMain.handle(IpcChannel.accountGet, () => account.get())
+  ipcMain.handle(IpcChannel.accountRefresh, () => account.refresh())
+  ipcMain.handle(IpcChannel.accountLogin, (_e, email: string, password: string) => account.login(email, password))
+  ipcMain.handle(IpcChannel.accountSignup, (_e, name: string, email: string, password: string) =>
+    account.signup(name, email, password)
+  )
+  ipcMain.handle(IpcChannel.accountLogout, (_e, everywhere?: boolean) => account.logout(everywhere === true))
+
+  ipcMain.handle(IpcChannel.updateCheck, () => updates.check())
+  ipcMain.handle(IpcChannel.updateInstall, (e) => {
+    let sent = 0
+    return updates.install((progress) => {
+      // A download reports thousands of times; the bar needs a few a second.
+      if (e.sender.isDestroyed() || (progress.phase === 'download' && Date.now() - sent < 100)) return
+      sent = Date.now()
+      e.sender.send(IpcChannel.updateProgress, progress)
+    })
+  })
+  ipcMain.handle(IpcChannel.updateCancel, () => updates.cancel())
+  ipcMain.handle(IpcChannel.updateFinished, () => updates.finished())
 
   ipcMain.handle(IpcChannel.queryList, () => queries.list())
   ipcMain.handle(IpcChannel.queryOpenFolder, () => openQueriesFolder(queries.folder))

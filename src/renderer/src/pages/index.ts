@@ -19,7 +19,7 @@ export interface PageDef {
   icon: IconDefinition
   /** Fills the content area. Called every time the page is opened; `args` says what to open in it. */
   render: (root: HTMLElement, args?: PageArgs) => PageInstance | void | Promise<PageInstance | void>
-  /** The sidebar heading it's listed under (none: on its own at the top). */
+  /** The sidebar group it's listed in (none: always shown, at the top). */
   group?: PageGroup
   /** Pinned to the bottom of the sidebar. */
   bottom?: boolean
@@ -35,7 +35,7 @@ export interface PageDef {
 }
 
 /**
- * Sidebar headings, in order: Tools (the Editor, and pages that build or find things across tables
+ * Sidebar groups, in order (icons over the list, one shown at a time): Tools (the Editor, and pages that build or find things across tables
  * and files rather than editing one table), the client's files, the world database's editors, then
  * the pages of plugins. Client also holds the editors of the DBC tables (Spells, Skills, Titles).
  */

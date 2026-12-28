@@ -1,9 +1,12 @@
 import type { Dispose } from '@shared/plugin-api'
+import { applyBuiltInVersion } from '@shared/schema-overrides'
+import { BUILT_IN_VERSIONS } from '@shared/versions'
 import { pluginStates } from './loader'
 
 /**
- * The game version the app is set up for (settings.gameVersion.selected: a game version plugin's id, '' for the built-in
- * TrinityCore 3.3.5). A plugin runs what makes up its version (table definitions, value lists, providers) with
+ * The game version the app is set up for (settings.gameVersion.selected: '' for the built-in TrinityCore 3.3.5,
+ * 'azerothcore' for the built-in AzerothCore, else a game version plugin's id). A built-in one's table definitions and value lists
+ * (shared/versions.ts) are put in place here. A plugin runs what makes up its version (table definitions, value lists, providers) with
  * core.versions.whenSelected: it starts when the version is picked and is undone when another is.
  */
 
@@ -14,6 +17,7 @@ interface Hook {
 }
 
 let selected = ''
+let undoBuiltIn: Dispose = () => {}
 const hooks = new Set<Hook>()
 const listeners = new Set<(id: string) => void>()
 
@@ -41,6 +45,8 @@ function stop(hook: Hook): void {
 export function setVersion(id: string): void {
   if (id === selected) return
   for (const hook of hooks) if (hook.version === selected) stop(hook)
+  undoBuiltIn()
+  undoBuiltIn = applyBuiltInVersion(id)
   selected = id
   for (const hook of hooks) if (hook.version === selected) start(hook)
   listeners.forEach((fn) => fn(selected))
@@ -65,15 +71,18 @@ export function onVersionChange(fn: (id: string) => void): Dispose {
 export interface VersionInfo {
   id: string
   name: string
-  /** The plugin that makes it. */
+  /** The plugin that makes it ('' for a version built into the app). */
   plugin: string
 }
 
-/** The game version plugins that are on. */
+/** The versions to choose from: the built-in ones (TrinityCore first), then the game version plugins that are on. */
 export function versionList(): VersionInfo[] {
-  return pluginStates().flatMap((s) =>
-    s.info.enabled && s.info.manifest?.gameVersion
-      ? [{ id: s.info.manifest.gameVersion.id, name: s.info.manifest.gameVersion.name, plugin: s.info.id }]
-      : []
-  )
+  return [
+    ...BUILT_IN_VERSIONS.map((v) => ({ id: v.id, name: v.name, plugin: '' })),
+    ...pluginStates().flatMap((s) =>
+      s.info.enabled && s.info.manifest?.gameVersion
+        ? [{ id: s.info.manifest.gameVersion.id, name: s.info.manifest.gameVersion.name, plugin: s.info.id }]
+        : []
+    )
+  ]
 }

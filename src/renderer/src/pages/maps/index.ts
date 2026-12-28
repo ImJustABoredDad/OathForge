@@ -382,7 +382,7 @@ export async function renderMaps(root: HTMLElement, args?: PageArgs): Promise<Pa
       h(
         'div',
         { class: 'maps-detail' },
-        info.wmo ? thumb : tileOverview(info.tiles),
+        info.wmo ? thumb : tileOverview(info.tiles, (x, y) => navigate('map', { map: info.id, tile: [x, y] })),
         h('dl', { class: 'maps-facts' }, ...facts.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))
       )
     )

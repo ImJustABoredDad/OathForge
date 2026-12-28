@@ -3,14 +3,9 @@ import { itemTemplate } from './tables'
 
 const slots = Array.from({ length: 10 }, (_, i) => i + 1)
 const editable = new Set([...slots.map((i) => 'stat_value' + i), 'dmg_min1', 'dmg_max1'])
-export const modifierColumns = [
-  'entry',
-  'name',
-  'Quality',
-  'StatsCount',
-  ...slots.map((i) => 'stat_type' + i),
-  ...editable
-]
+const columns = ['entry', 'name', 'Quality', 'StatsCount', ...slots.map((i) => 'stat_type' + i), ...editable]
+/** The columns read for a change; the ones this game version's items don't have (StatsCount) are left out. */
+export const modifierColumns = (): string[] => columns.filter((c) => itemTemplate.fields.some((f) => f.column === c))
 export interface ItemPatch {
   before: Row
   changes: Record<string, number>

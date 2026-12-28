@@ -1,7 +1,14 @@
-// What the generated data (smart-data.js) can't say: what a parameter holds (a spell, a creature, a
+// What the generated data (smart-data.js for TrinityCore, smart-data-ac.js for AzerothCore) can't say: what a parameter holds (a spell, a creature, a
 // flag set…), its value list, and how to phrase an event, action or target in a sentence.
-// Value lists are from the TrinityCore source (enum names in the comments).
-import { SMART } from './smart-data.js'
+// Value lists are from the servers' sources. useServer() picks whose SmartAI the lookups below answer for; the two
+// share most ids but not all: AzerothCore's own (escorts, waypoints, formations…) are in the AC_ lists.
+import { SMART as TRINITYCORE_SMART } from './smart-data.js'
+import { SMART as AZEROTHCORE_SMART } from './smart-data-ac.js'
+
+/** The generated data of the server in use. */
+export let SMART = TRINITYCORE_SMART
+let azerothCore = false
+export const isAzerothCore = () => azerothCore
 
 /** Lookup kinds of the app (core.lookups) that a parameter can hold. */
 const KIND_BY_FIELD = {
@@ -47,6 +54,33 @@ const KIND_OVERRIDES = {
   'action.CROSS_CAST.targetParam2': null,
   'action.CROSS_CAST.targetParam3': null
 }
+/** The same for AzerothCore's own fields. An escort's path is in the `waypoints` table, not in waypoint_data. */
+const AC_KIND_OVERRIDES = {
+  'event.NEAR_UNIT.entry': null,
+  'event.ESCORT_START.pathID': null,
+  'event.ESCORT_REACHED.pathID': null,
+  'event.ESCORT_PAUSED.pathID': null,
+  'event.ESCORT_RESUMED.pathID': null,
+  'event.ESCORT_STOPPED.pathID': null,
+  'event.ESCORT_ENDED.pathID': null,
+  'event.WAYPOINT_REACHED.pathId': 'waypointPath',
+  'event.WAYPOINT_ENDED.pathId': 'waypointPath',
+  'action.ESCORT_START.pathID': null,
+  'action.WAYPOINT_START.pathId': 'waypointPath',
+  'action.WAYPOINT_DATA_RANDOM.pathId1': 'waypointPath',
+  'action.WAYPOINT_DATA_RANDOM.pathId2': 'waypointPath',
+  'action.START_CLOSEST_WAYPOINT.pathId1': 'waypointPath',
+  'action.START_CLOSEST_WAYPOINT.pathId2': 'waypointPath',
+  'action.CONE_SUMMON.summonEntry': 'creature',
+  'action.VORTEX_SUMMON.summonEntry': 'creature',
+  'action.SUMMON_RADIAL.summonEntry': 'creature',
+  'target.SUMMONED_CREATURES.entry': 'creature',
+  'target.FORMATION.entry': 'creature',
+  'target.HOSTILE_SECOND_AGGRO.aura': 'spell',
+  'target.HOSTILE_LAST_AGGRO.aura': 'spell',
+  'target.HOSTILE_RANDOM.aura': 'spell',
+  'target.HOSTILE_RANDOM_NOT_TOP.aura': 'spell'
+}
 
 // ── Value lists: [value, label] ──────────────────────────────────────────
 
@@ -77,15 +111,25 @@ const GO_ACTIONS = [
   [11, 'Toggle open'], [12, 'Destroy'], [13, 'Rebuild']
 ]
 
-export const CAST_FLAGS = [
+const CAST_FLAGS = [
   [0x01, 'Interrupt previous cast'], [0x02, 'Triggered (no cost, no cast time)'],
   [0x20, 'Only if the target lacks the aura'], [0x40, 'Stop combat movement if cast succeeds']
 ]
-export const EVENT_FLAGS = [
+const AC_CAST_FLAGS = [
+  ...CAST_FLAGS, [0x80, 'Only with more than one enemy'], [0x100, 'Only if the target uses mana'],
+  [0x200, 'Allow combat movement when out of line of sight'], [0x400, "Main spell (its range is the creature's chase distance)"]
+]
+const TC_EVENT_FLAGS = [
   [0x001, 'Not repeatable'], [0x080, 'Debug only'], [0x100, "Don't reset"], [0x200, 'While charmed']
 ]
-export const SUMMON_FLAGS = [[1, 'Personal spawn'], [2, 'Prefer unit']]
-export const SPAWN_FLAGS = [[1, 'Ignore respawn'], [2, 'Force spawn'], [4, "Don't save respawn"]]
+const AC_EVENT_FLAGS = [
+  [0x001, 'Not repeatable'], [0x002, 'Difficulty 0 (normal / 10 player)'], [0x004, 'Difficulty 1 (heroic / 25 player)'],
+  [0x008, 'Difficulty 2 (10 player heroic)'], [0x010, 'Difficulty 3 (25 player heroic)'],
+  [0x080, 'Debug only'], [0x100, "Don't reset"], [0x200, 'While charmed']
+]
+export let EVENT_FLAGS = TC_EVENT_FLAGS
+const SUMMON_FLAGS = [[1, 'Personal spawn'], [2, 'Prefer unit']]
+const SPAWN_FLAGS = [[1, 'Ignore respawn'], [2, 'Force spawn'], [4, "Don't save respawn"]]
 export const PHASES = Array.from({ length: 12 }, (_, i) => [1 << i, 'Phase ' + (i + 1)])
 export const ALL_PHASES = 4095
 export const ALL_EVENT_FLAGS = 0x3ff
@@ -125,12 +169,84 @@ const ENUMS = {
   'action.ADD_NPC_FLAG.flag': { npcFlags: true },
   'action.REMOVE_NPC_FLAG.flag': { npcFlags: true }
 }
+const FORCED_MOVEMENT = [[0, "The path's own"], [1, 'Walk'], [2, 'Run'], [3, 'Fly']]
+const PATH_SOURCES = [[0, 'waypoint_data'], [1, 'waypoints (escort paths)']]
+const LIVING_STATES = [[0, 'Alive or dead'], [1, 'Alive'], [2, 'Dead']]
+const UNIT_KINDS = [[0, 'Creature'], [1, 'Game object']]
+const STORED_KINDS = [[1, 'Creature'], [2, 'Game object']]
+const FLAG_FIELDS = [[0, 'Unit flags'], [1, 'Unit flags 2']]
+const MUSIC_TO = [[0, 'The targets'], [1, 'Players in the zone'], [2, 'Players in the area']]
+const IMMUNITIES = [
+  [0, 'Spell effect'], [1, 'Aura type'], [2, 'School'], [3, 'Damage school'], [4, 'Dispel type'], [5, 'Mechanic'],
+  [6, 'Spell id'], [7, 'Everything but a spell id']
+]
+/** What AzerothCore has more or otherwise. */
+const AC_ENUMS = {
+  'action.CAST.castFlags': { options: AC_CAST_FLAGS, flags: true },
+  'action.SELF_CAST.castFlags': { options: AC_CAST_FLAGS, flags: true },
+  'action.INVOKER_CAST.castFlags': { options: AC_CAST_FLAGS, flags: true },
+  'action.CROSS_CAST.flags': { options: AC_CAST_FLAGS, flags: true },
+  'action.CUSTOM_CAST.flags': { options: AC_CAST_FLAGS, flags: true },
+  'action.SUMMON_GO.summonType': { options: [[0, 'Timed, or when the summoner dies'], [1, 'Timed']] },
+  'action.FOLLOW.aliveState': { options: LIVING_STATES },
+  'action.ESCORT_START.forcedMovement': { options: FORCED_MOVEMENT },
+  'action.ESCORT_START.reactState': { options: REACT_STATES },
+  'action.START_CLOSEST_WAYPOINT.forcedMovement': { options: FORCED_MOVEMENT },
+  'action.START_CLOSEST_WAYPOINT.pathSource': { options: PATH_SOURCES },
+  'action.WAYPOINT_START.pathSource': { options: PATH_SOURCES },
+  'action.SET_UNIT_FLAG.type': { options: FLAG_FIELDS },
+  'action.REMOVE_UNIT_FLAG.type': { options: FLAG_FIELDS },
+  'action.MUSIC.type': { options: MUSIC_TO },
+  'action.RANDOM_MUSIC.type': { options: MUSIC_TO },
+  'action.ADD_IMMUNITY.type': { options: IMMUNITIES },
+  'action.REMOVE_IMMUNITY.type': { options: IMMUNITIES },
+  'action.SCRIPTED_SPAWN.state': { options: [[0, 'Stop respawning'], [1, 'Respawn once'], [2, 'Respawn']] },
+  'action.SET_ORIENTATION_TARGET.type': {
+    options: [[0, 'Its home orientation'], [1, "The target's orientation field"], [2, 'This unit'], [3, 'The target given below']]
+  },
+  'action.SET_ORIENTATION_TARGET.targetType': { targets: true },
+  'action.SET_ANIM_TIER.animTier': { options: [[0, 'Ground'], [1, 'Swim'], [2, 'Hover'], [3, 'Fly'], [4, 'Submerged']] },
+  'action.INSTALL_AI_TEMPLATE.id': {
+    options: [[0, 'Basic'], [1, 'Caster'], [2, 'Turret'], [3, 'Passive'], [4, 'Caged (game object part)'], [5, 'Caged (NPC part)']]
+  },
+  'action.FOLLOW_GROUP.followState': { options: [[0, 'Stop following'], [1, 'Follow']] },
+  'action.FOLLOW_GROUP.followType': {
+    options: [
+      [0, 'None'], [1, 'Circle'], [2, 'Half circle behind'], [3, 'Half circle in front'], [4, 'Line'], [5, 'Column'],
+      [6, 'Angular (like geese)'], [7, 'Single file']
+    ]
+  },
+  'event.GO_STATE_CHANGED.state': { options: GO_STATES },
+  'event.NEAR_UNIT.type': { options: UNIT_KINDS },
+  'event.NEAR_UNIT_NEGATION.type': { options: UNIT_KINDS },
+  'event.CHARMED.onRemove': { options: [[0, 'On apply'], [1, 'On remove']] },
+  'target.CREATURE_RANGE.livingState': { options: LIVING_STATES },
+  'target.CREATURE_DISTANCE.livingState': { options: LIVING_STATES },
+  'target.SUMMONED_CREATURES.livingState': { options: LIVING_STATES },
+  'target.ROLE_SELECTION.roleMask': { options: [[1, 'Tanks'], [2, 'Healers'], [4, 'Damage dealers']], flags: true },
+  'target.INSTANCE_STORAGE.type': { options: STORED_KINDS },
+  'target.SHARED_OWNER_ENTITIES.type': { options: STORED_KINDS },
+  'target.FORMATION.type': { options: [[0, 'Members'], [1, 'Leader'], [2, 'All']] }
+}
+
+/** Names of AzerothCore fields the struct member says wrong (min / max are the first timer where a range follows). */
+const FIRST_TIMER = { min: 'Initial min', max: 'Initial max' }
+const AC_FIELD_LABELS = {
+  RANGE: FIRST_TIMER,
+  IS_BEHIND_TARGET: FIRST_TIMER,
+  AREA_CASTING: FIRST_TIMER,
+  AREA_RANGE: FIRST_TIMER,
+  IS_IN_MELEE_RANGE: FIRST_TIMER,
+  FRIENDLY_HEALTH_PCT: FIRST_TIMER,
+  DAMAGED: { rangeMin: 'Health below % (once)' }
+}
 
 /** Parameters that may be 0 where the server accepts "none / any" (everything else of a lookup kind must exist). */
 const ZERO_OK_ACTION = new Set([
   'REMOVEAURASFROMSPELL.spell', 'WP_START.quest', 'WP_STOP.quest', 'FOLLOW.entry', 'MORPH_TO_ENTRY_OR_MODEL.creature',
   'MOUNT_TO_ENTRY_OR_MODEL.creature', 'SET_FACTION.factionID', 'INTERRUPT_SPELL.spell_id', 'RANDOM_EMOTE.emotes',
-  'PLAY_EMOTE.emote', 'SET_EMOTE_STATE.emote', 'SEND_GOSSIP_MENU.gossipNpcTextId'
+  'PLAY_EMOTE.emote', 'SET_EMOTE_STATE.emote', 'SEND_GOSSIP_MENU.gossipNpcTextId',
+  'ESCORT_START.quest', 'ESCORT_STOP.quest'
 ])
 /** Events whose spell must be given (the others treat 0 as "any"). */
 const SPELL_REQUIRED_EVENTS = new Set([
@@ -163,14 +279,26 @@ export const LOADED_SCRIPT_TYPES = [0, 1, 2, 9]
 // ── Lookups of the generated data ────────────────────────────────────────
 
 const index = (list) => new Map(list.map((x) => [x.id, x]))
-const EVENTS = index(SMART.events)
-const ACTIONS = index(SMART.actions)
-const TARGETS = index(SMART.targets)
-export const section = { event: EVENTS, action: ACTIONS, target: TARGETS }
-export const eventInfo = (id) => EVENTS.get(Number(id))
-export const actionInfo = (id) => ACTIONS.get(Number(id))
-export const targetInfo = (id) => TARGETS.get(Number(id))
-export const targetOptions = SMART.targets.filter((t) => !t.status).map((t) => [t.id, label(t.key)])
+const section = {}
+export let targetOptions = []
+export const eventInfo = (id) => section.event.get(Number(id))
+export const actionInfo = (id) => section.action.get(Number(id))
+export const targetInfo = (id) => section.target.get(Number(id))
+
+/** Answer for this game version's SmartAI: 'azerothcore', or anything else for TrinityCore. */
+export function useServer(version) {
+  azerothCore = version === 'azerothcore'
+  SMART = azerothCore ? AZEROTHCORE_SMART : TRINITYCORE_SMART
+  EVENT_FLAGS = azerothCore ? AC_EVENT_FLAGS : TC_EVENT_FLAGS
+  section.event = index(SMART.events)
+  section.action = index(SMART.actions)
+  section.target = index(SMART.targets)
+  targetOptions = SMART.targets.filter((t) => !t.status).map((t) => [t.id, label(t.key)])
+}
+useServer('')
+
+/** An entry of the shared table, or AzerothCore's own where it has one. */
+const pick = (shared, own, key) => (azerothCore && key in own ? own[key] : shared[key])
 
 /** The app's NPC flag list (core.schema.enums.creature.NPC_FLAGS), for the NPC flag actions. */
 export function setNpcFlagOptions(options) {
@@ -217,13 +345,16 @@ export function paramsOf(which, item) {
   return item.params.map((p, i) => {
     const full = `${which}.${item.key}.${p.name}`
     const base = p.name.replace(/\d+$/, '')
-    let kind = full in KIND_OVERRIDES ? KIND_OVERRIDES[full] : (KIND_BY_FIELD[p.name] ?? KIND_BY_FIELD[base] ?? null)
-    const list = ENUMS[full] ?? null
+    const own = pick(KIND_OVERRIDES, AC_KIND_OVERRIDES, full)
+    let kind = own !== undefined ? own : (KIND_BY_FIELD[p.name] ?? KIND_BY_FIELD[base] ?? null)
+    let list = pick(ENUMS, AC_ENUMS, full) ?? null
     if (list) {
       kind = null
-      if (list.targets && !list.options) list.options = targetOptions
+      if (list.targets) list = { ...list, options: targetOptions }
     }
-    const spellRequired = which === 'event' ? SPELL_REQUIRED_EVENTS.has(item.key) : true
+    const ownLabel = azerothCore && which === 'event' ? AC_FIELD_LABELS[item.key]?.[p.name] : undefined
+    const spellRequired =
+      which === 'event' ? SPELL_REQUIRED_EVENTS.has(item.key) && !(azerothCore && item.key === 'VICTIM_CASTING') : true
     const zeroOk =
       which === 'action'
         ? ZERO_OK_ACTION.has(`${item.key}.${p.name}`) || ZERO_OK_ACTION.has(`${item.key}.${base}`)
@@ -232,7 +363,7 @@ export function paramsOf(which, item) {
       index: i + 1,
       name: p.name,
       // min / max alone say little: the server's comment names them ("InitialMin", "MinDmg"…)
-      label: labels && (p.name === 'min' || p.name === 'max') ? humanise(labels[i]) : humanise(p.name),
+      label: ownLabel ?? (labels && (p.name === 'min' || p.name === 'max') ? humanise(labels[i]) : humanise(p.name)),
       bool: p.type === 'SAIBool',
       kind,
       list,
@@ -303,6 +434,37 @@ const ACTION_PHRASES = {
   SET_HOVER: 'Hover: {enable}',
   SET_ROOT: 'Root: {root}'
 }
+const AC_ACTION_PHRASES = {
+  ESCORT_START: 'Start escort path {pathID} ({forcedMovement})',
+  ESCORT_PAUSE: 'Pause the escort for {delay} ms',
+  ESCORT_STOP: 'Stop the escort',
+  ESCORT_RESUME: 'Resume the escort',
+  WAYPOINT_START: 'Start waypoints {pathId}',
+  WAYPOINT_DATA_RANDOM: 'Start a random waypoint path, {pathId1} to {pathId2}',
+  START_CLOSEST_WAYPOINT: 'Start the closest waypoint path, {pathId1} to {pathId2}',
+  MOVEMENT_STOP: 'Stop moving',
+  MOVEMENT_PAUSE: 'Pause movement for {timer} ms',
+  MOVEMENT_RESUME: 'Resume movement',
+  SET_FLY: 'Fly: {fly}',
+  SET_SWIM: 'Swim: {swim}',
+  SET_HOVER: 'Hover: {state}',
+  ADD_AURA: 'Add aura {spell}',
+  CUSTOM_CAST: 'Cast {spell} with its own values ({bp1}, {bp2}, {bp3})',
+  CONE_SUMMON: 'Summon {summonEntry} in a cone',
+  VORTEX_SUMMON: 'Summon {summonEntry} in a spiral',
+  SUMMON_RADIAL: 'Summon {repetitions} {summonEntry} in a circle',
+  MUSIC: 'Play music {sound}',
+  RANDOM_MUSIC: 'Play random music',
+  EXIT_VEHICLE: 'Leave the vehicle',
+  DISMOUNT: 'Dismount',
+  FOLLOW_GROUP: 'Followers: {followState} ({followType})',
+  SET_SCALE: 'Set scale to {scale}%',
+  SET_GOSSIP_MENU: 'Set gossip menu {gossipMenuId}',
+  INC_DATA: 'Add {data} to data {field}',
+  DO_ACTION: 'Do script action {actionId}',
+  ADD_IMMUNITY: 'Add immunity: {type} {id}',
+  REMOVE_IMMUNITY: 'Remove immunity: {type} {id}'
+}
 const EVENT_PHRASES = {
   UPDATE_IC: 'Every {repeatMin}-{repeatMax} ms in combat (first {min}-{max})',
   UPDATE_OOC: 'Every {repeatMin}-{repeatMax} ms out of combat (first {min}-{max})',
@@ -342,6 +504,29 @@ const EVENT_PHRASES = {
   ON_SPELL_CAST: 'Casts {spell}',
   ON_SPELLCLICK: 'Is spell-clicked'
 }
+const AC_EVENT_PHRASES = {
+  RANGE: 'Target between {rangeMin} and {rangeMax} yards',
+  IS_BEHIND_TARGET: 'Is behind its target, {rangeMin} to {rangeMax} yards away',
+  AREA_CASTING: 'An enemy player casts within {rangeMin} to {rangeMax} yards',
+  AREA_RANGE: 'An enemy is within {rangeMin} to {rangeMax} yards',
+  IS_IN_MELEE_RANGE: 'Its target is in melee range{invert? or not (inverted)}',
+  TARGET_HEALTH_PCT: "Target's health between {min}% and {max}%",
+  TARGET_MANA_PCT: "Target's mana between {min}% and {max}%",
+  FRIENDLY_HEALTH: 'A friend within {radius} yards misses {hpDeficit} health',
+  FRIENDLY_HEALTH_PCT: 'A friend is at {hpPct}% health or less',
+  NEAR_PLAYERS: 'At least {minCount} players within {radius} yards',
+  NEAR_PLAYERS_NEGATION: 'Fewer than {maxCount} players within {radius} yards',
+  NEAR_UNIT: '{count} of {type} {entry} within {range} yards',
+  NEAR_UNIT_NEGATION: 'Fewer than {count} of {type} {entry} within {range} yards',
+  WAYPOINT_REACHED: 'Reaches waypoint {pointId}',
+  ESCORT_START: 'Starts escort path {pathID}',
+  ESCORT_REACHED: 'Reaches escort point {pointID}',
+  ESCORT_PAUSED: 'Escort pauses',
+  ESCORT_RESUMED: 'Escort resumes',
+  ESCORT_STOPPED: 'Escort is stopped',
+  ESCORT_ENDED: 'Escort path ends',
+  SUMMONED_UNIT_EVADE: 'A summoned {creature} evades'
+}
 const TARGET_PHRASES = {
   NONE: '', SELF: 'itself', VICTIM: 'its victim', ACTION_INVOKER: 'the invoker', POSITION: 'a position',
   HOSTILE_RANDOM: 'a random enemy', HOSTILE_SECOND_AGGRO: 'its second target', HOSTILE_LAST_AGGRO: 'its last target',
@@ -350,6 +535,10 @@ const TARGET_PHRASES = {
   CLOSEST_CREATURE: 'the closest {entry}', CREATURE_RANGE: '{creature} within {maxDist} yards',
   CLOSEST_GAMEOBJECT: 'the closest game object {entry}', PLAYER_RANGE: 'players within {maxDist} yards',
   CLOSEST_FRIENDLY: 'the closest friendly', CLOSEST_ENEMY: 'the closest enemy'
+}
+const AC_TARGET_PHRASES = {
+  PLAYER_WITH_AURA: 'players with {spellId}', RANDOM_POINT: 'a random point within {range} yards', ROLE_SELECTION: '{roleMask}',
+  SUMMONED_CREATURES: 'its summoned {entry}', FORMATION: 'its formation ({type})'
 }
 
 /**
@@ -360,7 +549,6 @@ export function sentence(which, typeId, values, name) {
   const item = section[which].get(Number(typeId))
   if (!item) return `Unknown ${which} ${typeId}`
   const params = paramsOf(which, item)
-  const phrases = which === 'event' ? EVENT_PHRASES : which === 'action' ? ACTION_PHRASES : TARGET_PHRASES
   const shown = (p) => {
     const v = Number(values[p.index - 1] ?? 0)
     const options = p.list?.options
@@ -378,7 +566,12 @@ export function sentence(which, typeId, values, name) {
     }
     return String(v)
   }
-  const phrase = phrases[item.key]
+  const phrase =
+    which === 'event'
+      ? pick(EVENT_PHRASES, AC_EVENT_PHRASES, item.key)
+      : which === 'action'
+        ? pick(ACTION_PHRASES, AC_ACTION_PHRASES, item.key)
+        : pick(TARGET_PHRASES, AC_TARGET_PHRASES, item.key)
   if (phrase === undefined) {
     const used = params
       .filter((p) => Number(values[p.index - 1] ?? 0) !== 0)

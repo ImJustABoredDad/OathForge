@@ -3,6 +3,7 @@ import { basename, join } from 'node:path'
 import type { PluginQuerySet, PluginQuerySetGroup } from '@shared/queries'
 import type { QueryTokens } from '@shared/plugins'
 import { errorText } from '@shared/text'
+import { builtInVersion } from '@shared/versions'
 import { fill, parseQuerySet, querySetTitle } from '../database/queries'
 import type { SettingsStore } from '../settings/store'
 
@@ -33,15 +34,19 @@ interface PluginSets {
  * The query sets plugins ship (<plugin folder>\queries\*.sql). They work like the app's own
  * (database/queries.ts), one set per server: a plugin writes its SQL once, as named statements in
  * its default set, and a set for another server only holds the statements that differ. The set
- * in use per plugin is picked in Settings (pluginQueries.selected); a plugin with no choice uses
- * its default set. Files are read when used (and again when they change), so saving a set takes
+ * in use per plugin is picked in Settings (pluginQueries.selected); a plugin with no choice uses the
+ * game version's (azerothcore-3.3.5.sql while AzerothCore is selected) when it ships one, else its default set. Files are read when used (and again when they change), so saving a set takes
  * effect on the next query.
  */
 export class PluginQuerySets {
   /** Parsed files, until their modification time changes. */
   private readonly cache = new Map<string, { mtime: number; text: string; queries: Map<string, string> | Error }>()
 
-  constructor(private readonly settings: SettingsStore) {}
+  constructor(
+    private readonly settings: SettingsStore,
+    /** The query set of a game version a plugin brings (built-in versions are known here). */
+    private readonly packSet: (version: string) => string | undefined = () => undefined
+  ) {}
 
   /** The folder of a plugin's query sets. */
   folder(plugin: PluginRef): string {
@@ -100,7 +105,9 @@ export class PluginQuerySets {
 
   private selected(plugin: PluginRef, sets: Map<string, LoadedSet>, fallback: LoadedSet): LoadedSet {
     const wanted = this.settings.section('pluginQueries').selected[plugin.id]
-    const set = typeof wanted === 'string' ? sets.get(wanted) : undefined
+    const version = this.settings.section('gameVersion').selected
+    const versionSet = builtInVersion(version)?.querySet ?? this.packSet(version)
+    const set = sets.get(typeof wanted === 'string' ? wanted : (versionSet ?? ''))
     // A set that can't be used (or was deleted): the default set is used and Settings says why.
     return set && !set.info.error ? set : fallback
   }

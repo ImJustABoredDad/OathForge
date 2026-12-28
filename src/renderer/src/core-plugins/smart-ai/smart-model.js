@@ -4,20 +4,20 @@
 // The checks follow SmartAIMgr::LoadSmartAIFromDB, IsEventValid, IsTargetValid and the action switch in
 // SmartScriptMgr.cpp: what the server would refuse to load (errors) and what it loads but logs (warnings).
 import {
-  ALL_EVENT_FLAGS, ALL_PHASES, SCRIPT_TYPE_NAMES, LOADED_SCRIPT_TYPES, actionInfo, eventInfo, label, paramsOf, targetInfo
+  ALL_EVENT_FLAGS, ALL_PHASES, SCRIPT_TYPE_NAMES, LOADED_SCRIPT_TYPES, actionInfo, eventInfo, isAzerothCore,
+  label, paramsOf, targetInfo
 } from './smart-meta.js'
 
-export const EVENT_PARAMS = 5
-export const ACTION_PARAMS = 6
-export const TARGET_PARAMS = 4
+/** How many parameters each kind has: AzerothCore's events take one more. */
+export const paramCount = (which) => (which === 'event' ? (isAzerothCore() ? 6 : 5) : which === 'action' ? 6 : 4)
 
 const numbered = (prefix, count) => Array.from({ length: count }, (_, i) => prefix + (i + 1))
-/** The columns of smart_scripts, in the order rows are written. */
-export const COLUMNS = [
+/** The columns of the server's smart_scripts, in the order rows are written. */
+export const columns = () => [
   'entryorguid', 'source_type', 'id', 'link',
-  'event_type', 'event_phase_mask', 'event_chance', 'event_flags', ...numbered('event_param', EVENT_PARAMS),
-  'action_type', ...numbered('action_param', ACTION_PARAMS),
-  'target_type', ...numbered('target_param', TARGET_PARAMS), 'target_x', 'target_y', 'target_z', 'target_o',
+  'event_type', 'event_phase_mask', 'event_chance', 'event_flags', ...numbered('event_param', paramCount('event')),
+  'action_type', ...numbered('action_param', paramCount('action')),
+  'target_type', ...numbered('target_param', paramCount('target')), 'target_x', 'target_y', 'target_z', 'target_o',
   'comment'
 ]
 const FLOATS = new Set(['target_x', 'target_y', 'target_z', 'target_o'])
@@ -25,7 +25,7 @@ const FLOATS = new Set(['target_x', 'target_y', 'target_z', 'target_o'])
 /** A database row as a plain row: numbers where the column is one (the server reads them unsigned except the entry). */
 export function rowFrom(raw) {
   const row = {}
-  for (const c of COLUMNS) {
+  for (const c of columns()) {
     const v = raw[c]
     row[c] = c === 'comment' ? (v == null ? '' : String(v)) : Number(v ?? 0) || 0
   }
@@ -43,9 +43,7 @@ export function blankRow(script, id) {
 }
 
 export const paramValues = (row, which) =>
-  numbered(which + '_param', which === 'event' ? EVENT_PARAMS : which === 'action' ? ACTION_PARAMS : TARGET_PARAMS).map(
-    (c) => row[c] ?? 0
-  )
+  numbered(which + '_param', paramCount(which)).map((c) => row[c] ?? 0)
 export const paramColumn = (which, index) => `${which}_param${index}`
 
 export const scriptKey = (script) => `${script.type}:${script.entry}`
@@ -57,7 +55,7 @@ export const typeLabel = (which, id) => {
   return item ? label(item.key) : `${which} ${id}`
 }
 
-/** "Hogger - Aggro - Talk": what the TrinityCore SAI editors write in the comment column. */
+/** "Hogger - Aggro - Talk": what the SAI editors write in the comment column. */
 export const autoComment = (ownerName, row) =>
   [ownerName, typeLabel('event', row.event_type), typeLabel('action', row.action_type)].filter(Boolean).join(' - ')
 
@@ -113,10 +111,11 @@ const sqlValue = (c, v) => (c === 'comment' ? quoteText(String(v)) : FLOATS.has(
 export function toSql(script, rows) {
   const head = `DELETE FROM \`smart_scripts\` WHERE \`source_type\` = ${script.type} AND \`entryorguid\` = ${script.entry};`
   if (!rows.length) return head + '\n'
-  const cols = COLUMNS.map((c) => '`' + c + '`').join(', ')
+  const names = columns()
+  const cols = names.map((c) => '`' + c + '`').join(', ')
   const lines = [...rows]
     .sort((a, b) => a.id - b.id)
-    .map((r) => '(' + COLUMNS.map((c) => sqlValue(c, r[c])).join(', ') + ')')
+    .map((r) => '(' + names.map((c) => sqlValue(c, r[c])).join(', ') + ')')
   return `${head}\nINSERT INTO \`smart_scripts\` (${cols}) VALUES\n${lines.join(',\n')};\n`
 }
 
@@ -130,10 +129,15 @@ const KIND_TITLES = {
 /** Pairs of parameters the server requires to be in order (IsMinMaxValid). */
 const PAIRS = [
   ['min', 'max'], ['repeatMin', 'repeatMax'], ['cooldownMin', 'cooldownMax'], ['idMin', 'idMax'],
-  ['phaseMin', 'phaseMax'], ['minId', 'maxId'], ['minHpPct', 'maxHpPct']
+  ['phaseMin', 'phaseMax'], ['minId', 'maxId'], ['minHpPct', 'maxHpPct'],
+  ['rangeMin', 'rangeMax']
 ]
 /** The events that repeat on a timer: with no repeat time and no "not repeatable" flag the server flags them itself. */
 const REPEATING = new Set(['UPDATE', 'UPDATE_OOC', 'UPDATE_IC', 'HEALTH_PCT', 'MANA_PCT', 'RANGE', 'FRIENDLY_HEALTH_PCT', 'FRIENDLY_MISSING_BUFF', 'HAS_AURA', 'TARGET_BUFFED'])
+const AC_REPEATING = new Set([
+  ...REPEATING, 'TARGET_HEALTH_PCT', 'TARGET_MANA_PCT', 'FRIENDLY_HEALTH', 'AREA_RANGE', 'AREA_CASTING', 'IS_BEHIND_TARGET',
+  'IS_IN_MELEE_RANGE', 'VICTIM_CASTING', 'FRIENDLY_IS_CC'
+])
 const INVOKER_TARGETS = new Set([7, 16, 22])
 const IGNORE_TEXT_TARGETS = new Set([9, 11, 19])
 const MAX_PHASE = 12
@@ -199,6 +203,7 @@ export function checkScript(script, rows, ctx = {}) {
   }
 
   const timed = script.type === 9
+  const ac335 = isAzerothCore()
   for (const r of rows) {
     const e = eventInfo(r.event_type)
     const a = actionInfo(r.action_type)
@@ -246,7 +251,8 @@ export function checkScript(script, rows, ctx = {}) {
     const ev = (name) => r['event_param' + (eventParams.find((p) => p.name === name)?.index ?? 99)] ?? 0
     const ac = (name) => r['action_param' + (actionParams.find((p) => p.name === name)?.index ?? 99)] ?? 0
     for (const [which, params, count, item] of [
-      ['event', eventParams, EVENT_PARAMS, e], ['action', actionParams, ACTION_PARAMS, a], ['target', targetParams, TARGET_PARAMS, t]
+      ['event', eventParams, paramCount('event'), e], ['action', actionParams, paramCount('action'), a],
+      ['target', targetParams, paramCount('target'), t]
     ]) {
       if (!item) continue
       for (let i = (item.params ?? []).length + 1; i <= count; i++) {
@@ -257,6 +263,8 @@ export function checkScript(script, rows, ctx = {}) {
         const v = r[`${which}_param${p.index}`] ?? 0
         if (p.bool && v > 1) add('info', r.id, `${label(which)}: ${p.label} is a yes/no value but holds ${v}.`)
         if (!p.kind) continue
+        // A path of the `waypoints` table, which the app's waypoint paths don't list.
+        if (p.kind === 'waypointPath' && which === 'action' && ac('pathSource') === 1) continue
         const title = KIND_TITLES[p.kind] ?? p.kind
         if (v === 0 && p.zeroOk) continue
         if (v === 0 && ENTRY_KINDS.has(p.kind)) {
@@ -276,12 +284,16 @@ export function checkScript(script, rows, ctx = {}) {
         const y = r[`${which}_param${a2.index}`]
         if (y < x) add('error', r.id, `${label(which)}: ${a2.label} (${y}) is less than ${a1.label.toLowerCase()} (${x}).`)
       }
-    if (e && REPEATING.has(e.key) && !timed) {
+    if (e && (ac335 ? AC_REPEATING : REPEATING).has(e.key) && !timed) {
       const rMin = ev('repeatMin')
       const rMax = ev('repeatMax')
       const hasRepeat = eventParams.some((p) => p.name === 'repeatMin')
       if (hasRepeat && rMin === 0 && rMax === 0 && !(r.event_flags & 1))
-        add('warning', r.id, 'No repeat time and not flagged "Not repeatable": the server flags it as not repeatable itself and logs an error.')
+        add(
+          ac335 ? 'info' : 'warning',
+          r.id,
+          'No repeat time and not flagged "Not repeatable": the server flags it as not repeatable itself' + (ac335 ? '.' : ' and logs an error.')
+        )
     }
 
     // Event rules
@@ -289,16 +301,19 @@ export function checkScript(script, rows, ctx = {}) {
       const key = e.key
       if (['OOC_LOS', 'IC_LOS'].includes(key) && ev('hostilityMode') > 2) add('error', r.id, 'Hostility mode can only be 0, 1 or 2.')
       if (key === 'RESPAWN' && ev('type') > 2) add('error', r.id, 'The respawn condition can only be 0 (none), 1 (map) or 2 (area).')
-      if (['FRIENDLY_HEALTH_PCT'].includes(key) && (ev('minHpPct') > 100 || ev('maxHpPct') > 100)) add('error', r.id, 'A health percentage can\'t be over 100.')
-      if (['HEALTH_PCT', 'MANA_PCT'].includes(key) && (ev('min') > 100 || ev('max') > 100)) add('warning', r.id, 'A percentage over 100 is never reached.')
-      if (['FRIENDLY_MISSING_BUFF', 'FRIENDLY_HEALTH_PCT'].includes(key) && ev('radius') === 0) add('error', r.id, 'The radius must not be 0.')
+      if (['FRIENDLY_HEALTH_PCT'].includes(key) && (ev('minHpPct') > 100 || ev('maxHpPct') > 100 || ev('hpPct') > 100)) add('error', r.id, 'A health percentage can\'t be over 100.')
+      if (['HEALTH_PCT', 'MANA_PCT', 'TARGET_HEALTH_PCT', 'TARGET_MANA_PCT'].includes(key) && (ev('min') > 100 || ev('max') > 100)) add('warning', r.id, 'A percentage over 100 is never reached.')
+      if (key === 'DAMAGED' && ev('rangeMin') > 100) add('error', r.id, 'The health percentage must be 1 to 100.')
+      const needsRadius =
+        key === 'FRIENDLY_MISSING_BUFF' || key === 'FRIENDLY_HEALTH' || (key === 'FRIENDLY_HEALTH_PCT' && (!ac335 || r.target_type === 1 || r.target_type === 7))
+      if (needsRadius && ev('radius') === 0) add('error', r.id, 'The radius must not be 0.')
       if (['DISTANCE_CREATURE', 'DISTANCE_GAMEOBJECT'].includes(key)) {
         if (!ev('guid') && !ev('entry')) add('error', r.id, 'Give a GUID or an entry.')
         else if (ev('guid') && ev('entry')) add('error', r.id, 'Give a GUID or an entry, not both.')
       }
       if (key === 'TIMED_EVENT_TRIGGERED' && !timerIds.has(ev('id')))
         add('info', r.id, `No action in this script starts or triggers timed event ${ev('id')} (another script may).`)
-      if (key === 'WAYPOINT_REACHED' && ev('pointID') === 0 && ev('pathID') === 0) add('info', r.id, 'Fires at every waypoint of every path.')
+      if ((key === 'WAYPOINT_REACHED' || key === 'ESCORT_REACHED') && !ev('pointID') && !ev('pathID') && !ev('pointId') && !ev('pathId')) add('info', r.id, 'Fires at every waypoint of every path.')
     }
 
     // Action rules
@@ -317,9 +332,11 @@ export function checkScript(script, rows, ctx = {}) {
       }
       if (key === 'RANDOM_PHASE_RANGE' && (ac('phaseMin') > MAX_PHASE || ac('phaseMax') > MAX_PHASE)) add('error', r.id, `A phase is past the last phase (${MAX_PHASE}).`)
       if (key === 'RANDOM_EMOTE' && !list('emotes').some(Boolean)) add('error', r.id, 'No emote is set.')
-      if (key === 'RANDOM_SOUND' && !list('sounds').some(Boolean)) add('error', r.id, 'No sound is set.')
+      if (key === 'RANDOM_SOUND' && !list('sound').some(Boolean)) add('error', r.id, 'No sound is set.')
       if (key === 'CALL_RANDOM_TIMED_ACTIONLIST' && !list('actionLists').some(Boolean)) add('error', r.id, 'No action list is set.')
-      if (key === 'START_CLOSEST_WAYPOINT' && !list('wps').some(Boolean)) add('error', r.id, 'No waypoint is set.')
+      if (!ac335 && key === 'START_CLOSEST_WAYPOINT' && !list('wps').some(Boolean)) add('error', r.id, 'No waypoint is set.')
+      if (ac335 && key === 'START_CLOSEST_WAYPOINT' && (!ac('pathId1') || !ac('pathId2') || ac('pathId2') < ac('pathId1')))
+        add('error', r.id, 'Both path ids must be set, the second not lower than the first.')
       if (key === 'SET_SHEATH' && ac('sheath') > 2) add('error', r.id, 'The sheath can only be 0, 1 or 2.')
       if (key === 'SET_REACT_STATE' && ac('state') > 2) add('error', r.id, 'The react state can only be 0, 1 or 2.')
       if (key === 'SUMMON_CREATURE' && (ac('type') < 1 || ac('type') > 8)) add('error', r.id, 'The summon type must be 1 to 8.')
@@ -348,7 +365,10 @@ export function checkScript(script, rows, ctx = {}) {
       }
       if ((key === 'CREATE_TIMED_EVENT' || key === 'TRIGGER_TIMED_EVENT') && !consumed.has(ac('id')))
         add('info', r.id, `No "Timed event triggered" event with id ${ac('id')} in this script.`)
-      if (key === 'WP_START' && ac('pathID') === 0) add('error', r.id, 'The waypoint path must be set.')
+      if (key === 'MORPH_TO_ENTRY_OR_MODEL' || key === 'MOUNT_TO_ENTRY_OR_MODEL')
+        if (ac('creature') && ac('model')) add('error', r.id, 'Give a creature or a model, not both.')
+      if (key === 'WAYPOINT_START' && ac('pathId') === 0) add('error', r.id, 'The waypoint path must be set.')
+      if ((key === 'WP_START' || key === 'ESCORT_START') && ac('pathID') === 0) add('error', r.id, 'The waypoint path must be set.')
     }
     if (t && !t.status) {
       if ([18, 21].includes(r.target_type) && !r['target_param1']) add('error', r.id, 'The maximum distance must not be 0.')

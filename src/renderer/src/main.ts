@@ -1,6 +1,9 @@
+import './lib/log' // first: what goes wrong from here on is in the log
 import type { Dispose } from '@shared/plugin-api'
 import { unsavedChangesModal } from './components/modal'
 import { confirmCloseWhileRecording, recordButton } from './components/record-button'
+import { subscribersOnly } from './components/plugin-store'
+import { offerUpdate } from './components/update-dialog'
 import { createSidebar } from './layout/sidebar'
 import { errorMessage } from './lib/dom'
 import { setNavigator, type PageArgs } from './lib/navigation'
@@ -9,7 +12,7 @@ import { CORE_PLUGINS } from './core-plugins'
 import { applyAppearance } from './lib/theme'
 import { pages, type PageDef, type PageInstance } from './pages'
 import { setVersion } from './plugins/versions'
-import { loadPlugins, pluginStates, runningPlugins, startCorePlugins, watchPlugins } from './plugins/loader'
+import { loadPlugins, pluginStates, runningPlugins, startCorePlugins, stopLapsed, watchPlugins } from './plugins/loader'
 import {
   clearSlots,
   fillSlot,
@@ -35,7 +38,13 @@ function allPages(): PageDef[] {
 /** The page the app opens on: the Editor, or the first tool that is on, or Plugins when every tool is off. */
 function homePage(): string {
   const list = allPages()
-  return (list.find((p) => p.id === 'map') ?? list.find((p) => !p.bottom && !p.action) ?? list.find((p) => p.id === 'plugins'))?.id ?? 'plugins'
+  return (
+    (
+      list.find((p) => p.id === 'map') ??
+      list.find((p) => !p.bottom && !p.action) ??
+      list.find((p) => p.id === 'plugins')
+    )?.id ?? 'plugins'
+  )
 }
 
 let currentId = ''
@@ -61,6 +70,24 @@ async function show(id: string, render: PageDef['render'], args?: PageArgs): Pro
     pageRoot.textContent = `Could not open this page: ${errorMessage(err)}`
   }
   decorate()
+}
+
+/** Where the page that is being drawn again was scrolled to, until it is there again. */
+let scrolledTo: number | null = null
+
+/** Draws the open page again and scrolls back to where it was, also when the page fills itself a moment later. */
+async function redraw(page: PageDef): Promise<void> {
+  const body = (): Element | null => pageRoot.querySelector(':scope > .page-body')
+  const top = (scrolledTo ??= body()?.scrollTop ?? 0)
+  await show(page.id, page.render, currentArgs)
+  const end = performance.now() + 1000
+  const scroll = (): void => {
+    const element = currentId === page.id ? body() : null
+    element?.scrollTo(0, top)
+    if (element && element.scrollTop < top - 1 && performance.now() < end) requestAnimationFrame(scroll)
+    else scrolledTo = null
+  }
+  scroll()
 }
 
 /** Lets plugins add to the open page: its header slot and their page-open handlers. */
@@ -151,11 +178,16 @@ function openMainWindow(): void {
 
   // The core plugins (the app's own tools) start first: the sidebar and the first page come from them.
   // Their lists (creatures, items) load in the background as they start.
-  // The game version first: a game version plugin's hooks run when it starts, if its version is the one selected.
-  void window.api.settings.get().then((s) => setVersion(s.gameVersion.selected))
-  void startCorePlugins().then(() => {
+  // The game version first, as they read its table definitions while they start; a game version plugin's hooks run when
+  // the plugin starts, if its version is the one selected.
+  const versionReady = window.api.settings
+    .get()
+    .then((s) => setVersion(s.gameVersion.selected))
+    .catch((err) => console.error('Game version:', errorMessage(err)))
+  void versionReady.then(startCorePlugins).then(() => {
     sidebar.refresh()
     void openPage(homePage())
+    void offerUpdate()
   })
   // Plugins start after the first page has drawn, and can be turned on, off and reloaded at any
   // time: the open page is drawn again with their additions (editor tabs, buttons…) when it has
@@ -169,11 +201,22 @@ function openMainWindow(): void {
     if (now === running) return
     running = now
     const page = allPages().find((p) => p.id === currentId)
-    if (page && (currentId !== 'map' || piecesSwapped) && currentId !== 'plugins' && !page.action && !current.isDirty?.())
-      void show(currentId, page.render, currentArgs)
+    if (
+      page &&
+      (currentId !== 'map' || piecesSwapped) &&
+      currentId !== 'plugins' &&
+      !page.action &&
+      !current.isDirty?.()
+    )
+      void redraw(page)
     else decorate()
   })
-  void loadPlugins().then(() => sidebar.refresh())
+  void versionReady
+    .then(loadPlugins)
+    .then(() => sidebar.refresh())
+    .then(stopLapsed)
+    .then((reasons) => (reasons.length ? subscribersOnly(reasons.join('\n\n')) : undefined))
+    .catch((err) => console.warn('Subscription plugins:', errorMessage(err)))
 }
 
 async function openWindowContent(target: string, rawArgs: string | null): Promise<void> {

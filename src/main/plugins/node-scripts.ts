@@ -3,6 +3,7 @@ import type { NodeContext, SettingField, SettingsValue } from '@shared/plugin-ap
 import type { SettingsStore } from '../settings/store'
 import type { PluginQueryRequest } from '@shared/plugins'
 import { errorText } from '@shared/text'
+import { appLog, logPlugin, pluginLog } from '../logs'
 
 type Handler = (...args: unknown[]) => unknown
 
@@ -71,7 +72,8 @@ export class NodeScripts {
         of: (pluginId) => ({ ...(this.settings.section('pluginSettings')[pluginId] ?? {}) }),
         app: () => this.settings.get()
       },
-      log: (...values) => console.log(`[plugin ${id}]`, ...values)
+      logger: { ...pluginLog(id), file: (name) => pluginLog(id, name), app: appLog(id) },
+      log: (...values) => pluginLog(id).info(...values)
     }
     this.running.set(id, entry)
     try {
@@ -90,7 +92,7 @@ export class NodeScripts {
     try {
       await entry.stop?.()
     } catch (err) {
-      console.error(`Plugin ${id}: the node script's stop failed`, err)
+      logPlugin(id, 'error', ["The node script's stop failed:", err])
     }
   }
 

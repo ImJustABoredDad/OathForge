@@ -42,7 +42,12 @@ export const CREATURE_TABS: EditorTab<CreatureRecord>[] = [
         title: 'Level & Faction',
         columns: ['minlevel', 'maxlevel', 'exp', 'faction', 'rank', 'unit_class', 'type', 'family', 'RacialLeader']
       },
-      { title: 'Models', columns: ['modelid1', 'modelid2', 'modelid3', 'modelid4', 'scale'] },
+      {
+        // AzerothCore has a scale and a chance for each model (creature_template_model); TrinityCore one scale for all.
+        title: 'Models',
+        columns: [...[1, 2, 3, 4].flatMap((i) => [`modelid${i}`, `modelscale${i}`, `modelchance${i}`]), 'scale'],
+        perRow: (columns) => (columns.includes('modelscale1') ? 3 : undefined)
+      },
       { title: 'Interaction', columns: ['gossip_menu_id', 'npcflag'] }
     ]
   },
@@ -59,7 +64,19 @@ export const CREATURE_TABS: EditorTab<CreatureRecord>[] = [
         title: 'Damage',
         columns: ['DamageModifier', 'dmgschool', 'BaseAttackTime', 'RangeAttackTime', 'BaseVariance', 'RangeVariance']
       },
-      { title: 'Movement', columns: ['MovementType', 'speed_walk', 'speed_run', 'HoverHeight', 'movementId'] }
+      {
+        title: 'Movement',
+        columns: [
+          'MovementType',
+          'speed_walk',
+          'speed_run',
+          'speed_swim',
+          'speed_flight',
+          'HoverHeight',
+          'detection_range',
+          'movementId'
+        ]
+      }
     ]
   },
   {
@@ -80,7 +97,9 @@ export const CREATURE_TABS: EditorTab<CreatureRecord>[] = [
     icon: faShieldHalved,
     sections: [
       { title: 'Spell Schools', columns: ['spell_school_immune_mask'] },
-      { title: 'Mechanics', columns: ['mechanic_immune_mask'] }
+      { title: 'Mechanics', columns: ['mechanic_immune_mask'] },
+      // AzerothCore: a row of creature_immunities instead of the two masks.
+      { title: 'Immunities', columns: ['CreatureImmunitiesId'] }
     ]
   },
   {

@@ -2,11 +2,11 @@ import { createSelection } from '../../components/record/selection'
 import { confirmModal } from '../../components/modal'
 // Smart AI: edit the smart_scripts of creatures, game objects, area triggers and timed action lists.
 //
-// What an event, action or target takes, and which events a script type may use, is read from the TrinityCore
-// source into smart-data.js (dev/generate.cjs), so the editor knows what the server knows. smart-model.js holds
+// What an event, action or target takes, and which events a script type may use, is read from the server's
+// source into smart-data.js (TrinityCore) and smart-data-ac.js (AzerothCore) (dev/generate.cjs), so the editor knows what the server knows. smart-model.js holds
 // the checks (the server's own validation, run as you type); the SQL is in the core query catalog.
-import { SMART } from './smart-data.js'
 import {
+  SMART,
   ALL_PHASES,
   EVENT_FLAGS,
   LOADED_SCRIPT_TYPES,
@@ -24,14 +24,15 @@ import {
   usable
 } from './smart-meta.js'
 import {
-  COLUMNS,
   autoComment,
   blankRow,
   checkScript,
+  columns,
   duplicateRow,
   nextId,
   ordered,
   paramColumn,
+  paramCount,
   paramValues,
   renumber,
   rowFrom,
@@ -264,16 +265,15 @@ export function createSmartAiEditor(core) {
       if (!ok) return false
     }
     for (const r of rows) if (!r.comment.trim()) r.comment = autoComment(s.ownerName, r)
+    const names = columns()
     const tokens = {
-      columns: COLUMNS.map((c) => '`' + c + '`').join(', '),
-      placeholders: COLUMNS.map(() => '?').join(', ')
+      columns: names.map((c) => '`' + c + '`').join(', '),
+      placeholders: names.map(() => '?').join(', ')
     }
     try {
       await queries.transaction([
         ['smart-ai.scripts.delete', [s.type, s.entry]],
-        ...[...rows]
-          .sort((a, b) => a.id - b.id)
-          .map((r) => ['smart-ai.scripts.insert', COLUMNS.map((c) => r[c]), tokens])
+        ...[...rows].sort((a, b) => a.id - b.id).map((r) => ['smart-ai.scripts.insert', names.map((c) => r[c]), tokens])
       ])
     } catch (err) {
       core.ui.showToast('Could not save: ' + (err?.message ?? err), 'error')
@@ -829,8 +829,7 @@ export function createSmartAiEditor(core) {
         typeSelect(which, row, options, (id) => {
           row[which + '_type'] = id
           // The old parameters mean something else for another type: start from zero.
-          const count = which === 'event' ? 5 : which === 'action' ? 6 : 4
-          for (let i = 1; i <= count; i++) row[paramColumn(which, i)] = 0
+          for (let i = 1; i <= paramCount(which); i++) row[paramColumn(which, i)] = 0
           changed(true)
         })
       )

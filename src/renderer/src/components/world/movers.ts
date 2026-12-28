@@ -121,7 +121,7 @@ function timelineOf(
     // A leg is walked as the point it leads to says (the server moves to a point with its move_type).
     const next = (i + 1) % n
     runs[i] = path.moveTypes[next] === MOVE_TYPE_RUN ? 1 : 0
-    walk[i] = nodes[i]!.distanceTo(nodes[next]!) / Math.max(0.1, runs[i] ? runSpeed : walkSpeed)
+    walk[i] = nodes[i]!.distanceTo(nodes[next]!) / Math.max(0.1, path.velocities?.[next] || (runs[i] ? runSpeed : walkSpeed))
   }
   const leave = new Float64Array(n)
   let t = 0

@@ -5,7 +5,7 @@ import {
   faTriangleExclamation,
   faXmark
 } from '@fortawesome/free-solid-svg-icons'
-import { isSearchable, LOOKUP_TITLES, type LookupKind } from '@shared/lookups'
+import { isSearchable, LOOKUP_TITLES, SIGNED_KINDS, type LookupKind } from '@shared/lookups'
 import type { FieldDef, Option, Row, Value } from '@shared/schema'
 import { debounce, h } from '../lib/dom'
 import { fa } from '../lib/icons'
@@ -436,6 +436,7 @@ function refControl(
   }
   parts.push(name)
 
+  const signed = SIGNED_KINDS.has(kind)
   let shown: Value | undefined
   let request = 0
   const lookup = debounce(() => void showName(), 150)
@@ -443,12 +444,12 @@ function refControl(
   async function showName(): Promise<void> {
     const value = binding.get()
     const mine = ++request
-    if (typeof value !== 'number' || value === 0 || (value < 0 && !negative)) {
+    if (typeof value !== 'number' || value === 0 || (value < 0 && !negative && !signed)) {
       setName('none', typeof value === 'number' ? 'None' : '')
       return
     }
-    const searched = value < 0 ? negative! : kind
-    const state = await resolveLookup(searched, Math.abs(value))
+    const searched = value < 0 && negative ? negative : kind
+    const state = await resolveLookup(searched, negative ? Math.abs(value) : value)
     if (mine !== request) return
     if (state.error) setName('missing', state.error)
     else if (state.label)

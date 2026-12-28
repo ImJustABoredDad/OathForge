@@ -96,9 +96,9 @@ export interface PluginManifest {
   engine?: string
   /**
    * Makes the plugin a game version: it shows in Settings → Game Version, and while it is selected its
-   * query sets (queries/<core plugin id or app>/<set>.sql in the plugin's folder) are listed on every tool, the one named by
-   * "querySet" is what each tool uses unless it picked another, its engine module is installed, and core.versions.whenSelected
-   * runs (table definitions, value lists, providers).
+   * query sets (queries/<core plugin id or app>/<set>.sql in the plugin's folder) are the SQL the app
+   * and its core plugins run (the set named by "querySet"; one without it runs 3.3.5's), its engine module is
+   * installed, and core.versions.whenSelected runs (table definitions, value lists, providers).
    */
   gameVersion?: { id: string; name: string; querySet?: string }
 }
@@ -605,6 +605,8 @@ export interface WorldView {
   setCameraState(state: readonly number[]): void
   /** Moves the camera over a server position (height: over the ground when omitted). */
   goTo(x: number, y: number, z?: number, above?: number): void
+  /** Moves the camera to look north and down at a server position from `above` yards over its ground or water. */
+  lookDownAt(x: number, y: number, above: number): void
   readonly selection: MapObject | null
   readonly objects: readonly MapObject[]
   selectObject(o: MapObject | null): void
@@ -1323,7 +1325,7 @@ export interface ItemSeriesDef {
 
 export interface ItemModifierDef {
   label: string
-  fields: {column: string; label: string; group: string; typeColumn?: string}[]
+  fields: { column: string; label: string; group: string; typeColumn?: string }[]
   scale(column: string, value: number, percent: number): number
 }
 
@@ -1614,14 +1616,15 @@ export interface EngineModuleContext {
     parseWdbc: EnginePieces['dbc.parse']
     buildWdbc: EnginePieces['dbc.build']
   }
+  /** Writes to the plugin's log file (in a world worker: only to the terminal). */
   log(...values: unknown[]): void
 }
 
 /** The game version the app is set up for (Settings → Game Version). A plugin with "gameVersion" in plugin.json is one of the choices. */
 export interface VersionsApi {
-  /** The selected version's id: a game version plugin's, or '' for the built-in TrinityCore 3.3.5. */
+  /** The selected version's id: '' for TrinityCore 3.3.5, 'azerothcore' for AzerothCore 3.3.5 (both built in), or a game version plugin's. */
   current(): string
-  /** The game versions to choose from (the plugins that are on and declare one). */
+  /** The game versions to choose from: the built-in ones (`plugin` is '') and those of the plugins that are on and declare one. */
   list(): { id: string; name: string; plugin: string }[]
   /**
    * Runs `run` while this plugin's own version is selected (now, if it is) and undoes what it returns when another is picked or
@@ -1721,11 +1724,35 @@ export interface EventsApi {
   emit(event: string, data?: unknown): void
 }
 
-export interface LoggerApi {
-  /** Logs to the Plugins page (and the developer console). */
+/** The three kinds of entry a log file gets. Values can be anything: errors are written with their stack, objects as JSON. */
+export interface LogWriter {
   info(...values: unknown[]): void
   warn(...values: unknown[]): void
   error(...values: unknown[]): void
+}
+
+/**
+ * Log files, in the logs folder next to the app. The plugin's own log is `logs/plugins/<id>.log`: info, warn and error
+ * write to it, to the plugin's log on the Plugins page and to the developer console. Its errors are in the app's log
+ * (`logs/OathForge.log`) too. A file that reaches 5 MB is kept as `.1.log` (the one before as `.2.log`) and a new one is
+ * started.
+ */
+export interface LoggerApi {
+  /** Writes to the plugin's log. */
+  info(...values: unknown[]): void
+  /** Something that isn't right but doesn't stop the plugin. */
+  warn(...values: unknown[]): void
+  /** Something that failed: in the plugin's log and in the app's. Give it the error itself, so its stack is there too. */
+  error(...values: unknown[]): void
+  /**
+   * Another log file of the plugin's own, `logs/plugins/<id>.<name>.log`, made when something is first written to it (an
+   * import's report, a trace…). The name: a letter, then letters, digits, dashes and underscores.
+   */
+  file(name: string): LogWriter
+  /** The app's own log, `logs/OathForge.log`: the entries are marked with the plugin's id. */
+  readonly app: LogWriter
+  /** Opens the logs folder in Explorer. */
+  openFolder(): Promise<void>
 }
 
 export interface UtilsApi {
@@ -1801,5 +1828,8 @@ export interface NodeContext {
     /** Every app setting (a copy; change them from the page with core.settings.app.update). */
     app(): import('./settings').Settings
   }
+  /** The plugin's log files, the same ones as core.logger in the page. */
+  logger: Omit<LoggerApi, 'openFolder'>
+  /** Short for logger.info. */
   log(...values: unknown[]): void
 }

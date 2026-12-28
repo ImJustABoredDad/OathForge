@@ -1,4 +1,5 @@
 import { DEFAULT_WEIGHTS, type GearWeights } from './item/gear-weights'
+import type { VersionDatabases } from './versions'
 
 /**
  * Every setting the app has. All of it is stored in one file, settings.json, in the
@@ -21,8 +22,7 @@ export interface MySqlSettings {
   /** Saves are written to SQL files in Exports\SQL; the databases are left unchanged. */
   saveToSql: boolean
   /**
-   * Retired: every core plugin picks its own query set now (pluginQueries). A value other than the default
-   * left here by an older version is moved into those choices once at start (see QueryCatalog).
+   * Retired and not read: the game version decides which set the app and its core plugins run (see QueryCatalog).
    */
   querySet: string
 }
@@ -197,12 +197,17 @@ export interface AppearanceSettings {
 
 export const DEFAULT_ACCENT_COLOR = '#f28c28'
 
-/** Which query set each plugin uses (plugin id → set id). A plugin that isn't listed uses its default set. */
-/** The game version the app is set up for: a game version plugin's id, or '' for the built-in TrinityCore 3.3.5. */
+/**
+ * The game version the app is set up for: '' for the built-in TrinityCore 3.3.5, 'azerothcore' for the built-in AzerothCore
+ * (shared/versions.ts), or a game version plugin's id.
+ */
 export interface GameVersionSettings {
   selected: string
+  /** The database names last used with each version, put back when it is picked again. */
+  databases: Record<string, VersionDatabases>
 }
 
+/** Which query set each plugin uses (plugin id → set id). A plugin that isn't listed uses the game version's set, or its default one. */
 export interface PluginQuerySettings {
   selected: Record<string, string>
 }
@@ -426,7 +431,7 @@ export const defaultSettings: Settings = {
     coreDisabled: []
   },
   pluginQueries: { selected: {} },
-  gameVersion: { selected: '' },
+  gameVersion: { selected: '', databases: {} },
   pluginSettings: {},
   window: {
     x: null,

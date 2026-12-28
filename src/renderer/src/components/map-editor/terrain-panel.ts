@@ -27,6 +27,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons'
 import { plural } from '@shared/text'
 import { h } from '../../lib/dom'
+import { noteShown } from '../../lib/log'
 import { fa } from '../../lib/icons'
 import { FALLOFFS, type Falloff } from '../world/terrain-sculpt'
 import { areaColor } from '../world/world-view'
@@ -1090,6 +1091,7 @@ export function createTerrainPanel(
   refresh()
 
   function setStatus(text: string, kind: 'ok' | 'error' | 'busy' | ''): void {
+    if (kind === 'error') noteShown(text)
     status.textContent = text
     status.dataset.kind = kind
     status.hidden = !text

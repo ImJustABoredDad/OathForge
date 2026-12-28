@@ -126,7 +126,7 @@ const PLUGINS: Omit<CorePlugin, 'name'>[] = [
   },
   {
     id: 'loot',
-    description: 'Edits the twelve *_loot_template tables.',
+    description: 'Edits the *_loot_template tables.',
     pages: [{ id: 'loot', title: 'Loot', icon: faSackDollar, render: renderLoot, group: 'Database' }]
   },
   {

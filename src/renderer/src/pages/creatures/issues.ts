@@ -100,6 +100,15 @@ function findTemplateIssues(record: CreatureRecord): EditorIssue[] {
       tab: 'general',
       key: 't:modelid1'
     })
+  // AzerothCore has a scale for each model.
+  for (const i of [1, 2, 3, 4])
+    if (asNumber(t[`modelid${i}`]) > 0 && t[`modelscale${i}`] !== undefined && asNumber(t[`modelscale${i}`]) <= 0)
+      issues.push({
+        level: 'warning',
+        message: `Model ${i} has a scale of ${asNumber(t[`modelscale${i}`])}: the server uses 1.`,
+        tab: 'general',
+        key: `t:modelscale${i}`
+      })
   if (asNumber(t.faction) === 0)
     issues.push({ level: 'warning', message: 'Faction 0 does not exist.', tab: 'general', key: 't:faction' })
   if (asNumber(t.unit_class) === 0)

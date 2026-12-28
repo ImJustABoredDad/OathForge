@@ -197,6 +197,14 @@
   display: none;
 }
 
+/* An installed plugin's version, with its Update button. */
+.plugin-version {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--control-h);
+}
+
 @media (max-width: 820px) {
   .setting {
     grid-template-columns: minmax(0, 1fr);
@@ -538,7 +546,7 @@ input[type='checkbox'].switch:disabled {
 }
 
 /* A colour setting is a small swatch, not a full-width bar. */
-.setting-control input[type="color"] {
+.setting-control input[type='color'] {
   width: 64px;
   min-width: 0;
   padding: 2px;

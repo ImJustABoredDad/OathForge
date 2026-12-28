@@ -29,7 +29,7 @@ export function findItemIssues(record: ItemRecord): EditorIssue[] {
   if (asNumber(t.displayid) === 0) warning('No display: the item has no icon or model.', 'displayid')
   const usedStats = Array.from({ length: 10 }, (_, i) => i + 1).filter((i) => asNumber(t[`stat_value${i}`]) !== 0)
   const lastUsed = usedStats.length ? Math.max(...usedStats) : 0
-  if (asNumber(t.StatsCount) < lastUsed)
+  if (t.StatsCount !== undefined && asNumber(t.StatsCount) < lastUsed)
     warning(
       `Stats used is ${asNumber(t.StatsCount)}, but stat slot ${lastUsed} has a value; set it to at least ${lastUsed}.`,
       'StatsCount'

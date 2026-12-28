@@ -97,6 +97,10 @@ export interface WaypointEdit {
   action: number
   /** waypoint_data.action_chance: the percent chance that the action runs. */
   actionChance: number
+  /** waypoint_data.velocity: yards per second to this point, 0 for the creature's own speed (AzerothCore only). */
+  velocity?: number
+  /** waypoint_data.smoothTransition: the way through the point is a curve, not a corner (AzerothCore only). */
+  smooth?: boolean
 }
 
 /**

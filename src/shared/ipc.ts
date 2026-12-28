@@ -30,6 +30,7 @@ import type {
   SceneResult,
   TextureData
 } from './model'
+import type { LogEntry } from './logs'
 import type { LootListItem, LootRecord, LootTableId, LootUsage } from './loot/tables'
 import type { BroadcastTextInfo, NpcTextListItem, NpcTextRecord, NpcTextUsage } from './npc-text/tables'
 import type { VendorListItem, VendorRecord } from './npc-vendor/tables'
@@ -48,6 +49,8 @@ import type {
 import type { QuestListItem, QuestRecord, QuestUsage } from './quest/tables'
 import type { MySqlSettings, Settings, SettingsSection } from './settings'
 import type { RecordingResult, RecordingState } from './recording'
+import type { UpdateInfo, UpdateProgress, UpdateResult } from './updates'
+import type { Account } from './account'
 import type {
   LiquidFrames,
   MapListItem,
@@ -61,6 +64,7 @@ import type {
   WorldWmo
 } from './world'
 import type { PluginFileCheck, PluginInfo, PluginQueryRequest, PluginTemplate, PluginWindowRequest } from './plugins'
+import type { LibraryPlugin, PluginOffer, PluginRefusal } from './plugin-store'
 import type { PluginQuerySetGroup, QuerySetInfo } from './queries'
 import type { ExportFolders } from './exports'
 import type { GroundSample, NavMeshTile, NavMode, ServerDataStatus, ServerPath } from './server-data'
@@ -103,7 +107,20 @@ export const RECORD_APIS = {
   },
   items: {
     prefix: 'item',
-    methods: ['list', 'load', 'save', 'changeId', 'create', 'createSet', 'createSeries', 'modifierRows', 'applyModifiers', 'delete', 'nextEntry', 'usage']
+    methods: [
+      'list',
+      'load',
+      'save',
+      'changeId',
+      'create',
+      'createSet',
+      'createSeries',
+      'modifierRows',
+      'applyModifiers',
+      'delete',
+      'nextEntry',
+      'usage'
+    ]
   },
   loot: { prefix: 'loot', methods: ['list', 'load', 'save', 'create', 'delete', 'nextEntry', 'usage'] },
   itemSets: { prefix: 'item-set', methods: ['listSets', 'load', 'save', 'create', 'delete', 'nextEntry', 'assigned'] },
@@ -206,6 +223,9 @@ export const IpcChannel = {
   worldSpawnTemplate: 'world:spawn-template',
   worldTemplateList: 'world:template-list',
   exportFolders: 'exports:folders',
+  logWrite: 'logs:write',
+  logOpen: 'logs:open',
+  logOpenFolder: 'logs:open-folder',
   worldSaveEdits: 'world:save-edits',
   worldWaypointActions: 'world:waypoint-actions',
   worldSaveTerrain: 'world:save-terrain',
@@ -237,6 +257,13 @@ export const IpcChannel = {
   pluginNodeStop: 'plugin:node-stop',
   pluginNodeCall: 'plugin:node-call',
   pluginDevTools: 'plugin:devtools',
+  pluginLibrary: 'plugin:library',
+  pluginInstall: 'plugin:install',
+  pluginOffers: 'plugin:offers',
+  pluginCoreQueryProblem: 'plugin:core-query-problem',
+  pluginUpdate: 'plugin:update',
+  pluginRefusal: 'plugin:refusal',
+  pluginLapsed: 'plugin:lapsed',
   /** Main → every window: a file in a plugin's folder changed (sent with the plugin's id). */
   pluginChanged: 'plugin:changed',
   /** Main → every window: a plugin event (sent with name and data). */
@@ -251,6 +278,19 @@ export const IpcChannel = {
   recordingChanged: 'recording:changed',
   /** Main → main window: it was asked to close while recording (the close was stopped). */
   recordingCloseRequested: 'recording:close-requested',
+  accountGet: 'account:get',
+  accountRefresh: 'account:refresh',
+  accountLogin: 'account:login',
+  accountSignup: 'account:signup',
+  accountLogout: 'account:logout',
+  /** Main → every window: someone signed in or out, or the account changed (sent with the Account or null). */
+  accountChanged: 'account:changed',
+  updateCheck: 'update:check',
+  updateInstall: 'update:install',
+  updateCancel: 'update:cancel',
+  updateFinished: 'update:finished',
+  /** Main → the page that asked: how far the update's download is (sent with the UpdateProgress). */
+  updateProgress: 'update:progress',
   /** Main → page: the DBC job changed (sent with the DbcJob). */
   dbcJobChanged: 'dbc-db:job-changed'
 } as const
@@ -420,6 +460,15 @@ export interface Api {
     /** Whether a straight line between two points is clear of buildings. */
     lineOfSight(mapId: number, a: [number, number, number], b: [number, number, number]): Promise<boolean>
   }
+  /** The log files (logs folder next to the app). Plugins: use core.logger, which writes to the plugin's own file. */
+  logs: {
+    /** Adds an entry to the app's log, or to a plugin's. */
+    write(entry: LogEntry): Promise<void>
+    /** Opens OathForge.log. */
+    open(): Promise<void>
+    /** Opens the logs folder in Explorer. */
+    openFolder(): Promise<void>
+  }
   /** Where exports go: the main Exports folder, Sessions and DBC (the folders actually in use). */
   exportFolders(): Promise<ExportFolders>
   dialog: {
@@ -465,8 +514,8 @@ export interface Api {
     /** Creates eight new weighted armor items in one transaction. */
     createSet(draft: GearSetDraft): Promise<ItemRecord[]>
     createSeries(records: ItemRecord[]): Promise<ItemRecord[]>
-    modifierRows(entries:number[]):Promise<ItemPatch['before'][]>
-    applyModifiers(patches:ItemPatch[]):Promise<number>
+    modifierRows(entries: number[]): Promise<ItemPatch['before'][]>
+    applyModifiers(patches: ItemPatch[]): Promise<number>
     /** Inserts a new item, either with default values or copied from `copyFrom`. */
     create(entry: number, name: string, copyFrom?: number): Promise<ItemRecord>
     delete(entry: number): Promise<void>
@@ -474,7 +523,7 @@ export interface Api {
     /** Where the item is used: loot tables, vendors, creature equipment. */
     usage(entry: number): Promise<ItemUsage>
   }
-  /** The 12 *_loot_template tables; every call names the table. */
+  /** The *_loot_template tables; every call names the table. */
   loot: {
     /** Every Entry of the table with its row count and what uses it. */
     list(table: LootTableId): Promise<LootListItem[]>
@@ -650,6 +699,8 @@ export interface Api {
     query(request: PluginQueryRequest): Promise<unknown>
     /** The query sets of every plugin that ships some, with the one in use. */
     querySets(): Promise<PluginQuerySetGroup[]>
+    /** What is wrong with the query files the app and its core plugins run (the game version decides which), or null. */
+    coreQueryProblem(): Promise<string | null>
     /** Writes a copy of the plugin's default query set (custom.sql in its queries folder) to change; returns its path. */
     copyQuerySet(id: string): Promise<string>
     /** Opens the plugin's queries folder in Explorer. */
@@ -660,6 +711,18 @@ export interface Api {
     nodeStart(id: string, restart: boolean): Promise<void>
     nodeStop(id: string): Promise<void>
     nodeCall(id: string, name: string, args: unknown[]): Promise<unknown>
+    /** Every plugin the website offers, next to the installed version. `fresh`: not the list of a few minutes ago. */
+    library(fresh?: boolean): Promise<LibraryPlugin[]>
+    /** Downloads a plugin of the website into the plugins folder; it stays off. */
+    install(id: string): Promise<void>
+    /** The installed plugins the website offers, with its version of them. `fresh`: not the list of a few minutes ago. */
+    offers(fresh?: boolean): Promise<PluginOffer[]>
+    /** Downloads the website's version of an installed plugin and puts it in place of the one that is there. */
+    update(id: string): Promise<void>
+    /** Why a plugin may not be turned on (a subscription plugin without a subscription), or null. */
+    refusal(id: string): Promise<string | null>
+    /** The subscription plugins that are on but no longer may be. */
+    lapsed(): Promise<PluginRefusal[]>
     /** Opens the developer tools of the window that asks. */
     devTools(): Promise<void>
     /** Calls back when a file in a plugin's folder changes (with the plugin's id). */
@@ -676,6 +739,31 @@ export interface Api {
     onChange(callback: (state: RecordingState) => void): () => void
     /** The main window was asked to close while recording (main stopped the close). */
     onCloseRequested(callback: () => void): () => void
+  }
+  /** The Oath Forge account, the same one as on the website (shared/account.ts). Its session never reaches the page. */
+  account: {
+    /** The account signed in, or null; without asking the website. */
+    get(): Promise<Account | null>
+    /** Asks the website whether the account is still signed in, and for its details. */
+    refresh(): Promise<Account | null>
+    login(email: string, password: string): Promise<void>
+    /** Makes an account and signs in to it. */
+    signup(name: string, email: string, password: string): Promise<void>
+    /** Signs out here, or with `everywhere` on every device. */
+    logout(everywhere?: boolean): Promise<void>
+    onChange(callback: (account: Account | null) => void): () => void
+  }
+  /** Newer versions of the app (shared/updates.ts). The app looks for one when it starts. */
+  updates: {
+    /** The newer version, or null when this one is the newest (always null when run from source). */
+    check(): Promise<UpdateInfo | null>
+    /** Downloads the version check() found, then closes the app, installs it and starts the app again. */
+    install(): Promise<void>
+    /** Stops the download. */
+    cancel(): Promise<void>
+    /** How the update before this start went; null when there was none or it was told already. */
+    finished(): Promise<UpdateResult | null>
+    onProgress(callback: (progress: UpdateProgress) => void): () => void
   }
   /** SQL query sets (see main/database/queries.ts); the one in use is settings.mysql.querySet. */
   queries: {

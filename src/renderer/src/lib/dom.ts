@@ -1,4 +1,6 @@
 import { errorText } from '@shared/text'
+import { noteCaught } from './log'
+
 type Child = Node | string | null | undefined | false
 
 /** Builds an element: h('div', { class: 'x' }, 'text', child). False/null attributes and children are skipped. */
@@ -19,8 +21,9 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return el
 }
 
-/** A readable message from anything thrown, without Electron's "Error invoking remote method" prefix. */
+/** A readable message from anything thrown, without Electron's "Error invoking remote method" prefix. The error goes in the log. */
 export function errorMessage(err: unknown): string {
+  noteCaught(err)
   return errorText(err).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
 }
 

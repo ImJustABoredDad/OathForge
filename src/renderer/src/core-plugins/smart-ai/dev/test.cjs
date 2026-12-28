@@ -11,7 +11,7 @@ const load = (name) => import(pathToFileURL(path.join(__dirname, '..', name)).hr
   const model = await load('smart-model.js')
 
   // ── The generated data follows the server's header ─────────────────────
-  assert.equal(SMART.events.length, 90)
+  assert.equal(SMART.events.length, 91)
   assert.equal(SMART.actions.length, 159)
   assert.equal(SMART.targets.length, 31)
   assert.equal(meta.eventInfo(4).key, 'AGGRO')
@@ -48,7 +48,7 @@ const load = (name) => import(pathToFileURL(path.join(__dirname, '..', name)).hr
   // ── Rows ───────────────────────────────────────────────────────────────
   const script = { type: 0, entry: 1234 }
   const row = (id, extra = {}) => model.rowFrom({ ...model.blankRow(script, id), ...extra })
-  assert.equal(model.COLUMNS.length, 30)
+  assert.equal(model.columns().length, 30)
   assert.equal(model.blankRow(script, 0).event_type, 4)
   assert.equal(model.blankRow({ type: 9, entry: 123400 }, 0).event_type, 0)
   assert.equal(model.nextId([row(0), row(5)]), 6)
@@ -180,6 +180,35 @@ const load = (name) => import(pathToFileURL(path.join(__dirname, '..', name)).hr
   // timed action lists
   i = issuesOf({ type: 9, entry: 123400 }, [good(0, { event_type: 0, event_param1: 500, event_param2: 500 })], {})
   assert.deepEqual(i.filter((x) => x.level !== 'info'), [], 'a timer row in a timed action list is clean')
+
+  // ── AzerothCore ────────────────────────────────────────────────────────
+  meta.useServer('azerothcore')
+  assert.equal(meta.SMART.events.length, 93)
+  assert.equal(meta.SMART.actions.length, 179)
+  assert.equal(meta.SMART.targets.length, 37)
+  for (const kind of ['events', 'actions', 'targets'])
+    assert.ok(meta.SMART[kind].filter((a) => !a.status).every((a) => a.params !== null), 'every usable AzerothCore entry has its parameters')
+  assert.equal(model.columns().length, 31)
+  assert.ok(model.columns().includes('event_param6'))
+  assert.deepEqual(meta.paramsOf('event', meta.eventInfo(0)).map((p) => p.label), ['Initial min', 'Initial max', 'Repeat min', 'Repeat max'])
+  assert.deepEqual(meta.paramsOf('event', meta.eventInfo(9)).map((p) => p.label), [
+    'Initial min', 'Initial max', 'Repeat min', 'Repeat max', 'Range min', 'Range max'
+  ])
+  assert.equal(meta.sentence('event', 9, [0, 0, 1000, 1000, 5, 30], null), 'Target between 5 and 30 yards')
+  assert.equal(meta.sentence('action', 232, [123400, 1, 0], null), 'Start waypoints 123400')
+  assert.equal(meta.sentence('target', 203, [30, 2, 1], null), 'Healers')
+  assert.match(model.toSql(script, [row(0, { event_type: 9, event_param6: 30 })]), /`event_param6`/)
+  assert.deepEqual(issuesOf(script, [good(0)], { owner: smartOwner }), [])
+  i = issuesOf(script, [good(0, { event_type: 9, event_param5: 30, event_param6: 5, event_param3: 1, event_param4: 1 })], {})
+  assert.ok(has(i, 'error', /Range max \(5\) is less than range min/))
+  i = issuesOf(script, [good(0, { action_type: 53 })], {})
+  assert.ok(has(i, 'error', /waypoint path must be set/))
+  i = issuesOf(script, [good(0, { action_type: 232, action_param1: 9, action_param3: 1 })], { exists: () => false })
+  assert.ok(!has(i, 'error', /doesn't exist/), 'a path of the waypoints table is not looked for in waypoint_data')
+  i = issuesOf(script, [good(0, { action_type: 113, action_param1: 9, action_param2: 5 })], {})
+  assert.ok(has(i, 'error', /not lower than the first/))
+  meta.useServer('')
+  assert.equal(model.columns().length, 30)
 
   console.log('PASS: Smart AI data, sentences, rows, SQL and checks')
 })().catch((err) => {

@@ -356,6 +356,8 @@ export class InfoPanel {
     const path = d.path!
     const view = this.options.view
     const selectedHasPath = view.selection?.kind === 'creature' && view.selection.path === path.id
+    // Only on a server that has them (AzerothCore).
+    const extras = path.waypoints.some((w) => w.velocity !== undefined)
     this.waypointRows = path.waypoints.map((w, i) => {
       const [x, y, z] = w.position
       const facing = w.orientation === null ? '' : ((w.orientation * Math.PI) / 180).toFixed(2)
@@ -368,7 +370,8 @@ export class InfoPanel {
         h('td', {}, z.toFixed(1)),
         h('td', {}, formatWait(w.delay)),
         h('td', {}, MOVE_TYPES[w.moveType] ?? String(w.moveType)),
-        h('td', {}, facing)
+        h('td', {}, facing),
+        ...(extras ? [h('td', {}, w.velocity ? w.velocity.toFixed(1) : '–'), h('td', {}, w.smooth ? 'Yes' : '–')] : [])
       )
       if (selectedHasPath) {
         row.addEventListener('mouseenter', () => view.highlightPoint(i))
@@ -400,7 +403,13 @@ export class InfoPanel {
           h(
             'thead',
             {},
-            h('tr', {}, ...['#', 'X', 'Y', 'Z', 'Wait', 'Move', 'Facing'].map((title) => h('th', {}, title)))
+            h(
+              'tr',
+              {},
+              ...['#', 'X', 'Y', 'Z', 'Wait', 'Move', 'Facing', ...(extras ? ['Speed', 'Smooth'] : [])].map((title) =>
+                h('th', {}, title)
+              )
+            )
           ),
           body
         )

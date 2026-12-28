@@ -1,6 +1,7 @@
 import { faCircleCheck, faCircleXmark, faFileExport, faSpinner } from '@fortawesome/free-solid-svg-icons'
 import type { DbcJob } from '@shared/dbc-database'
 import { errorMessage, h } from '../lib/dom'
+import { noteShown } from '../lib/log'
 import { fa } from '../lib/icons'
 import { confirmModal } from './modal'
 
@@ -34,6 +35,7 @@ export function dbcExport(o: DbcExportOptions): { actions: HTMLElement[]; dispos
   let exporting = false
 
   const setStatus = (kind: '' | 'busy' | 'ok' | 'error', text: string): void => {
+    if (kind === 'error') noteShown(text)
     status.dataset.kind = kind
     status.replaceChildren(
       ...(kind

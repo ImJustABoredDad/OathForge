@@ -1,6 +1,7 @@
 import { faXmark, type IconDefinition } from '@fortawesome/free-solid-svg-icons'
 import { errorMessage, h } from '../lib/dom'
 import { fa } from '../lib/icons'
+import { noteShown } from '../lib/log'
 
 export interface ModalButton {
   label: string
@@ -81,6 +82,7 @@ export function openModal(options: ModalOptions): Modal {
   }
 
   function setError(message: string | null): void {
+    if (message) noteShown(message)
     error.hidden = !message
     error.textContent = message ?? ''
   }

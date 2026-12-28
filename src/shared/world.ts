@@ -437,6 +437,9 @@ export interface WaypointPath {
   /** waypoint_data.action and action_chance of each point. */
   actions: Uint32Array
   actionChances: Uint8Array
+  /** Yards per second to each point (0: the creature's own speed) and whether the way through it is a curve (waypoint_data.velocity, smoothTransition); only on a server that has them (AzerothCore). */
+  velocities?: Float32Array
+  smooth?: Uint8Array
   /** 3 floats per point. */
   points: Float32Array
   /** Some creature on it has MovementType 2 (waypoints): the path is walked, not only stored. */
@@ -484,6 +487,9 @@ export interface ObjectDetails {
       moveType: number
       action: number
       actionChance: number
+      /** AzerothCore only (see WaypointPath.velocities). */
+      velocity?: number
+      smooth?: boolean
     }[]
   }
   /** Game objects: type (GameObjectType) and size. */

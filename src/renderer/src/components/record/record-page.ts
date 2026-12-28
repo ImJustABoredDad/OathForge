@@ -24,6 +24,7 @@ import { currentPage, emitLocal, fillSlot } from '../../plugins/registry'
 import { recordHooks } from '../../plugins/editor'
 import { pageHeader } from '../page-header'
 import { plural } from '@shared/text'
+import { noteShown } from '../../lib/log'
 
 export interface RecordApi<R> {
   load(entry: number): Promise<R | null>
@@ -65,6 +66,8 @@ export interface RecordPageConfig<R, L extends ListItem> {
   lookupKind?: LookupKind
   /** Under the entry box of New and Duplicate (default: the next free entry). */
   entryHint?: string
+  /** The lowest entry New and Duplicate accept (default 1). */
+  minEntry?: number
   /** Shown between the page header and the list (e.g. the loot table tabs). */
   subheader?: HTMLElement
   /** False when records have no name of their own (loot): New and Duplicate only ask for the entry. */
@@ -183,6 +186,7 @@ export function renderRecordPage<R, L extends ListItem>(
   }
 
   function setStatus(kind: StatusKind, message = ''): void {
+    if (kind === 'error') noteShown(message)
     const icon = { ok: faCircleCheck, error: faCircleXmark, busy: faSpinner, '': null }[kind]
     status.dataset.kind = kind
     status.replaceChildren(icon ? fa(icon, kind === 'busy' ? 'fa-spin' : '') : '', message)
@@ -362,7 +366,9 @@ export function renderRecordPage<R, L extends ListItem>(
           kind: 'primary',
           onClick: async () => {
             const text = entryInput.value.trim()
-            if (!/^\d+$/.test(text) || Number(text) < 1) throw new Error('Entry must be a whole number above 0.')
+            const min = config.minEntry ?? 1
+            if (!/^\d+$/.test(text) || Number(text) < min)
+              throw new Error(`Entry must be a whole number above ${min - 1}.`)
             if (hasName && !nameInput.value.trim()) throw new Error('Name is required.')
             const entry = Number(text)
             // The source's id is in the table's key column: entry, Entry (loot), ID (npc_text)…

@@ -95,10 +95,11 @@ export function gearRow(draft: GearSetDraft, i: number): Row {
     RequiredLevel: draft.requiredLevel,
     InventoryType: slot === 'chest' && draft.robe ? 20 : inventory,
     displayid: piece.displayId,
-    StatsCount: 10,
     armor: weighted(draft.armor, weight),
     socketBonus: draft.socketBonus
   }
+  // AzerothCore counts the used stats itself.
+  if ('StatsCount' in row) row.StatsCount = 10
   for (const school of SCHOOLS) row[school + '_res'] = weighted(draft.resistances[school], weight)
   draft.stats.forEach(({ type, value }, j) => {
     row['stat_type' + (j + 1)] = type

@@ -2,6 +2,7 @@ import type { Dispose, PluginApi } from '@shared/plugin-api'
 import { APP_VERSION } from '../../../app-version'
 import type { PluginInfo } from '@shared/plugins'
 import { debounce, errorMessage } from '../lib/dom'
+import { writeLog } from '../lib/log'
 import { CheckStop, createPluginApi, type CheckReport } from './api'
 import { CORE_PLUGINS, type CorePlugin } from '../core-plugins'
 import { addPage } from './registry'
@@ -155,6 +156,9 @@ async function coreInfos(): Promise<PluginInfo[]> {
   }))
 }
 
+/** A subscription plugin without a subscription: the Plugins page shows this one as a dialog of its own. */
+export class SubscribersOnly extends Error {}
+
 /** Turns a plugin on (after checking it: errors stop it from being turned on) or off. */
 export async function setPluginEnabled(id: string, on: boolean): Promise<void> {
   if (states.get(id)?.info.core) {
@@ -172,6 +176,8 @@ export async function setPluginEnabled(id: string, on: boolean): Promise<void> {
     return
   }
   if (on) {
+    const refused = await window.api.plugins.refusal(id)
+    if (refused) throw new SubscribersOnly(refused)
     const check = await checkPlugin(id)
     if (check.errors.length) throw new Error(`It can't be turned on:\n${check.errors.join('\n')}`)
   }
@@ -180,6 +186,13 @@ export async function setPluginEnabled(id: string, on: boolean): Promise<void> {
   if (state) state.info = { ...state.info, enabled: on }
   if (on) await startPlugin(id, true)
   else await stopPlugin(id)
+}
+
+/** Turns off the subscription plugins that are on but no longer may be. Returns why, for each. */
+export async function stopLapsed(): Promise<string[]> {
+  const lapsed = await window.api.plugins.lapsed()
+  for (const { id } of lapsed) await setPluginEnabled(id, false)
+  return lapsed.map(({ reason }) => reason)
 }
 
 /** After a core plugin was turned on: the ones listed after it restart so the sidebar keeps the list's order. */
@@ -370,6 +383,8 @@ async function stopPlugin(id: string, forget = false): Promise<void> {
 }
 
 function fail(state: PluginState, message: string): void {
+  if (state.info.core) writeLog({ level: 'error', source: state.info.id, text: message })
+  else writeLog({ level: 'error', plugin: state.info.id, text: message })
   state.status = 'error'
   state.error = message
   log(state, `Error: ${message}`)

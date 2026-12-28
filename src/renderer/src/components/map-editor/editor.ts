@@ -28,6 +28,8 @@ import { ALL_PHASES, type ViewTool, type WorldView } from '../world/world-view'
 import { errorMessage, h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
 import { matrixScale } from '../world/math'
+import { currentVersion } from '../../plugins/versions'
+import { AZEROTHCORE } from '@shared/versions'
 
 /**
  * The Map page's editor: spawning, moving, turning and deleting creatures and game objects, and
@@ -546,7 +548,8 @@ export class MapEditor implements ViewTool {
         delay: path.delays[i]!,
         moveType: path.moveTypes[i]!,
         action: path.actions[i]!,
-        actionChance: path.actionChances[i]!
+        actionChance: path.actionChances[i]!,
+        ...extrasOf(path, i)
       })
     }
     draft = { id: o.path, guid: o.guid, fromTemplate, points }
@@ -569,7 +572,8 @@ export class MapEditor implements ViewTool {
         delay: path.delays[i]!,
         moveType: path.moveTypes[i]!,
         action: path.actions[i]!,
-        actionChance: path.actionChances[i]!
+        actionChance: path.actionChances[i]!,
+        ...extrasOf(path, i)
       })
     }
     return out
@@ -646,7 +650,8 @@ export class MapEditor implements ViewTool {
       delay: 0,
       moveType: previous?.moveType ?? 0,
       action: 0,
-      actionChance: 100
+      actionChance: 100,
+      ...(previous?.smooth !== undefined && { velocity: previous.velocity ?? 0, smooth: previous.smooth })
     })
     this.pathChanged(o)
     this.view.highlightPoint(index)
@@ -1475,6 +1480,31 @@ export class MapEditor implements ViewTool {
         )
       ]
     ]
+    // waypoint_data has these two on AzerothCore only.
+    if (currentVersion() === AZEROTHCORE) {
+      const smoothBox = h('input', { type: 'checkbox' })
+      smoothBox.checked = !!w.smooth
+      smoothBox.addEventListener('change', () => set({ smooth: smoothBox.checked }))
+      fields.splice(
+        4,
+        0,
+        [
+          'Speed (yd/s)',
+          num(round(w.velocity ?? 0), 0.5, 'How fast it goes to this point (velocity); 0 for its own walk or run speed', (n) =>
+            set({ velocity: Math.max(0, n) })
+          )
+        ],
+        [
+          'Smooth',
+          h(
+            'label',
+            { class: 'check', title: 'Goes through this point on a curve instead of turning at it (smoothTransition)' },
+            smoothBox,
+            h('span', {}, 'Curve through it')
+          )
+        ]
+      )
+    }
     return h(
       'div',
       { class: 'map-wp-card' },
@@ -1533,7 +1563,8 @@ export class MapEditor implements ViewTool {
           delay: 0,
           moveType: c.moveType,
           action: 0,
-          actionChance: 100
+          actionChance: 100,
+          ...(c.smooth !== undefined && { velocity: c.velocity ?? 0, smooth: c.smooth })
         }
       })
     }
@@ -1645,6 +1676,11 @@ export class MapEditor implements ViewTool {
   }
 }
 
+/** What only some servers have per point (see WaypointPath.velocities). */
+function extrasOf(path: WaypointPath, i: number): Pick<WaypointEdit, 'velocity' | 'smooth'> {
+  return path.velocities ? { velocity: path.velocities[i]!, smooth: !!path.smooth?.[i] } : {}
+}
+
 /** A facing in radians as whole degrees, 0–359. */
 function degreesOf(radians: number): number {
   return Math.round((((radians * DEG) % 360) + 360) % 360) % 360
@@ -1684,6 +1720,10 @@ function toWaypointPath(draft: PathDraft, walked: boolean): WaypointPath {
     moveTypes: Uint8Array.from(draft.points, (w) => w.moveType),
     actions: Uint32Array.from(draft.points, (w) => w.action),
     actionChances: Uint8Array.from(draft.points, (w) => w.actionChance),
+    ...(draft.points.some((w) => w.velocity !== undefined || w.smooth !== undefined) && {
+      velocities: Float32Array.from(draft.points, (w) => w.velocity ?? 0),
+      smooth: Uint8Array.from(draft.points, (w) => (w.smooth ? 1 : 0))
+    }),
     points,
     walked
   }

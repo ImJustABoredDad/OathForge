@@ -14,8 +14,8 @@ import type { ModelService } from '../client/models'
 import { Tooltips } from '../client/tooltips'
 import type { Reaction } from '@shared/model'
 import type { WorldDatabase } from '../database/pool'
-import { sql } from '../database/queries'
-import type { QueryName } from '../database/queries/trinitycore-335'
+import { hasQuery, sql } from '../database/queries'
+import type { StatementName } from '../database/query-files'
 import type { DbcFile } from '../dbc/reader'
 import { gameEventStates } from './game-events'
 
@@ -47,11 +47,19 @@ const CREATURE_LINKS: [string, string][] = [
   ['creature_movement_override', 'SpawnId'],
   ['creature_formations', 'memberGUID'],
   // A deleted leader would leave its members following nobody.
-  ['creature_formations', 'leaderGUID']
+  ['creature_formations', 'leaderGUID'],
+  // AzerothCore's pools: a table for each kind (TrinityCore's pool_members holds both).
+  ['pool_creature', 'guid']
 ]
 const OBJECT_LINKS: [string, string][] = [
   ['gameobject_addon', 'guid'],
-  ['game_event_gameobject', 'guid']
+  ['game_event_gameobject', 'guid'],
+  ['pool_gameobject', 'guid']
+]
+/** Tables of both kinds of spawn, by spawnType (0 creature, 1 game object) and spawnId: groups, and AzerothCore's random entries. */
+const TYPED_LINKS: [table: string, label: string][] = [
+  ['spawn_group', 'Spawn group memberships'],
+  ['spawn_entry', 'Random entries']
 ]
 
 const DEGREES = 180 / Math.PI
@@ -170,7 +178,7 @@ export class MapObjectRepository {
     const [creatureRows] = await pool.query<RowDataPacket[]>(sql('map.creature_spawns'), [mapId])
     const [objectRows] = await pool.query<RowDataPacket[]>(sql('map.gameobject_spawns'), [mapId])
 
-    const optional = async (name: QueryName, values: unknown[] = []): Promise<RowDataPacket[]> =>
+    const optional = async (name: StatementName, values: unknown[] = []): Promise<RowDataPacket[]> =>
       (await pool.query<RowDataPacket[]>(sql(name), values).catch(() => [[]] as [RowDataPacket[]]))[0]
 
     // What creatures hold (creature_equip_template sets by creature) and who follows whom.
@@ -286,18 +294,42 @@ export class MapObjectRepository {
       const [points] = await pool.query<RowDataPacket[]>(sql('map.waypoint_points'), [[...pathIds]])
       const byId = new Map<
         number,
-        { ids: number[]; delays: number[]; facings: number[]; moveTypes: number[]; actions: number[]; chances: number[]; values: number[] }
+        {
+          ids: number[]
+          delays: number[]
+          facings: number[]
+          moveTypes: number[]
+          actions: number[]
+          chances: number[]
+          velocities: number[]
+          smooth: number[]
+          values: number[]
+        }
       >()
       for (const row of points) {
         const id = Number(row.id)
         let list = byId.get(id)
-        if (!list) byId.set(id, (list = { ids: [], delays: [], facings: [], moveTypes: [], actions: [], chances: [], values: [] }))
+        if (!list) byId.set(id, (list = {
+            ids: [],
+            delays: [],
+            facings: [],
+            moveTypes: [],
+            actions: [],
+            chances: [],
+            velocities: [],
+            smooth: [],
+            values: []
+          }))
         list.ids.push(Number(row.point))
         list.delays.push(Number(row.delay))
         list.facings.push(row.orientation === null ? NaN : Number(row.orientation))
         list.moveTypes.push(Number(row.move_type))
         list.actions.push(Number(row.action ?? 0))
         list.chances.push(Number(row.action_chance ?? 100))
+        if (row.velocity !== undefined) {
+          list.velocities.push(Number(row.velocity))
+          list.smooth.push(Number(row.smoothTransition) ? 1 : 0)
+        }
         // Render coordinates: (X, Y, Z) → (−Y, Z, −X).
         list.values.push(-Number(row.position_y), Number(row.position_z), -Number(row.position_x))
       }
@@ -310,6 +342,9 @@ export class MapObjectRepository {
           moveTypes: new Uint8Array(list.moveTypes),
           actions: new Uint32Array(list.actions),
           actionChances: new Uint8Array(list.chances),
+          ...(list.velocities.length
+            ? { velocities: new Float32Array(list.velocities), smooth: new Uint8Array(list.smooth) }
+            : {}),
           points: new Float32Array(list.values),
           walked: walked.has(id)
         })
@@ -415,7 +450,10 @@ export class MapObjectRepository {
             delay: Number(p.delay),
             moveType: Number(p.move_type),
             action: Number(p.action ?? 0),
-            actionChance: Number(p.action_chance ?? 100)
+            actionChance: Number(p.action_chance ?? 100),
+            ...(p.velocity === undefined
+              ? {}
+              : { velocity: Number(p.velocity), smooth: !!Number(p.smoothTransition) })
           }))
         }
       }
@@ -531,7 +569,7 @@ export class MapObjectRepository {
     const conn = await this.db.pool().getConnection()
     try {
       const tables = await existingTables(conn)
-      const count = async (name: QueryName, params: unknown[], values?: Record<string, string>): Promise<number> => {
+      const count = async (name: StatementName, params: unknown[], values?: Record<string, string>): Promise<number> => {
         const [rows] = await conn.query<RowDataPacket[]>(sql(name, values), params)
         return Number(rows[0]?.n) || 0
       }
@@ -560,6 +598,8 @@ export class MapObjectRepository {
         ]
         for (const [link, column, label] of links)
           if (tables.has(link)) add(label, await count('map.count_link', [creatures], { link, column }))
+        if (tables.has('pool_creature'))
+          add('Pool memberships', await count('map.count_link', [creatures], { link: 'pool_creature', column: 'guid' }))
         await this.countShared(tables, count, add, 0, creatures, [0, 1], [0, 3])
       }
       if (objects.length) {
@@ -568,6 +608,8 @@ export class MapObjectRepository {
             'Game event links',
             await count('map.count_link', [objects], { link: 'game_event_gameobject', column: 'guid' })
           )
+        if (tables.has('pool_gameobject'))
+          add('Pool memberships', await count('map.count_link', [objects], { link: 'pool_gameobject', column: 'guid' }))
         await this.countShared(tables, count, add, 1, objects, [2, 3], [1, 2])
       }
     } finally {
@@ -579,7 +621,7 @@ export class MapObjectRepository {
   /** Pool, spawn group, linked respawn and SmartAI rows of spawns (type 0 creature, 1 object). */
   private async countShared(
     tables: Set<string>,
-    count: (name: QueryName, params: unknown[]) => Promise<number>,
+    count: (name: StatementName, params: unknown[], values?: Record<string, string>) => Promise<number>,
     add: (label: string, n: number) => void,
     type: number,
     guids: number[],
@@ -589,6 +631,8 @@ export class MapObjectRepository {
     if (tables.has('pool_members')) add('Pool memberships', await count('map.count_pool_members', [type, guids]))
     if (tables.has('spawn_group_spawns'))
       add('Spawn group memberships', await count('map.count_spawn_group_members', [type, guids]))
+    for (const [link, label] of TYPED_LINKS)
+      if (tables.has(link)) add(label, await count('map.count_typed_spawn_link', [type, guids], { link }))
     if (tables.has('smart_scripts'))
       add('SmartAI script lines', await count('map.count_spawn_smart_scripts', [type, guids.map((g) => -g)]))
     if (tables.has('linked_respawn'))
@@ -631,6 +675,8 @@ export class MapObjectRepository {
         const type = isCreature ? 0 : 1
         if (tables.has('pool_members')) await conn.query(sql('map.delete_pool_member'), [type, d.guid])
         if (tables.has('spawn_group_spawns')) await conn.query(sql('map.delete_spawn_group_member'), [type, d.guid])
+        for (const [link] of TYPED_LINKS)
+          if (tables.has(link)) await conn.query(sql('map.delete_typed_spawn_link', { link }), [type, d.guid])
         if (tables.has('smart_scripts')) await conn.query(sql('map.delete_spawn_smart_scripts'), [type, -d.guid])
         if (tables.has('linked_respawn')) {
           // linkType: 0 creature→creature, 1 creature→object, 2 object→object, 3 object→creature.
@@ -694,7 +740,9 @@ export class MapObjectRepository {
         }
         await conn.query(sql('map.delete_waypoints'), [id])
         if (p.points.length) {
-          await conn.query(sql('map.save_waypoints'), [
+          // A server with a speed and a smooth transition per point (AzerothCore) also takes a point with no facing.
+          const smooth = hasQuery('map.save_smooth_waypoints')
+          await conn.query(sql(smooth ? 'map.save_smooth_waypoints' : 'map.save_waypoints'), [
             p.points.map((w, i) => [
               id,
               i + 1,
@@ -702,11 +750,12 @@ export class MapObjectRepository {
               w.position[1],
               w.position[2],
               // The column can be NOT NULL: a point with no facing is saved as 0.
-              w.orientation ?? 0,
+              w.orientation ?? (smooth ? null : 0),
               Math.max(0, Math.round(w.delay)),
               w.moveType,
               w.action ?? 0,
-              w.actionChance ?? 100
+              w.actionChance ?? 100,
+              ...(smooth ? [w.velocity ?? 0, w.smooth ? 1 : 0] : [])
             ])
           ])
         }

@@ -8,6 +8,7 @@ import type {
   Dispose,
   EditorsApi,
   ElementBuilder,
+  LogWriter,
   MenuItemDef,
   PageArgs,
   PageDef as PluginPageDef,
@@ -64,6 +65,8 @@ import { pickSpellIcon, spellIconImage } from '../components/spell-icon'
 import { createTabs } from '../components/tabs'
 import { toast } from '../components/toast'
 import { debounce, errorMessage, h } from '../lib/dom'
+import { noteLogged, writeLog } from '../lib/log'
+import { LOG_FILE_NAME, logText, type LogLevel } from '@shared/logs'
 import { fa } from '../lib/icons'
 import { invalidateLookups, resolveLookup } from '../lib/lookup-cache'
 import { navigate } from '../lib/navigation'
@@ -160,7 +163,9 @@ export function createPluginApi(ctx: ApiContext): PluginApi {
   }
   const warn = (message: string): void => {
     ctx.report.warnings.push(message)
-    if (live) ctx.log(`Warning: ${message}`)
+    if (!live) return
+    ctx.log(`Warning: ${message}`)
+    ownLog.warn(message)
   }
   /** Checks `value` is a function; returns false (after reporting) when it isn't. */
   const isFunction = (value: unknown, what: string): boolean => {
@@ -258,6 +263,7 @@ export function createPluginApi(ctx: ApiContext): PluginApi {
         const cleanup = await render(target, { ...(args ?? {}) })
         return typeof cleanup === 'function' ? { dispose: cleanup } : {}
       } catch (err) {
+        ownLog.error(`${title ?? 'view'}: drawing failed:`, err)
         ctx.log(`${title ?? 'view'}: drawing failed: ${errorMessage(err)}`)
         target.replaceChildren(h('div', { class: 'plugin-error' }, `${manifest.name}: ${errorMessage(err)}`))
         return {}
@@ -307,6 +313,7 @@ export function createPluginApi(ctx: ApiContext): PluginApi {
           void Promise.resolve()
             .then(() => def.onClick())
             .catch((err) => {
+              ownLog.error(`${def.title}:`, err)
               ctx.log(`${def.title}: ${errorMessage(err)}`)
               toast(`${manifest.name}: ${errorMessage(err)}`, 'error')
             })
@@ -649,9 +656,24 @@ export function createPluginApi(ctx: ApiContext): PluginApi {
   }
 
   const logLine = (prefix: string, values: unknown[]): void => {
-    const text = values.map((v) => (typeof v === 'string' ? v : safeJson(v))).join(' ')
+    const text = values.map((v) => (typeof v === 'string' ? v : v instanceof Error ? v.message : safeJson(v))).join(' ')
     ctx.log(prefix + text)
   }
+
+  /** One of core.logger's three functions: the plugin's log file, or `file`, or the app's log. */
+  const writer = (to: 'plugin' | 'app', file?: string): LogWriter => {
+    const write =
+      (level: LogLevel) =>
+      (...values: unknown[]): void => {
+        // The check's dry run leaves no trace in the files.
+        if (!live) return
+        if (level === 'error') noteLogged(values)
+        const text = logText(...values)
+        writeLog(to === 'app' ? { level, source: `plugin ${id}`, text } : { level, plugin: id, file, text })
+      }
+    return { info: write('info'), warn: write('warn'), error: write('error') }
+  }
+  const ownLog = writer('plugin')
 
   // ── core.settings ────────────────────────────────────────────────
 
@@ -804,18 +826,29 @@ export function createPluginApi(ctx: ApiContext): PluginApi {
       emit: data('core.events.emit', (event: string, payload?: unknown) => emit(event, payload))
     },
     logger: {
+      // In the developer console all three are console.log: console.warn and console.error write to the app's log.
       info: (...values) => {
         console.log(`[${id}]`, ...values)
+        ownLog.info(...values)
         logLine('', values)
       },
       warn: (...values) => {
-        console.warn(`[${id}]`, ...values)
+        console.log(`[${id}] Warning:`, ...values)
+        ownLog.warn(...values)
         logLine('Warning: ', values)
       },
       error: (...values) => {
-        console.error(`[${id}]`, ...values)
+        console.log(`[${id}] Error:`, ...values)
+        ownLog.error(...values)
         logLine('Error: ', values)
-      }
+      },
+      file(name) {
+        if (typeof name !== 'string' || !LOG_FILE_NAME.test(name))
+          fail('core.logger.file: the name must start with a letter and have only letters, digits, dashes and underscores (up to 41).')
+        return writer('plugin', name)
+      },
+      app: writer('app'),
+      openFolder: data('core.logger.openFolder', () => window.api.logs.openFolder())
     },
     utils: { debounce, errorMessage, formatMoney },
     onDeactivate(fn) {

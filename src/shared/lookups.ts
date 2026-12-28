@@ -17,6 +17,7 @@ export type LookupKind =
   | 'pageText' // page_text
   | 'broadcastText' // broadcast_text
   | 'npcText' // npc_text
+  | 'creatureImmunities' // creature_immunities (AzerothCore; its ids can be below 0)
   | 'gossipMenu' // gossip_menu / gossip_menu_option
   | 'creatureLoot' // creature_loot_template
   | 'pickpocketLoot' // pickpocketing_loot_template
@@ -63,6 +64,7 @@ export const LOOKUP_TITLES: Record<LookupKind, string> = {
   pageText: 'Page text',
   broadcastText: 'Broadcast text',
   npcText: 'NPC text',
+  creatureImmunities: 'Immunities',
   gossipMenu: 'Gossip menu',
   creatureLoot: 'Creature loot',
   pickpocketLoot: 'Pickpocket loot',
@@ -103,6 +105,9 @@ export const NOT_SEARCHABLE: ReadonlySet<LookupKind> = new Set<LookupKind>([
   'randomEnchant',
   'gameobjectLoot'
 ])
+
+/** Kinds whose ids can be below 0 (0 is still none). */
+export const SIGNED_KINDS: ReadonlySet<LookupKind> = new Set<LookupKind>(['creatureImmunities'])
 
 export const isSearchable = (kind: LookupKind): boolean => !NOT_SEARCHABLE.has(kind)
 

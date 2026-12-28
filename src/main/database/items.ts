@@ -76,7 +76,7 @@ export class ItemRepository extends SingleTableRepository<ItemListItem> {
     const ids = [...new Set(entries.map((entry) => checkEntry(entry)))].sort((a, b) => a - b)
     // Bound individual query sizes without limiting the selection.
     for (let i = 0; i < ids.length; i += 1000) {
-      const [batch] = await conn.query<RowDataPacket[]>(query, [modifierColumns, ids.slice(i, i + 1000)])
+      const [batch] = await conn.query<RowDataPacket[]>(query, [modifierColumns(), ids.slice(i, i + 1000)])
       for (const row of batch) rows.push({ ...row })
     }
     if (rows.length !== ids.length)
@@ -103,7 +103,7 @@ export class ItemRepository extends SingleTableRepository<ItemListItem> {
       const locked = await this.readModifiers(conn, ids, true)
       for (const row of locked) {
         const patch = byId.get(Number(row.entry))!
-        if (modifierColumns.some((key) => row[key] !== patch.before[key]))
+        if (modifierColumns().some((key) => row[key] !== patch.before[key]))
           throw new Error('Item ' + row.entry + ' changed since preview. Refresh and review again.')
         const [result] = await conn.query<ResultSetHeader>(update, [
           itemTemplate.name,

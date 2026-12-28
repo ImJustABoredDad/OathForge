@@ -22,6 +22,7 @@ import type { SettingsStore } from '../settings/store'
 import { buildDbc, compareDbc, layoutProblem, parseDbc, readHeader, type DbcRow } from './codec'
 import { AUTO_ID, dbcDefinitions, definitionForTable, type DbcColumn, type DbcDefinition } from './definitions'
 import { sql } from '../database/queries'
+import { logApp } from '../logs'
 import { recorder } from '../database/recorder'
 import { errorText } from '@shared/text'
 
@@ -568,6 +569,7 @@ export class DbcDatabase {
   private log(level: DbcLogLine['level'], text: string): void {
     const log = this.job!.log
     log.push({ level, text })
+    if (level === 'error') logApp('error', `dbc: ${this.job!.title}`, text)
     if (log.length > 2000) log.splice(0, log.length - 2000)
     this.send()
   }

@@ -16,6 +16,9 @@ function series(table: string, prefix: string, count: number, mode?: Link[2]): L
   return Array.from({ length: count }, (_, i) => [table, prefix + (i + 1), mode])
 }
 
+/** Tables of spawns by kind (spawnType 0: creature, 1: game object) that name the entry: AzerothCore's random spawns. */
+const TYPED_ENTRIES = ['spawn_entry', 'spawn_group_entry']
+
 // Only columns with a known meaning. Spawn GUIDs and independent loot IDs stay unchanged.
 const identities = {
   creature: {
@@ -37,6 +40,7 @@ const identities = {
       ['creature_text_locale', 'CreatureID'],
       ['creature_questitem', 'CreatureEntry'],
       ['creature_template_model', 'CreatureID'],
+      ['creature_default_trainer', 'CreatureId'],
       ...series('creature_template', 'difficulty_entry_', 3),
       ...series('creature_template', 'KillCredit', 2),
       ...series('quest_template', 'RequiredNpcOrGo', 4)
@@ -56,23 +60,26 @@ const identities = {
   },
   item: {
     key: ['item_template', 'entry'],
-    links: [
-      ['item_template_locale', 'ID'],
-      ['item_template_locale', 'entry'],
-      ['npc_vendor', 'item'],
-      ['creature_questitem', 'ItemId'],
-      ['gameobject_questitem', 'ItemId'],
-      ...series('creature_equip_template', 'ItemID', 3),
-      ['quest_template', 'StartItem'],
-      ...series('quest_template', 'ItemDrop', 4),
-      ...series('quest_template', 'RewardItem', 4),
-      ...series('quest_template', 'RewardChoiceItemID', 6),
-      ...series('quest_template', 'RequiredItemId', 6),
-      ...LOOT_TABLES.map(({ table }): Link => [table, 'Item', 'loot']),
-      ['item_loot_template', 'Entry'],
-      ['prospecting_loot_template', 'Entry'],
-      ['milling_loot_template', 'Entry']
-    ]
+    // Read at each use: the game version selected decides which loot tables there are.
+    get links(): Link[] {
+      return [
+        ['item_template_locale', 'ID'],
+        ['item_template_locale', 'entry'],
+        ['npc_vendor', 'item'],
+        ['creature_questitem', 'ItemId'],
+        ['gameobject_questitem', 'ItemId'],
+        ...series('creature_equip_template', 'ItemID', 3),
+        ['quest_template', 'StartItem'],
+        ...series('quest_template', 'ItemDrop', 4),
+        ...series('quest_template', 'RewardItem', 4),
+        ...series('quest_template', 'RewardChoiceItemID', 6),
+        ...series('quest_template', 'RequiredItemId', 6),
+        ...LOOT_TABLES.map(({ table }): Link => [table, 'Item', 'loot']),
+        ['item_loot_template', 'Entry'],
+        ['prospecting_loot_template', 'Entry'],
+        ['milling_loot_template', 'Entry']
+      ]
+    }
   },
   quest: {
     key: ['quest_template', 'ID'],
@@ -147,6 +154,13 @@ export async function changeId<R>(
       ])
       if (scripts.warningStatus) throw new Error('Could not safely update smart_scripts.')
     }
+    if (kind === 'creature' || kind === 'gameobject')
+      for (const name of TYPED_ENTRIES) {
+        if (!columns.get(name)?.has('spawntype')) continue
+        const type = kind === 'creature' ? 0 : 1
+        const [changed] = await conn.query<ResultSetHeader>(sql('schema.change_spawn_entry'), [name, to, type, from])
+        if (changed.warningStatus) throw new Error(`Could not safely update ${name}.entry.`)
+      }
     const saved = await load(to, conn)
     if (!saved) throw new Error(`Could not read back ID ${to}.`)
     return saved

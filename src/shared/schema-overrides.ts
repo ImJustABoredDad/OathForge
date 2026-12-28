@@ -1,5 +1,7 @@
 import type { Dispose, EnumPatch, TablePatch } from './plugin-api'
 import type { FieldDef, Option, TableDef } from './schema'
+import { LOOT_ROW_KEYS, LOOT_TABLES, type LootTableId } from './loot/tables'
+import { builtInVersion } from './versions'
 
 /**
  * Table definitions and value lists are shared constants the whole UI reads (the editors, validation, the field
@@ -100,14 +102,20 @@ export function overridableEnums(): string[] {
   return [...enums.keys()].sort()
 }
 
+const isAscending = (list: Option[]): boolean =>
+  list.every((o, i) => typeof o.value === 'number' && (i === 0 || o.value > Number(list[i - 1]!.value)))
+
 function applyEnum(state: EnumState): void {
   let list = [...state.base]
   for (const layer of state.layers) {
     if (layer.replace) list = [...layer.replace]
     if (layer.remove?.length) list = list.filter((o) => !layer.remove!.includes(o.value))
     if (layer.add?.length) {
+      // A list in number order (flags) stays in order; any other gets the new ones at the end.
+      const ordered = isAscending(list) && isAscending(layer.add)
       list = list.filter((o) => !layer.add!.some((a) => a.value === o.value))
       list.push(...layer.add)
+      if (ordered) list.sort((a, b) => Number(a.value) - Number(b.value))
     }
   }
   state.list.splice(0, state.list.length, ...list)
@@ -123,5 +131,26 @@ export function overrideEnum(path: string, patch: EnumPatch): Dispose {
   return () => {
     state.layers = state.layers.filter((l) => l !== patch)
     applyEnum(state)
+  }
+}
+
+/**
+ * Lays a built-in game version's differences (shared/versions.ts) over the definitions until the returned function is
+ * called. An id that isn't a built-in version's changes nothing.
+ */
+export function applyBuiltInVersion(id: string): Dispose {
+  const version = builtInVersion(id)
+  if (!version) return () => {}
+  const undo = [
+    ...version.tables.map(([table, patch]) => overrideTable(table, patch)),
+    ...version.enums.map(([list, patch]) => overrideEnum(list, patch))
+  ]
+  Object.assign(LOOT_ROW_KEYS, version.lootRowKeys)
+  const lootTables = version.lootTables ?? []
+  LOOT_TABLES.push(...lootTables)
+  return () => {
+    undo.reverse().forEach((off) => off())
+    for (const table of Object.keys(LOOT_ROW_KEYS)) delete LOOT_ROW_KEYS[table as LootTableId]
+    for (const table of lootTables) LOOT_TABLES.splice(LOOT_TABLES.indexOf(table), 1)
   }
 }
