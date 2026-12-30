@@ -3,8 +3,12 @@ import { noteShown } from '../lib/log'
 
 let stack: HTMLElement | null = null
 
-/** A short message in the bottom right corner that goes away by itself (or on a click). */
-export function toast(message: string, kind: 'info' | 'success' | 'error' = 'info'): void {
+/** A short message in the bottom right corner that goes away by itself (or on a click). `seconds`: how long it stays. */
+export function toast(
+  message: string,
+  kind: 'info' | 'success' | 'error' = 'info',
+  seconds = kind === 'error' ? 8 : 4
+): void {
   if (kind === 'error') noteShown(message)
   if (!stack?.isConnected) {
     stack = h('div', { class: 'toast-stack' })
@@ -14,5 +18,5 @@ export function toast(message: string, kind: 'info' | 'success' | 'error' = 'inf
   const remove = (): void => el.remove()
   el.addEventListener('click', remove)
   stack.append(el)
-  setTimeout(remove, kind === 'error' ? 8000 : 4000)
+  setTimeout(remove, seconds * 1000)
 }

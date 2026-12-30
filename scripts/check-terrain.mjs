@@ -646,6 +646,27 @@ console.log('PASS: the paint brush keeps to its slope and height limits (mask)')
   assert.equal(texturePainter.fillEffect(s6, t, 99, { onlyTexture: 'tileset\\A.blp' }), true)
   texturePainter.finish(s6)
   assert.ok(grown().every((v) => v === 99))
+  // Swapping under the brush: only the cells that grow what is taken out.
+  const s7 = texturePainter.begin()
+  texturePainter.paintEffect(s7, ...spot(5, 5), { radius: 1 }, 77)
+  assert.equal(texturePainter.effectAt(...spot(5, 5)), 77)
+  texturePainter.fillEffect(s7, t, 55, { onlyEffects: new Set([77]) })
+  texturePainter.finish(s7)
+  assert.equal(texturePainter.effectAt(...spot(5, 5)), 55, 'what is taken out becomes what is put in')
+  assert.equal(grown().filter((v) => v === 99).length, grown().length - 1, 'the others stay')
+  // A chunk with four kinds: the swap takes the whole chunk's rather than another kind's place.
+  const s8 = texturePainter.begin()
+  texturePainter.paintEffect(s8, ...spot(1, 1), { radius: 1 }, 66)
+  texturePainter.paintEffect(s8, ...spot(1, 5), { radius: 1 }, 67)
+  const four = grown()
+  assert.equal(new Set(four).size, 4)
+  texturePainter.paintEffect(s8, ...spot(6, 2), { radius: 1, replaceRarest: true, onlyEffects: new Set([99]) }, 44)
+  texturePainter.finish(s8)
+  assert.deepEqual(
+    [...grown()],
+    [...four].map((v) => (v === 99 ? 44 : v)),
+    'the other three kinds stay'
+  )
   console.log('PASS: ground effects are read, painted, erased, undone, saved and kept by texture painting')
 }
 

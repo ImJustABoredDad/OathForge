@@ -43,6 +43,15 @@
   color: var(--text-muted);
 }
 
+.field-note strong {
+  color: var(--text);
+}
+
+.note-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
 .field-note[data-kind='warning'] {
   color: var(--warn);
 }

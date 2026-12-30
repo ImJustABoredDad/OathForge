@@ -39,6 +39,8 @@ import { QueryCatalog } from './database/queries'
 import { CoreBackends, lazy } from './core-backends'
 import { UpdateService } from './updates/service'
 import { AccountService } from './account/service'
+import { BugReports } from './bugs'
+import { UsageService } from './usage'
 import { IpcChannel } from '@shared/ipc'
 
 useLocalProfile() // before the app is ready
@@ -131,11 +133,16 @@ app.whenReady().then(async () => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IpcChannel.accountChanged, now)
   })
   await account.start()
+  const pluginStore = new PluginStore(account, plugins)
+  const usage = new UsageService(settings, () => pluginStore.offered())
+  usage.start()
 
   registerIpc({
     settings,
     updates,
     account,
+    usage,
+    bugs: new BugReports(account, settings, versions),
     backends,
     versions,
     creatures,
@@ -160,7 +167,7 @@ app.whenReady().then(async () => {
     serverData,
     mapObjects,
     plugins,
-    pluginStore: new PluginStore(account, plugins),
+    pluginStore,
     queries
   })
   createMainWindow(settings)

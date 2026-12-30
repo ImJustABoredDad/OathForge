@@ -39,7 +39,7 @@ export interface LibraryPlugin {
   size: number
   /** Whether it is installed and the website's is an update. */
   newer: boolean
-  /** The Oath Forge version the website's needs, when this one is too old for it. */
+  /** The Oath Forge series ("0.6") the website's needs, when this app is too old for it. */
   needsApp: string | null
 }
 

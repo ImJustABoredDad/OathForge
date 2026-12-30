@@ -429,7 +429,7 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
   const none = h(
     'div',
     { class: 'muted object-none' },
-    'Nothing selected. Click a model or WMO on the map.'
+    'Nothing selected. Click a model or WMO on the map; double-click selects every one like it.'
   )
   const hidden = h('div', { class: 'muted terrain-area-name' })
   const showAll = h(
@@ -504,6 +504,7 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
     ['Drag in', 'Drop a model from the list on the right'],
     ['Shift+click', 'Place the picked model'],
     ['Click', 'Select (Ctrl+click: add, Ctrl+drag: box)'],
+    ['Double-click', 'Select every one like it on the whole map'],
     ['T R G', 'Move, turn, size with the gizmo'],
     ['Del, H', 'Delete, hide (Shift+H: show all)'],
     ['Ctrl+C / V', 'Copy and paste']
@@ -591,7 +592,7 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
     }
     const { record, tile, copies, count } = found
     const wmo = 'extentsMin' in record
-    title.textContent = count > 1 ? `${shortName(record.path)} and ${count - 1} more` : shortName(record.path)
+    title.textContent = count > 1 ? `${shortName(record.path)} and ${(count - 1).toLocaleString()} more` : shortName(record.path)
     title.title = record.path
     about.textContent = `${wmo ? 'WMO' : 'Model'} ${record.uniqueId} · tile ${tile.x}_${tile.y}${copies > 1 ? ` (in ${copies} tiles)` : ''}`
     const [rx, ry, rz] = renderOf(record.position)

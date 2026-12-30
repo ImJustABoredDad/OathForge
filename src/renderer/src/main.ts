@@ -56,6 +56,26 @@ let pageCleanups: Dispose[] = []
 let piecesSwapped = false
 onProvidersChange(() => (piecesSwapped = true))
 
+/** The plugin a page or view belongs to, '' for the app's own: what the count of used tools goes by (main/usage.ts). */
+function toolOf(id: string): string {
+  if (id.startsWith('view:')) return id.slice(5).split('/')[0]!
+  const core = CORE_PLUGINS.find((p) => p.pages.some((page) => page.id === id))
+  if (core) return core.id
+  return pluginPageDefs().some((page) => page.id === id) ? id.split('.')[0]! : '' // "<plugin>.<page>"
+}
+
+/** Says once that used tools are counted, and only then lets it start. */
+async function tellOfUsage(): Promise<void> {
+  const { usage } = await window.api.settings.get()
+  if (usage.told) return
+  toast(
+    'Oath Forge reports that it is open and which tools get used, without your name, account or work, to see what to improve. You can opt out at any time under Settings → Other Settings.',
+    'info',
+    20
+  )
+  await window.api.settings.update('usage', { ...usage, told: true })
+}
+
 /** Draws a page into the content area, then lets plugins add to it. */
 async function show(id: string, render: PageDef['render'], args?: PageArgs): Promise<void> {
   closeCurrent()
@@ -63,6 +83,7 @@ async function show(id: string, render: PageDef['render'], args?: PageArgs): Pro
   currentArgs = args
   // Before drawing, so the page (and plugins' editor hooks on it) know which page it is.
   setCurrentPage(id)
+  void window.api.usage.opened(toolOf(id))
   piecesSwapped = false
   try {
     current = (await render(pageRoot, args)) ?? {}
@@ -188,6 +209,7 @@ function openMainWindow(): void {
     sidebar.refresh()
     void openPage(homePage())
     void offerUpdate()
+    tellOfUsage().catch((err) => console.warn('Usage:', errorMessage(err)))
   })
   // Plugins start after the first page has drawn, and can be turned on, off and reloaded at any
   // time: the open page is drawn again with their additions (editor tabs, buttons…) when it has

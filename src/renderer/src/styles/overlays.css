@@ -331,6 +331,30 @@
   overflow-wrap: anywhere;
 }
 
+/* Report a Bug (components/bug-report.ts). */
+.bug-log {
+  display: grid;
+  gap: 8px;
+}
+
+.bug-log summary {
+  width: fit-content;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.bug-log pre {
+  max-height: 200px;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.5;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
 .modal-error {
   color: var(--error);
 }

@@ -217,6 +217,23 @@ export class PluginHost {
     await rm(old, { recursive: true, force: true }).catch(() => {}) // A file still open: gone at the next update.
   }
 
+  /**
+   * Turns a plugin off and moves its folder to the Recycle Bin. Its settings, query set choice and stored data stay, so
+   * installing it again carries on with them.
+   */
+  async uninstall(id: string): Promise<void> {
+    const info = this.list().find((plugin) => plugin.id === id)
+    if (!info) throw new Error(`No plugin "${id}".`)
+    await this.setEnabled(id, false)
+    try {
+      await whenFree(() => shell.trashItem(info.folder))
+    } catch (err) {
+      throw new Error(
+        `"${id}" was turned off, but its folder could not be moved to the Recycle Bin. Close what has it open and try again. (${errorText(err)})`
+      )
+    }
+  }
+
   /** Rewrites core.d.ts and the types folder in the plugin's folder. */
   writeTypes(id: string): void {
     writePluginTypes(this.pluginDir(id))
@@ -491,11 +508,13 @@ export class PluginHost {
   }
 }
 
-/** Renames a folder. Windows refuses while something (a virus scanner, Explorer) looks into it: tried for a while. */
-async function moveFolder(from: string, to: string): Promise<void> {
+const moveFolder = (from: string, to: string): Promise<void> => whenFree(() => rename(from, to))
+
+/** Moves a folder. Windows refuses while something (a virus scanner, Explorer) looks into it: tried for a while. */
+async function whenFree(move: () => Promise<void>): Promise<void> {
   for (let tries = 1; ; tries++) {
     try {
-      return await rename(from, to)
+      return await move()
     } catch (err) {
       if (tries >= 10) throw err
       await new Promise((next) => setTimeout(next, 200))

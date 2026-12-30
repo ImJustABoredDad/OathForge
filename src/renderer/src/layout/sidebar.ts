@@ -1,6 +1,7 @@
 import {
   faAnglesLeft,
   faAnglesRight,
+  faBug,
   faCubes,
   faDatabase,
   faDesktop,
@@ -11,6 +12,7 @@ import {
   type IconDefinition
 } from '@fortawesome/free-solid-svg-icons'
 import { accountSection } from '../components/account'
+import { openBugReport } from '../components/bug-report'
 import { openModal } from '../components/modal'
 import { errorMessage, h } from '../lib/dom'
 import { fa } from '../lib/icons'
@@ -36,7 +38,7 @@ const GROUP_ICONS: Record<PageGroup, IconDefinition> = {
  * Fills `root` with the brand and the account (components/account.ts), then a row of icons, one per
  * group (Tools, Client, Database, Plugins), and the scrolling middle: the pages without a group and those of the one
  * group that is shown. Clicking a group's icon only shows its pages; opening a page shows the group it is in. A plugin's
- * page in one of the app's own groups is badged. Pinned under it: plugins' 'sidebar.bottom' slot, then one row of icons: Launch WoW, the bottom-pinned pages and the fold button. `pages` is asked again on every refresh().
+ * page in one of the app's own groups is badged. Pinned under it: plugins' 'sidebar.bottom' slot, then one row of icons: Launch WoW, the bottom-pinned pages, Report a Bug and the fold button. `pages` is asked again on every refresh().
  */
 export function createSidebar(root: HTMLElement, pages: () => PageDef[], onSelect: (id: string) => void): Sidebar {
   const buttons = new Map<string, HTMLButtonElement>()
@@ -72,6 +74,19 @@ export function createSidebar(root: HTMLElement, pages: () => PageDef[], onSelec
 
   const account = accountSection()
   const launch = launchButton()
+  const bug = h(
+    'button',
+    { class: 'sidebar-btn', type: 'button', title: 'Tell us about something that doesn’t work' },
+    fa(faBug),
+    h('span', {}, 'Report a Bug')
+  )
+  bug.addEventListener('click', () => {
+    const all = pages()
+    openBugReport(
+      all.map((page) => page.title),
+      all.find((page) => page.id === active)?.title ?? ''
+    )
+  })
   const toggle = h('button', { class: 'sidebar-btn sidebar-toggle', type: 'button' })
   /** Sets the width class and the toggle's look from `narrow`. */
   const applyNarrow = (): void => {
@@ -146,7 +161,7 @@ export function createSidebar(root: HTMLElement, pages: () => PageDef[], onSelec
         'div',
         { class: 'sidebar-bottom' },
         fillSlot('sidebar.bottom', {}),
-        h('div', { class: 'sidebar-bar' }, launch, ...all.filter((p) => p.bottom).map(button), toggle)
+        h('div', { class: 'sidebar-bar' }, launch, ...all.filter((p) => p.bottom).map(button), bug, toggle)
       )
     )
     applyNarrow()
@@ -169,11 +184,11 @@ export function createSidebar(root: HTMLElement, pages: () => PageDef[], onSelec
   }
 }
 
-/** Starts Wow.exe from the client folder (Settings → Data Settings); shows why when it can't. */
+/** Starts Wow.exe from the client folder, or the program set in its place (Settings → Data Settings); shows why when it can't. */
 function launchButton(): HTMLButtonElement {
   const btn = h(
     'button',
-    { class: 'sidebar-btn', title: 'Start Wow.exe from the client folder set in Settings' },
+    { class: 'sidebar-btn', title: 'Start WoW (Wow.exe in the client folder, or the program set in Settings)' },
     fa(faPlay),
     h('span', {}, 'Launch WoW')
   )

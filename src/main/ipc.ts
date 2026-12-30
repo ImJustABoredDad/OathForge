@@ -46,6 +46,9 @@ import type { PluginStore } from './plugins/store'
 import type { QueryCatalog } from './database/queries'
 import type { UpdateService } from './updates/service'
 import type { AccountService } from './account/service'
+import type { BugReport } from '@shared/bugs'
+import type { BugReports } from './bugs'
+import type { UsageService } from './usage'
 import type { PluginQueryRequest, PluginTemplate, PluginWindowRequest } from '@shared/plugins'
 import { errorText } from '@shared/text'
 import type { LogEntry } from '@shared/logs'
@@ -81,6 +84,8 @@ export interface Services {
   pluginStore: PluginStore
   updates: UpdateService
   account: AccountService
+  usage: UsageService
+  bugs: BugReports
   queries: QueryCatalog
 }
 
@@ -121,6 +126,8 @@ export function registerIpc({
   pluginStore,
   updates,
   account,
+  usage,
+  bugs,
   queries
 }: Services): void {
   ipcMain.handle(IpcChannel.settingsGet, () => settings.get())
@@ -140,6 +147,18 @@ export function registerIpc({
   ipcMain.handle(IpcChannel.pickFolder, async (e, title: string, defaultPath?: string) => {
     const window = BrowserWindow.fromWebContents(e.sender)
     const options = { title, defaultPath: defaultPath || undefined, properties: ['openDirectory' as const] }
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  })
+
+  ipcMain.handle(IpcChannel.pickExe, async (e, title: string, defaultPath?: string) => {
+    const window = BrowserWindow.fromWebContents(e.sender)
+    const options = {
+      title: String(title),
+      defaultPath: defaultPath || undefined,
+      properties: ['openFile' as const],
+      filters: [{ name: 'Programs', extensions: ['exe'] }]
+    }
     const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
@@ -391,6 +410,7 @@ export function registerIpc({
   ipcMain.handle(IpcChannel.pluginInstall, (_e, id: string) => pluginStore.install(id))
   ipcMain.handle(IpcChannel.pluginOffers, (_e, fresh?: boolean) => pluginStore.offers(fresh === true))
   ipcMain.handle(IpcChannel.pluginUpdate, (_e, id: string) => pluginStore.update(id))
+  ipcMain.handle(IpcChannel.pluginUninstall, (_e, id: string) => plugins.uninstall(id))
   ipcMain.handle(IpcChannel.pluginRefusal, (_e, id: string) => pluginStore.refusal(id))
   ipcMain.handle(IpcChannel.pluginLapsed, () => pluginStore.lapsed())
   ipcMain.handle(IpcChannel.pluginDevTools, (e) => e.sender.openDevTools({ mode: 'detach' }))
@@ -422,6 +442,11 @@ export function registerIpc({
     account.signup(name, email, password)
   )
   ipcMain.handle(IpcChannel.accountLogout, (_e, everywhere?: boolean) => account.logout(everywhere === true))
+
+  ipcMain.handle(IpcChannel.bugAbout, () => bugs.about())
+  ipcMain.handle(IpcChannel.bugLog, () => bugs.log())
+  ipcMain.handle(IpcChannel.bugSend, (_e, report: BugReport) => bugs.send(report))
+  ipcMain.handle(IpcChannel.usageOpened, (e, tool: string) => usage.opened(e.sender, String(tool)))
 
   ipcMain.handle(IpcChannel.updateCheck, () => updates.check())
   ipcMain.handle(IpcChannel.updateInstall, (e) => {

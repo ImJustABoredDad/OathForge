@@ -75,9 +75,11 @@ import { NavmeshLayer } from './navmesh'
 const CREATURE_REACH = 300
 /** How far ground effects are drawn while edit mode's tool for them is picked (more than in the game: it works from above). */
 const TOOL_EFFECT_REACH = 140
+/** …and how far ahead of the camera the middle of them may be: where it looks at the ground. */
+const TOOL_EFFECT_AHEAD = 260
 /** Over the cells the picked ground effect grows in, and the ones another does (RGBA). */
-const EFFECT_TINT: [number, number, number, number] = [110, 200, 120, 95]
-const OTHER_EFFECT_TINT: [number, number, number, number] = [110, 150, 200, 60]
+export const EFFECT_TINT: [number, number, number, number] = [110, 200, 120, 95]
+export const OTHER_EFFECT_TINT: [number, number, number, number] = [110, 150, 200, 60]
 /**
  * How far a creature or game object a yard across is drawn; bigger ones farther (see models.ts,
  * doodadReach). The server shows units within 100 yards on continents (Visibility.Distance.Continents),
@@ -900,6 +902,7 @@ export class WorldView {
   // ── Map ──────────────────────────────────────────────────────────
 
   private closeMap(): void {
+    this.held.clear()
     this.tileQueue.clear()
     for (const tile of this.tiles.values()) this.unloadTile(tile)
     this.tiles.clear()
@@ -1828,7 +1831,7 @@ export class WorldView {
     // A couple per frame: unloading frees GPU memory and removes hundreds of doodads.
     let unloaded = 0
     for (const [index, tile] of this.tiles) {
-      if (tile.pinned || this.tileDistance(tile.x, tile.y) <= reach + UNLOAD_MARGIN) continue
+      if (tile.pinned || this.held.has(index) || this.tileDistance(tile.x, tile.y) <= reach + UNLOAD_MARGIN) continue
       this.unloadTile(tile)
       this.tiles.delete(index)
       if (++unloaded >= 2) {
@@ -1903,6 +1906,7 @@ export class WorldView {
     const data = tile.data!
     tile.terrain = new TerrainMesh(data, tile.layers, this.terrainTextures, this.uniforms)
     tile.terrain.onTexture = () => this.invalidate()
+    this._terrainVersion++
     if (this.options.wireframe) tile.terrain.setWireframe(true)
     if (this.areaTint) this.tintTile(tile.terrain)
     this.terrainGroup.add(tile.terrain.mesh)
@@ -1925,6 +1929,7 @@ export class WorldView {
   private unloadTile(tile: TileState): void {
     tile.cancelled = true
     if (tile.terrain) {
+      this._terrainVersion++
       this.groundEffects.refresh()
       this.terrainGroup.remove(tile.terrain.mesh)
       tile.terrain.dispose()
@@ -2239,7 +2244,13 @@ export class WorldView {
       const matrix = next.doodads.matrices.subarray(i * 16, i * 16 + 16)
       const path = next.doodads.paths[next.doodads.models[i]!]!
       const was = before.get(id)
-      if (was === undefined) return this.doodads.add(key, path, matrix)
+      if (was === undefined) {
+        // It may be placed already, by the tile it came from: then it goes where this tile has it.
+        const placed = this.doodads.has(key)
+        this.doodads.add(key, path, matrix)
+        if (placed) this.doodads.move(key, matrix)
+        return
+      }
       if (data.doodads.paths[data.doodads.models[was]!]!.toLowerCase() !== path.toLowerCase()) {
         this.doodads.remove(key)
         this.doodads.add(key, path, matrix)
@@ -2253,13 +2264,66 @@ export class WorldView {
     const newIds = new Set(next.wmos.map((w) => w.uniqueId))
     for (const w of next.wmos) {
       const was = oldWmos.get(w.uniqueId)
-      if (!was) this.wmos.add(w)
-      else if (JSON.stringify(was) !== JSON.stringify(w)) this.wmos.move(w)
+      if (!was) {
+        const placed = this.wmos.has(w.uniqueId)
+        this.wmos.add(w)
+        if (placed) this.wmos.move(w)
+      } else if (JSON.stringify(was) !== JSON.stringify(w)) this.wmos.move(w)
     }
     for (const id of oldWmos.keys()) if (!newIds.has(id)) this.wmos.remove(id)
     data.doodads = next.doodads
     data.wmos = next.wmos
     this.invalidate()
+  }
+
+  /** refreshObjects for many tiles at once. */
+  refreshObjectsOf(tiles: Iterable<{ x: number; y: number }>): void {
+    this.doodads.together(() => {
+      for (const t of tiles) this.refreshObjects(t.x, t.y)
+    })
+  }
+
+  /** The tiles the open map has, as y * 64 + x. */
+  mapTiles(): number[] {
+    const out: number[] = []
+    this.map?.tiles.forEach((there, i) => there && out.push(i))
+    return out
+  }
+
+  /** Another number whenever a tile came on screen or left. */
+  get terrainVersion(): number {
+    return this._terrainVersion
+  }
+  private _terrainVersion = 0
+
+  /** Tiles kept loaded wherever the camera is (y * 64 + x). */
+  private readonly held = new Set<number>()
+
+  /** Loads these tiles (y * 64 + x) wherever the camera is and keeps them until the next call: none lets all go. */
+  holdTiles(tiles: Iterable<number>): void {
+    this.held.clear()
+    for (const index of tiles) {
+      if (!this.map?.tiles[index]) continue
+      this.held.add(index)
+      if (!this.tiles.has(index)) this.loadTile(index % 64, Math.floor(index / 64))
+    }
+    this.lastStreamAt.set(Infinity, 0, 0)
+    this.invalidate()
+  }
+
+  /** How many held tiles are still on their way. */
+  get heldLoading(): number {
+    let n = 0
+    for (const index of this.held) {
+      const tile = this.tiles.get(index)
+      if (tile && !tile.terrain && (tile.state === 'loading' || tile.state === 'ready')) n++
+    }
+    return n
+  }
+
+  /** The tile is within the view distance. */
+  tileInReach(x: number, y: number): boolean {
+    return this.tileDistance(x, y) <= this.options.viewDistance
   }
 
   /** The terrain tiles on screen (each has its TerrainTile, objects included). */
@@ -2348,6 +2412,15 @@ export class WorldView {
       else this.hiddenPlacements.delete(`${r.kind}:${r.uniqueId}`)
     }
     this.invalidate()
+  }
+
+  isPlacementHidden(kind: 'doodad' | 'wmo', uniqueId: number): boolean {
+    return this.hiddenPlacements.has(`${kind}:${uniqueId}`)
+  }
+
+  /** Loads a placed WMO's geometry now, however far away it is. */
+  wantWmo(uniqueId: number): void {
+    this.wmos.want(uniqueId)
   }
 
   /** Shows every placement Hide took away. */
@@ -2618,6 +2691,24 @@ export class WorldView {
     this.applyGroundEffects()
   }
 
+  /**
+   * What the ground effects are grown around: the camera, or for edit mode's tool the ground it looks at (from high
+   * up, all that grows around the camera itself is out of view).
+   */
+  effectCentre(): Vector3 {
+    const at = this.camera.position
+    if (!this.toolEffects) return at
+    const look = this.cone.look
+    const flat = Math.hypot(look.x, look.z)
+    const ground = this.groundAt(at.x, at.z)
+    if (ground === null || flat < 1e-3) return at
+    // Level or upward looks meet no ground: as far ahead as it goes when low, which is next to the camera.
+    const up = Math.max(0, at.y - ground)
+    const ahead = Math.min(TOOL_EFFECT_AHEAD, look.y < -0.05 ? (up * flat) / -look.y : up)
+    return this.effectSpot.set(at.x + (look.x / flat) * ahead, ground, at.z + (look.z / flat) * ahead)
+  }
+  private readonly effectSpot = new Vector3()
+
   private applyGroundEffects(): void {
     this.groundEffects.reach = this.toolEffects ? TOOL_EFFECT_REACH : GROUND_EFFECT_REACH
     this.groundEffects.setShown((this.options.showGroundEffects || this.toolEffects) && this.options.showTerrain)
@@ -2730,8 +2821,11 @@ export class WorldView {
     this.creatures.update(this.camera.position, Math.min(this.options.viewDistance, CREATURE_REACH), this.cone)
     this.gameObjects.update(this.camera.position, this.options.viewDistance, this.cone)
     this.wmos.update(modelReach)
-    this.groundEffects.update(this.camera.position)
-    this.clutter.update(this.camera.position, this.groundEffects.reach, this.cone)
+    const around = this.effectCentre()
+    this.groundEffects.update(around)
+    // Small as they are, all that grow are drawn.
+    this.clutter.near = this.groundEffects.reach + around.distanceTo(this.camera.position)
+    this.clutter.update(this.camera.position, this.clutter.near, this.cone)
     this.updateLighting()
     this.navmesh.update(this.camera.position, this.options.showNavmesh)
     // Every layer animates (each within its own budget); a moving one redraws the view.

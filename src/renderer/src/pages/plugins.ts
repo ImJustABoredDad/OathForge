@@ -15,11 +15,12 @@ import {
   faStore,
   faSpinner,
   faTable,
+  faTrash,
   faTriangleExclamation,
   faWindowRestore
 } from '@fortawesome/free-solid-svg-icons'
 import { openModal } from '../components/modal'
-import { askToUpdatePlugin, subscribersOnly } from '../components/plugin-store'
+import { askToUninstallPlugin, askToUpdatePlugin, subscribersOnly } from '../components/plugin-store'
 import { pageHeader } from '../components/page-header'
 import { createTabs } from '../components/tabs'
 import { toast } from '../components/toast'
@@ -281,7 +282,8 @@ function card(state: PluginState, button: ButtonMaker, update: HTMLElement | nul
               await window.api.plugins.writeTypes(id)
               toast('core.d.ts and the types folder were written again.', 'success')
             }),
-            button(faFolderOpen, 'Folder', () => window.api.plugins.openFolder(id))
+            button(faFolderOpen, 'Folder', () => window.api.plugins.openFolder(id)),
+            button(faTrash, 'Uninstall', async () => askToUninstallPlugin(id, m?.name ?? id), 'danger-text')
           ]),
       h(
         'label',

@@ -1,7 +1,8 @@
-import { faCrown, faDownload } from '@fortawesome/free-solid-svg-icons'
+import { faCrown, faDownload, faTrash } from '@fortawesome/free-solid-svg-icons'
 import { ACCOUNT_PAGE } from '@shared/account'
 import type { LibraryPlugin } from '@shared/plugin-store'
 import { h } from '../lib/dom'
+import { uninstallPlugin } from '../plugins/loader'
 import { logIn } from './account'
 import { openModal } from './modal'
 import { toast } from './toast'
@@ -19,6 +20,41 @@ export async function subscribersOnly(reason: string): Promise<void> {
       account
         ? { label: 'Your Account on the Website', kind: 'primary', onClick: () => void window.open(ACCOUNT_PAGE) }
         : { label: 'Log In', kind: 'primary', onClick: logIn }
+    ]
+  })
+}
+
+/** Asks, then uninstalls a plugin. */
+export function askToUninstallPlugin(id: string, name: string, done: () => void = () => {}): void {
+  openModal({
+    title: `Uninstall ${name}?`,
+    icon: faTrash,
+    width: 480,
+    body: h(
+      'div',
+      { class: 'update-body' },
+      h(
+        'p',
+        {},
+        'It is turned off, and its folder goes to the Recycle Bin with every file in it, including any you added.'
+      ),
+      h(
+        'p',
+        { class: 'muted' },
+        'Its settings and saved data are kept in case you install it again. Changes it made to your databases stay.'
+      )
+    ),
+    buttons: [
+      { label: 'Cancel', kind: 'ghost', onClick: () => {} },
+      {
+        label: 'Uninstall',
+        kind: 'danger',
+        onClick: async () => {
+          await uninstallPlugin(id)
+          toast(`${name} was uninstalled. Its folder is in the Recycle Bin.`, 'success')
+          done()
+        }
+      }
     ]
   })
 }

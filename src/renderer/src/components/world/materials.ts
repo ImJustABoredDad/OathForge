@@ -168,7 +168,15 @@ void main() {
   if ((flags & 2) != 0) uv.x = clamp(uv.x, edge, 1.0 - edge);
   if ((flags & 4) != 0) uv.y = clamp(uv.y, edge, 1.0 - edge);
   vec4 tex = vBatch.x >= 0.0 ? texture(uMaps, vec3(uv, vBatch.x)) : vec4(0.6, 0.6, 0.6, 1.0);
-  if (tex.a < uAlphaRef) discard;
+  float alphaRef = uAlphaRef;
+  if ((flags & 8) != 0 && alphaRef > 0.5) {
+    // Ground clutter is mostly gaps: shrunk (far away), its blades average below the alpha key and would vanish.
+    vec2 dx = dFdx(vUv) * uMapSize;
+    vec2 dy = dFdy(vUv) * uMapSize;
+    float level = 0.5 * log2(max(dot(dx, dx), dot(dy, dy)) + 1e-6);
+    alphaRef = mix(alphaRef, 0.2, clamp(level / 3.0, 0.0, 1.0));
+  }
+  if (tex.a < alphaRef) discard;
   vec3 color = tex.rgb * uTint;
   // Flag 8 (ground clutter): both sides are lit alike.
   vec3 normal = gl_FrontFacing || (flags & 8) != 0 ? vNormal : -vNormal;

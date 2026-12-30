@@ -9,7 +9,7 @@ import { parseCatalog, type CatalogPlugin, type LibraryPlugin, type PluginOffer,
 import { CORE_PLUGIN_META } from '@shared/core-plugins'
 import { errorText } from '@shared/text'
 import { isNewerVersion } from '@shared/updates'
-import { APP_VERSION } from '../../app-version'
+import { neededSeries } from '../../app-version'
 import { Refused, type AccountService } from '../account/service'
 import type { PluginHost } from './host'
 
@@ -62,7 +62,7 @@ export class PluginStore {
         notes,
         size,
         newer: installed !== null && (!isVersion(installed) || isNewerVersion(version, installed)),
-        needsApp: isNewerVersion(minAppVersion, APP_VERSION) ? minAppVersion : null
+        needsApp: neededSeries(minAppVersion)
       }
     })
   }
@@ -70,6 +70,11 @@ export class PluginStore {
   /** The installed plugins the website offers. */
   async offers(fresh: boolean): Promise<PluginOffer[]> {
     return (await this.library(fresh)).filter((plugin): plugin is PluginOffer => plugin.installed !== null)
+  }
+
+  /** The ids of the plugins the website offers. */
+  async offered(): Promise<Set<string>> {
+    return new Set((await this.catalog(false)).map((plugin) => plugin.id))
   }
 
   /** Why the plugin may not be turned on, or null. A plugin the website doesn't know is the user's own business. */
@@ -121,8 +126,8 @@ export class PluginStore {
     try {
       const plugin = (await this.catalog(true)).find((p) => p.id === id)
       if (!plugin) throw new Error('The website no longer offers this plugin.')
-      if (isNewerVersion(plugin.minAppVersion, APP_VERSION))
-        throw new Error(`${plugin.name} ${plugin.version} needs Oath Forge ${plugin.minAppVersion}. Update the app first.`)
+      const needed = neededSeries(plugin.minAppVersion)
+      if (needed) throw new Error(`${plugin.name} ${plugin.version} needs Oath Forge ${needed}. Update the app first.`)
       const parts: Buffer[] = []
       for (let n = 0; n < plugin.pieces; n++) {
         const { data } = await this.account.ask(PATH, { action: 'piece', id, release: plugin.release, n })

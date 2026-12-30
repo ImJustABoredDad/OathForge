@@ -29,7 +29,8 @@ import {
   type MySqlSettings,
   type GameVersionSettings,
   type PluginQuerySettings,
-  type PluginSettingValues
+  type PluginSettingValues,
+  type UsageSettings
 } from '@shared/settings'
 import type { PluginOffer } from '@shared/plugin-store'
 import type { PluginQuerySetGroup } from '@shared/queries'
@@ -88,6 +89,8 @@ interface Editable {
   pluginQueries: PluginQuerySettings
   /** The game version the app is set up for. */
   gameVersion: GameVersionSettings
+  /** Whether used tools are counted. */
+  usage: UsageSettings
 }
 
 export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
@@ -99,7 +102,8 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     appearance: settings.appearance,
     pluginSettings: settings.pluginSettings,
     pluginQueries: settings.pluginQueries,
-    gameVersion: settings.gameVersion
+    gameVersion: settings.gameVersion,
+    usage: settings.usage
   }
   let draft: Editable = structuredClone(saved)
 
@@ -223,6 +227,22 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
   })
   const clientInput = clientFolder.input
   const clientNote = h('span', { class: 'field-note' })
+  const launchExe = folderInput({
+    id: 'launch-exe',
+    placeholder: 'Empty: Wow.exe in the client folder',
+    dialogTitle: 'Program Launch WoW starts',
+    current: () => draft.clientData.launchExe,
+    changed: (path) => {
+      draft.clientData.launchExe = path
+      update()
+    },
+    // Opens at the program picked now, or in the client folder.
+    pick: () =>
+      window.api.dialog.pickExe(
+        'Program Launch WoW starts',
+        draft.clientData.launchExe.trim() || draft.clientData.clientPath.trim()
+      )
+  })
   const customServerBox = h('input', { type: 'checkbox' })
   customServerBox.addEventListener('change', () => {
     draft.clientData.customServerData = customServerBox.checked
@@ -258,6 +278,11 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
   const clearCacheBox = h('input', { type: 'checkbox' })
   clearCacheBox.addEventListener('change', () => {
     draft.clientData.clearCacheOnLaunch = clearCacheBox.checked
+    update()
+  })
+  const usageBox = h('input', { type: 'checkbox' })
+  usageBox.addEventListener('change', () => {
+    draft.usage.share = usageBox.checked
     update()
   })
   const closeRunningBox = h('input', { type: 'checkbox' })
@@ -386,12 +411,14 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     void showExportFolders()
     customExportBox.checked = draft.clientData.customDbcExport
     clientInput.value = draft.clientData.clientPath
+    launchExe.input.value = draft.clientData.launchExe
     customServerBox.checked = draft.clientData.customServerData
     for (const f of serverFolders) f.folder.input.value = draft.clientData[f.key]
     showOptional()
     checkServerData()
     saveToSqlBox.checked = draft.mysql.saveToSql
     clearCacheBox.checked = draft.clientData.clearCacheOnLaunch
+    usageBox.checked = draft.usage.share
     closeRunningBox.checked = draft.clientData.closeRunningOnLaunch
     checkDbc()
     checkClient()
@@ -448,6 +475,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       draft.clientData.dbcPath = draft.clientData.dbcPath.trim()
       draft.clientData.dbcExportPath = draft.clientData.dbcExportPath.trim()
       draft.clientData.clientPath = draft.clientData.clientPath.trim()
+      draft.clientData.launchExe = draft.clientData.launchExe.trim()
       for (const f of serverFolders) draft.clientData[f.key] = draft.clientData[f.key].trim()
       draft.exports.path = draft.exports.path.trim()
       await window.api.settings.update('mysql', draft.mysql)
@@ -456,6 +484,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       const result = await window.api.settings.update('clientData', draft.clientData)
       const versionChanged = draft.gameVersion.selected !== saved.gameVersion.selected
       await window.api.settings.update('gameVersion', draft.gameVersion)
+      await window.api.settings.update('usage', draft.usage)
       await window.api.settings.update('pluginQueries', draft.pluginQueries)
       await saveAll(draft.pluginSettings)
       saved = {
@@ -465,7 +494,8 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
         appearance: result.appearance,
         pluginSettings: (await window.api.settings.get()).pluginSettings,
         pluginQueries: (await window.api.settings.get()).pluginQueries,
-        gameVersion: (await window.api.settings.get()).gameVersion
+        gameVersion: (await window.api.settings.get()).gameVersion,
+        usage: (await window.api.settings.get()).usage
       }
       draft = structuredClone(saved)
       invalidateLookups()
@@ -524,7 +554,8 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       pluginQueries: structuredClone(defaultSettings.pluginQueries),
       gameVersion: structuredClone(defaultSettings.gameVersion),
       appearance: structuredClone(defaultSettings.appearance),
-      pluginSettings: {}
+      pluginSettings: {},
+      usage: structuredClone(draft.usage) // turned off stays off
     }
     applyAppearance(draft.appearance)
     fillInputs()
@@ -1066,6 +1097,12 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
             [clientFolder.row, clientNote],
             'client-path'
           ),
+          setting(
+            'Launch Program',
+            'The program the sidebar’s Launch WoW button starts.\n\nLeave it empty for Wow.exe in the client folder. Pick another .exe for a renamed or patched client, or a launcher. A file name alone (like Wow-patched.exe) is looked for in the client folder.',
+            [launchExe.row],
+            'launch-exe'
+          ),
           setting('Launch WoW', 'What the sidebar’s Launch WoW button does first.', [
             check(
               clearCacheBox,
@@ -1075,7 +1112,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
             check(
               closeRunningBox,
               'Close the running WoW before launching',
-              'Before Launch WoW starts the game, closes the WoW already running from this client folder (unsaved game settings in it are lost), so only one is ever open.'
+              'Before Launch WoW starts the game, closes the WoW already running from this client folder, and the Launch Program if it is running (unsaved game settings in it are lost), so only one is ever open.'
             )
           ]),
           setting(
@@ -1090,7 +1127,11 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       h(
         'section',
         { class: 'panel' },
-        panelHeader(faSliders, 'Other Settings', 'Where the app’s exports go, and its log files.'),
+        panelHeader(
+          faSliders,
+          'Other Settings',
+          'Where the app’s exports go, its log files, and the count of used tools.'
+        ),
         h(
           'div',
           { class: 'panel-body setting-list' },
@@ -1113,7 +1154,37 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
               h('div', { class: 'setting-actions' }, openLog, openLogs),
               h('span', { class: 'field-note' }, 'In the logs folder next to settings.json.')
             ]
-          )
+          ),
+          setting('Usage Reporting', 'Shows us how many people use Oath Forge and which tools to work on next.', [
+            check(usageBox, 'Share which tools I use'),
+            h(
+              'span',
+              { class: 'field-note' },
+              'This is optional. You can opt out at any time: untick the box and save, and this copy stops reporting. Everything in the app keeps working.'
+            ),
+            h(
+              'div',
+              { class: 'field-note' },
+              h('strong', {}, 'What we get, every five minutes while the app is open:'),
+              h(
+                'ul',
+                { class: 'note-list' },
+                h('li', {}, 'That a copy of Oath Forge is open. It is known only by a random number.'),
+                h(
+                  'li',
+                  {},
+                  'Which tool is open, and how many minutes you worked in each one, such as Items or Quests.'
+                ),
+                h('li', {}, 'For a plugin that isn’t from our website, only “custom plugin”, not its name.')
+              )
+            ),
+            h(
+              'div',
+              { class: 'field-note' },
+              h('strong', {}, 'What is never in a report:'),
+              ' your name, email or account, your files, your database, or anything you make or type. Our website sees your internet address, as every website does, but doesn’t save it with the report.'
+            )
+          ])
         )
       )
     )

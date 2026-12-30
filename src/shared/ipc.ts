@@ -51,6 +51,7 @@ import type { MySqlSettings, Settings, SettingsSection } from './settings'
 import type { RecordingResult, RecordingState } from './recording'
 import type { UpdateInfo, UpdateProgress, UpdateResult } from './updates'
 import type { Account } from './account'
+import type { BugReport } from './bugs'
 import type {
   LiquidFrames,
   MapListItem,
@@ -167,6 +168,7 @@ export const IpcChannel = {
   mysqlTest: 'mysql:test',
   dbcCheck: 'dbc:check',
   pickFolder: 'dialog:pick-folder',
+  pickExe: 'dialog:pick-exe',
   saveImage: 'dialog:save-image',
   openImage: 'dialog:open-image',
   lookupResolve: 'lookup:resolve',
@@ -262,6 +264,7 @@ export const IpcChannel = {
   pluginOffers: 'plugin:offers',
   pluginCoreQueryProblem: 'plugin:core-query-problem',
   pluginUpdate: 'plugin:update',
+  pluginUninstall: 'plugin:uninstall',
   pluginRefusal: 'plugin:refusal',
   pluginLapsed: 'plugin:lapsed',
   /** Main → every window: a file in a plugin's folder changed (sent with the plugin's id). */
@@ -285,6 +288,10 @@ export const IpcChannel = {
   accountLogout: 'account:logout',
   /** Main → every window: someone signed in or out, or the account changed (sent with the Account or null). */
   accountChanged: 'account:changed',
+  usageOpened: 'usage:opened',
+  bugAbout: 'bug:about',
+  bugLog: 'bug:log',
+  bugSend: 'bug:send',
   updateCheck: 'update:check',
   updateInstall: 'update:install',
   updateCancel: 'update:cancel',
@@ -326,8 +333,8 @@ export interface Api {
   client: {
     check(path: string): Promise<ClientCheckResult>
     /**
-     * Starts Wow.exe from the saved client folder; first, when set, closes the WoW already running
-     * from it and deletes its Cache folder. Error message, or null.
+     * Starts Wow.exe from the saved client folder, or the program set in its place; first, when set,
+     * closes the WoW already running from it and deletes its Cache folder. Error message, or null.
      */
     launch(): Promise<string | null>
     /** A creature display with its look and the given equipment (item entries: main hand, off hand, ranged). */
@@ -474,6 +481,8 @@ export interface Api {
   dialog: {
     /** Returns the chosen folder, or null when cancelled. */
     pickFolder(title: string, defaultPath?: string): Promise<string | null>
+    /** Returns the chosen program (.exe), or null when cancelled. */
+    pickExe(title: string, defaultPath?: string): Promise<string | null>
     /** Asks where to save a grey picture and writes it as PNG; returns the path, or null when cancelled. */
     saveImage(title: string, defaultName: string, image: GrayImage): Promise<string | null>
     /** Asks for a PNG picture and reads it as grey (colours become their brightness); null when cancelled. */
@@ -719,6 +728,8 @@ export interface Api {
     offers(fresh?: boolean): Promise<PluginOffer[]>
     /** Downloads the website's version of an installed plugin and puts it in place of the one that is there. */
     update(id: string): Promise<void>
+    /** Turns a plugin off and moves its folder to the Recycle Bin; its settings and stored data stay. */
+    uninstall(id: string): Promise<void>
     /** Why a plugin may not be turned on (a subscription plugin without a subscription), or null. */
     refusal(id: string): Promise<string | null>
     /** The subscription plugins that are on but no longer may be. */
@@ -752,6 +763,20 @@ export interface Api {
     /** Signs out here, or with `everywhere` on every device. */
     logout(everywhere?: boolean): Promise<void>
     onChange(callback: (account: Account | null) => void): () => void
+  }
+  /** Which tools are used (main/usage.ts): the app frame says what each window shows. */
+  usage: {
+    /** `tool`: a core plugin's or plugin's id, '' for the app's own pages. */
+    opened(tool: string): Promise<void>
+  }
+  /** Bug reports to the website (main/bugs.ts), from the sidebar's Report a Bug. */
+  bugs: {
+    /** What goes with every report: the app's version, and Windows' with the game version. */
+    about(): Promise<{ version: string; system: string }>
+    /** The end of the app's log as a report may hold it, without the user's own folder in it. */
+    log(): Promise<string>
+    /** Sends a report as the signed-in account, or as nobody. Only for what the user asked to send. */
+    send(report: BugReport): Promise<void>
   }
   /** Newer versions of the app (shared/updates.ts). The app looks for one when it starts. */
   updates: {

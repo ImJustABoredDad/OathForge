@@ -4,7 +4,7 @@ import { fa } from '../lib/icons'
 
 /**
  * A folder path box with a Browse… button. Typing or picking a folder calls `changed` with the
- * new path; set the box from outside with `input.value`.
+ * new path; set the box from outside with `input.value`. With `pick` it is a box for another kind of path.
  */
 export function folderInput(o: {
   placeholder: string
@@ -14,6 +14,8 @@ export function folderInput(o: {
   current: () => string
   changed: (path: string) => void
   id?: string
+  /** What Browse… opens instead of the folder dialog; null when cancelled. */
+  pick?: () => Promise<string | null>
 }): { input: HTMLInputElement; row: HTMLElement } {
   const input = h('input', {
     type: 'text',
@@ -21,10 +23,15 @@ export function folderInput(o: {
     placeholder: o.placeholder,
     ...(o.id ? { id: o.id } : {})
   })
-  const browse = h('button', { class: 'btn', title: 'Choose the folder' }, fa(faFolderOpen), 'Browse…')
+  const browse = h(
+    'button',
+    { class: 'btn', title: o.pick ? 'Choose the file' : 'Choose the folder' },
+    fa(faFolderOpen),
+    'Browse…'
+  )
   input.addEventListener('input', () => o.changed(input.value))
   browse.addEventListener('click', async () => {
-    const folder = await window.api.dialog.pickFolder(o.dialogTitle, o.current())
+    const folder = await (o.pick ? o.pick() : window.api.dialog.pickFolder(o.dialogTitle, o.current()))
     if (folder === null) return
     input.value = folder
     o.changed(folder)

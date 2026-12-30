@@ -4,10 +4,11 @@ import {
   faPuzzlePiece,
   faRotateRight,
   faSpinner,
-  faToggleOn
+  faToggleOn,
+  faTrash
 } from '@fortawesome/free-solid-svg-icons'
 import type { LibraryPlugin, PluginCategory } from '@shared/plugin-store'
-import { askToUpdatePlugin, subscribersOnly } from '../components/plugin-store'
+import { askToUninstallPlugin, askToUpdatePlugin, subscribersOnly } from '../components/plugin-store'
 import { toast } from '../components/toast'
 import { errorMessage, h } from '../lib/dom'
 import { fa } from '../lib/icons'
@@ -111,7 +112,13 @@ export function pluginLibrary(
             'primary'
           ))
         : null,
-      state.info.enabled ? null : button(faToggleOn, 'Turn On', () => turnOn(plugin.id, plugin.name))
+      state.info.enabled ? null : button(faToggleOn, 'Turn On', () => turnOn(plugin.id, plugin.name)),
+      button(
+        faTrash,
+        'Uninstall',
+        async () => askToUninstallPlugin(plugin.id, plugin.name, () => void load()),
+        'danger-text'
+      )
     ]
   }
 

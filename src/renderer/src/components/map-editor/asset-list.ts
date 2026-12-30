@@ -25,13 +25,16 @@ export interface AssetListOptions {
   /** The rows' height in px (the usual one when left out; the CSS of `rowClass` must agree) and a class for them. */
   rowHeight?: number
   rowClass?: string
+  /** Cards side by side in a row (1 when left out). */
+  columns?: number
   /** A row's tooltip (its path when left out). */
   title?(path: string): string
 }
 
 export interface AssetList {
   el: HTMLElement
-  setItems(paths: string[]): void
+  /** `keep`: stays where it is scrolled to (the same list with a few more or fewer), else goes to the top. */
+  setItems(paths: string[], keep?: boolean): void
   /** Marks the active row again (after a pick elsewhere). */
   refresh(): void
   /** Scrolls the active row into view. */
@@ -40,6 +43,8 @@ export interface AssetList {
 
 export function createAssetList(options: AssetListOptions): AssetList {
   const rowHeight = options.rowHeight ?? ASSET_ROW
+  const columns = options.columns ?? 1
+  const topOf = (i: number): number => Math.floor(i / columns) * rowHeight
   const spacer = h('div', { class: 'list-spacer' })
   const el = h('div', { class: 'asset-list' }, spacer)
   let items: string[] = []
@@ -70,7 +75,11 @@ export function createAssetList(options: AssetListOptions): AssetList {
         h('span', { class: 'list-sub' }, options.sub(path))
       )
     )
-    row.style.top = `${i * rowHeight}px`
+    row.style.top = `${topOf(i)}px`
+    if (columns > 1) {
+      row.style.left = `${((i % columns) / columns) * 100}%`
+      row.style.width = `${100 / columns}%`
+    }
     row.dataset.path = path
     row.classList.toggle('active', options.active(path))
     row.addEventListener('click', () => options.pick(path))
@@ -93,8 +102,8 @@ export function createAssetList(options: AssetListOptions): AssetList {
 
   function draw(): void {
     const height = el.clientHeight || 400
-    const first = Math.max(0, Math.floor(el.scrollTop / rowHeight) - 3)
-    const last = Math.min(items.length, Math.ceil((el.scrollTop + height) / rowHeight) + 3)
+    const first = Math.max(0, Math.floor(el.scrollTop / rowHeight) - 3) * columns
+    const last = Math.min(items.length, (Math.ceil((el.scrollTop + height) / rowHeight) + 3) * columns)
     for (const [i, row] of rows)
       if (i < first || i >= last) {
         row.remove()
@@ -113,12 +122,12 @@ export function createAssetList(options: AssetListOptions): AssetList {
 
   return {
     el,
-    setItems(paths) {
+    setItems(paths, keep = false) {
       items = paths
       for (const row of rows.values()) row.remove()
       rows.clear()
-      spacer.style.height = `${items.length * rowHeight}px`
-      el.scrollTop = 0
+      spacer.style.height = `${Math.ceil(items.length / columns) * rowHeight}px`
+      if (!keep) el.scrollTop = 0
       draw()
     },
     refresh() {
@@ -127,7 +136,7 @@ export function createAssetList(options: AssetListOptions): AssetList {
     reveal() {
       const i = items.findIndex((p) => options.active(p))
       if (i < 0) return
-      const top = i * rowHeight
+      const top = topOf(i)
       if (top < el.scrollTop || top + rowHeight > el.scrollTop + el.clientHeight)
         el.scrollTop = top - el.clientHeight / 2 + rowHeight / 2
     }

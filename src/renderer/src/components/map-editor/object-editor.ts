@@ -1,12 +1,13 @@
-import { Box3, Box3Helper, Color, Vector3 } from 'three'
+import { Box3, BufferAttribute, BufferGeometry, LineBasicMaterial, LineSegments, Vector3 } from 'three'
 import { CHUNK_SIZE, TILE_SIZE, ZEROPOINT, type AdtDoodad, type AdtObjects, type AdtWmo } from '@shared/world'
-import { fileOf, renderOf } from '@shared/placement'
+import { doodadModelPath, fileOf, renderOf } from '@shared/placement'
 import { errorMessage, h } from '../../lib/dom'
 import type { WorldView } from '../world/world-view'
 
 /**
  * Edit mode's object tool: the models (MDDF) and WMOs (MODF) placed in the terrain's ADT files. Click one to select
- * it (Ctrl+click adds or takes away one, Ctrl+drag over empty ground selects all in a box), drag them over the
+ * it (double click: every copy of it on the map; Ctrl+click adds or takes away one, Ctrl+drag over empty ground
+ * selects all in a box), drag them over the
  * ground or with the gizmo (move, turn about all three axes, size), delete, hide, copy and paste them, swap their
  * model, or put a new one from the client's models on the ground (Shift+click). Every change is one undo step of the
  * terrain editor: the tiles' placement lists before and after. Spawns (creatures, game objects) are never touched.
@@ -50,13 +51,19 @@ type GizmoMode = 'translate' | 'rotate' | 'scale'
 
 const DEG = Math.PI / 180
 const SELECTED_COLOR = 0xffb454
+/** A box's 12 edges, two corners each (bits: 1 max x, 2 max y, 4 max z). */
+const BOX_EDGES = [0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7]
 /** Pixels the pointer moves before a press on an object becomes a drag. */
 const DRAG_START = 3
+/** Tiles asked for at once while the map is searched. */
+const SEARCH_AT_ONCE = 4
 
 const clone = (o: AdtObjects): AdtObjects => structuredClone(o)
 const isWmo = (r: Placement): r is AdtWmo => 'extentsMin' in r
 const tileIndex = (t: { x: number; y: number }): number => t.y * 64 + t.x
 const refKey = (r: PlacementRef): string => `${r.kind}:${r.uniqueId}`
+/** The same for every spelling of a model's path (MDDF names .mdx, .mdl or .m2). */
+const modelKey = (path: string): string => doodadModelPath(path).replace(/\//g, '\\').toLowerCase()
 const round3 = (v: number): number => Math.round(v * 1000) / 1000
 /** An angle in degrees brought into -180…180. */
 const wrapDeg = (v: number): number => round3(((((v + 180) % 360) + 360) % 360) - 180)
@@ -107,7 +114,7 @@ export class ObjectEditor {
   /** The placements changed since the last save (their chunk lists and WMO extents are made again on save). */
   private readonly touched = new Set<string>()
   private readonly view: WorldView
-  private readonly boxes: Box3Helper[] = []
+  private readonly boxes: LineSegments<BufferGeometry, LineBasicMaterial>
   private on = false
   /** The change going on: each tile's placements before it. */
   private tx: Map<number, AdtObjects> | null = null
@@ -135,9 +142,33 @@ export class ObjectEditor {
   private previousGizmo: WorldView['onGizmoChange'] = null
   private pointer: { x: number; y: number } | null = null
   private remeasure = 0
+  /**
+   * The selection is every copy of a model (selectSame), all over the map: the gizmo is at the first one, and turning
+   * and sizing works on each where it stands.
+   */
+  private each = false
+  /** The search of selectSame going on (another number: it was stopped). */
+  private search = 0
+  private searching = false
+  /** The tiles each model is on, by modelKey, from the tiles' files (`read`: which were read), of one map. */
+  private where: { mapId: number; read: Set<number>; tiles: Map<string, Set<number>> } | null = null
+  /** The loaded placements by refKey (made again when tiles came or went). */
+  private found: { version: number; refs: Map<string, { tile: ObjectTile; record: Placement }[]> } | null = null
+  /** Tiles to draw again at the end of the batch going on. */
+  private stale: Set<ObjectTile> | null = null
+  /** Tiles out of view, drawn again when the drag ends. */
+  private readonly later = new Set<ObjectTile>()
 
   constructor(private readonly options: ObjectEditorOptions) {
     this.view = options.view
+    this.boxes = new LineSegments(
+      new BufferGeometry(),
+      new LineBasicMaterial({ color: SELECTED_COLOR, depthTest: false, toneMapped: false })
+    )
+    this.boxes.frustumCulled = false
+    this.boxes.renderOrder = 10
+    this.boxes.visible = false
+    this.view.overlay.add(this.boxes)
   }
 
   /** The first selected placement (the one the panel shows), or null. */
@@ -171,6 +202,7 @@ export class ObjectEditor {
       this.previousGizmo = this.view.onGizmoChange
       this.view.onGizmoChange = (at, yaw, scale, euler) => this.gizmoMoved(at, yaw, scale, euler)
     } else {
+      this.stopSearch()
       this.view.onGizmoChange = this.previousGizmo
       this.end()
       this.drag = null
@@ -186,6 +218,19 @@ export class ObjectEditor {
 
   /** Selects these placements (the first is the one the panel shows). */
   setSelection(refs: readonly PlacementRef[]): void {
+    this.letGo()
+    this.assign(refs)
+  }
+
+  /** The selection is no longer every copy of a model: the search stops, and the tiles kept for it may go. */
+  private letGo(): void {
+    this.search++
+    this.searching = false
+    if (this.each) this.view.holdTiles([])
+    this.each = false
+  }
+
+  private assign(refs: readonly PlacementRef[]): void {
     const seen = new Set<string>()
     this._selection = refs.filter((r) => {
       const k = refKey(r)
@@ -200,7 +245,106 @@ export class ObjectEditor {
   /** Adds a placement to the selection, or takes it away when it is in it. */
   toggle(ref: PlacementRef): void {
     const has = this._selection.some((r) => refKey(r) === refKey(ref))
-    this.setSelection(has ? this._selection.filter((r) => refKey(r) !== refKey(ref)) : [...this._selection, ref])
+    this.assign(has ? this._selection.filter((r) => refKey(r) !== refKey(ref)) : [...this._selection, ref])
+    if (!this._selection.length) this.letGo()
+  }
+
+  /**
+   * Selects every copy of a placement's model (or WMO) on the map, this one first. The loaded ones at once; then the
+   * map's other tiles are read (once per map), and the ones with copies are loaded and kept while the selection lasts,
+   * so everything done to it is done to all of them. Hidden ones are left out.
+   */
+  async selectSame(ref: PlacementRef): Promise<void> {
+    const mapId = this.view.mapId
+    const record = this.copies(ref)[0]?.record
+    if (mapId === null || !record || this.dragging) return
+    const name = shortName(record.path)
+    const key = modelKey(record.path)
+    const tilesOf = new Set<number>()
+    const select = (): void => {
+      const refs = [ref]
+      tilesOf.clear()
+      for (const { tile } of this.view.terrainTiles()) {
+        const { doodads, wmos } = (tile as unknown as ObjectTile).objects
+        for (const r of ref.kind === 'doodad' ? doodads : wmos) {
+          if (modelKey(r.path) !== key || this.view.isPlacementHidden(ref.kind, r.uniqueId)) continue
+          tilesOf.add(tileIndex(tile))
+          refs.push({ kind: ref.kind, uniqueId: r.uniqueId })
+        }
+      }
+      this.assign(refs)
+    }
+    const search = ++this.search
+    const stopped = (): boolean => search !== this.search || this.view.mapId !== mapId
+    this.searching = true
+    this.each = true
+    select()
+    if (this.where?.mapId !== mapId) this.where = { mapId, read: new Set(), tiles: new Map() }
+    const where = this.where
+    const loaded = (i: number): boolean => !!this.view.terrainOf(i % 64, Math.floor(i / 64))
+    const unread = this.view.mapTiles().filter((i) => !where.read.has(i) && !loaded(i))
+    const total = unread.length
+    let done = 0
+    let failed = 0
+    const progress = (): void =>
+      this.options.setStatus(
+        `Searching the map for ${name}: ${Math.floor((done / total) * 100)}% (Esc stops). ${this._selection.length.toLocaleString()} selected so far.`,
+        'busy'
+      )
+    if (total) progress()
+    const read = async (): Promise<void> => {
+      for (let i = unread.pop(); i !== undefined && !stopped(); i = unread.pop()) {
+        try {
+          const tile = await window.api.world.tile(mapId, i % 64, Math.floor(i / 64))
+          for (const r of tile ? [...tile.objects.doodads, ...tile.objects.wmos] : []) {
+            const k = modelKey(r.path)
+            const on = where.tiles.get(k)
+            if (on) on.add(i)
+            else where.tiles.set(k, new Set([i]))
+          }
+          where.read.add(i)
+        } catch (err) {
+          errorMessage(err) // logs it; the count is told at the end
+          failed++
+        }
+        done++
+        if (!stopped()) progress()
+      }
+    }
+    await Promise.all(Array.from({ length: SEARCH_AT_ONCE }, read))
+    if (stopped()) return
+    // The loaded tiles count as they are now, the others as their files are.
+    const hold = new Set(tilesOf)
+    for (const i of where.tiles.get(key) ?? []) if (where.read.has(i) && !loaded(i)) hold.add(i)
+    this.view.holdTiles(hold)
+    for (let left = this.view.heldLoading; left; left = this.view.heldLoading) {
+      this.options.setStatus(`Loading ${left} more tile${left === 1 ? '' : 's'} with ${name} (Esc stops)…`, 'busy')
+      await new Promise((r) => setTimeout(r, 100))
+      if (stopped()) return
+    }
+    select()
+    this.searching = false
+    for (const i of hold) if (!loaded(i)) failed++
+    const count = this._selection.length.toLocaleString()
+    const on = `${tilesOf.size} tile${tilesOf.size === 1 ? '' : 's'}`
+    this.options.setStatus(
+      failed
+        ? `${count} ${name} selected on ${on}, but ${failed} tile${failed === 1 ? '' : 's'} couldn’t be read: there may be more.`
+        : `${count} ${name} selected: every one on the map (${on}).`,
+      failed ? 'error' : 'ok'
+    )
+  }
+
+  /** Stops selectSame's search; what it found so far stays selected. */
+  private stopSearch(): boolean {
+    if (!this.searching) return false
+    this.search++
+    this.searching = false
+    this.options.setStatus(
+      `Search stopped: ${this._selection.length.toLocaleString()} selected, not every one on the map.`,
+      'ok'
+    )
+    return true
   }
 
   setGizmoMode(mode: GizmoMode): void {
@@ -228,6 +372,7 @@ export class ObjectEditor {
   // ── Pointer and keys (the terrain editor passes them on while the tool is picked) ──
 
   down(e: PointerEvent): boolean {
+    this.stopSearch()
     this.pointer = { x: e.clientX, y: e.clientY }
     if (this._selection.length && this.view.gizmoHot) {
       // The gizmo drags itself; gizmoMoved follows it.
@@ -239,7 +384,7 @@ export class ObjectEditor {
         offset: { x: 0, z: 0 },
         gizmo: true,
         starts,
-        centre: this.centre(starts) ?? { x: 0, y: 0, z: 0 },
+        centre: this.pivot(starts) ?? { x: 0, y: 0, z: 0 },
         yaw: starts[0] ? eulerOfRotation(starts[0].rotation).y : 0
       }
       return true
@@ -260,7 +405,7 @@ export class ObjectEditor {
     }
     // A press on one of the selected keeps the group (a drag moves them all), with that one first.
     if (this._selection.some((r) => refKey(r) === refKey(hit)))
-      this.setSelection([hit, ...this._selection.filter((r) => refKey(r) !== refKey(hit))])
+      this.assign([hit, ...this._selection.filter((r) => refKey(r) !== refKey(hit))])
     else this.select(hit)
     const found = this.selected()
     const ground = this.view.groundPoint(e.clientX, e.clientY)
@@ -294,14 +439,15 @@ export class ObjectEditor {
     if (!ground) return
     const dx = ground.x + drag.offset.x - drag.centre.x
     const dz = ground.z + drag.offset.z - drag.centre.z
-    for (const s of drag.starts) {
-      const [x, y, z] = renderOf(s.position)
-      const nx = x + dx
-      const nz = z + dz
-      const ny = this.snapToGround ? (this.view.groundHeight(nx, nz) ?? y - s.above) + s.above : y
-      this.setPosition(s.ref, nx, ny, nz)
-    }
-    this.sync()
+    this.together(() => {
+      for (const s of drag.starts) {
+        const [x, y, z] = renderOf(s.position)
+        const nx = x + dx
+        const nz = z + dz
+        const ny = this.snapToGround ? (this.view.groundHeight(nx, nz) ?? y - s.above) + s.above : y
+        this.setPosition(s.ref, nx, ny, nz)
+      }
+    })
   }
 
   up(): void {
@@ -309,7 +455,8 @@ export class ObjectEditor {
     const drag = this.drag
     this.drag = null
     if (drag?.moving) {
-      for (const r of this._selection) this.adopt(r)
+      this.drawLater()
+      this.together(() => this._selection.forEach((r) => this.adopt(r)))
       this.end()
     }
   }
@@ -326,7 +473,7 @@ export class ObjectEditor {
   key(e: KeyboardEvent): boolean {
     const plain = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
     if (plain && (e.key === 'Delete' || e.key === 'Backspace')) return (this.remove(), true)
-    if (plain && e.key === 'Escape') return (this.select(null), true)
+    if (plain && e.key === 'Escape') return (this.stopSearch() || this.select(null), true)
     if (plain && e.code === 'KeyT') return (this.setGizmoMode('translate'), true)
     if (plain && e.code === 'KeyR') return (this.setGizmoMode('rotate'), true)
     if (plain && e.code === 'KeyG') return (this.setGizmoMode('scale'), true)
@@ -372,7 +519,7 @@ export class ObjectEditor {
     const { x, y } = box.to
     if (Math.abs(x - box.x) < DRAG_START && Math.abs(y - box.y) < DRAG_START) return
     const found = this.view.placementsInRect(box.x, box.y, x, y)
-    this.setSelection([...box.before, ...found])
+    this.assign([...box.before, ...found])
     this.options.setStatus(`${this._selection.length} selected.`, 'ok')
   }
 
@@ -395,12 +542,14 @@ export class ObjectEditor {
     if (change.position) {
       const [x, y, z] = renderOf(first.record.position)
       const d = [change.position[0] - x, change.position[1] - y, change.position[2] - z] as const
-      for (const s of this.starts()) {
-        const [sx, sy, sz] = renderOf(s.position)
-        this.setPosition(s.ref, sx + d[0], sy + d[1], sz + d[2])
-      }
+      this.together(() => {
+        for (const s of this.starts()) {
+          const [sx, sy, sz] = renderOf(s.position)
+          this.setPosition(s.ref, sx + d[0], sy + d[1], sz + d[2])
+        }
+      })
     }
-    for (const sel of this._selection) {
+    this.change((sel) => {
       for (const { tile, record } of this.copies(sel)) {
         this.touch(tile)
         if (change.rotation) record.rotation = [...change.rotation]
@@ -410,10 +559,8 @@ export class ObjectEditor {
           record.doodadSet = Math.max(0, Math.round(change.doodadSet))
         if (change.nameSet !== undefined && isWmo(record)) record.nameSet = Math.max(0, Math.round(change.nameSet))
       }
-      this.marked(sel)
-      this.refresh(sel)
-      this.adopt(sel)
-    }
+    })
+    this.together(() => this._selection.forEach((r) => this.adopt(r)))
     this.end()
   }
 
@@ -421,16 +568,14 @@ export class ObjectEditor {
   turnBy(axis: 0 | 1 | 2, degrees: number): void {
     if (!this._selection.length) return
     this.begin()
-    for (const sel of this._selection) {
+    this.change((sel) => {
       for (const { tile, record } of this.copies(sel)) {
         this.touch(tile)
         const r = [...record.rotation] as [number, number, number]
         r[axis] = wrapDeg(r[axis] + degrees)
         record.rotation = r
       }
-      this.marked(sel)
-      this.refresh(sel)
-    }
+    })
     this.end()
   }
 
@@ -439,12 +584,14 @@ export class ObjectEditor {
     if (!this._selection.length) return
     this.begin()
     let missing = 0
-    for (const s of this.starts()) {
-      const [x, , z] = renderOf(s.position)
-      const ground = this.view.groundHeight(x, z)
-      if (ground === null) missing++
-      else this.setPosition(s.ref, x, ground, z)
-    }
+    this.together(() => {
+      for (const s of this.starts()) {
+        const [x, , z] = renderOf(s.position)
+        const ground = this.view.groundHeight(x, z)
+        if (ground === null) missing++
+        else this.setPosition(s.ref, x, ground, z)
+      }
+    })
     this.end()
     if (missing) this.options.setStatus(`The ground under ${missing} of them is not loaded.`, 'error')
   }
@@ -454,16 +601,15 @@ export class ObjectEditor {
     const wmo = /\.wmo$/i.test(path)
     let changed = 0
     this.begin()
-    for (const sel of this._selection) {
-      if ((sel.kind === 'wmo') !== wmo) continue
+    this.change((sel) => {
+      if ((sel.kind === 'wmo') !== wmo) return false
       for (const { tile, record } of this.copies(sel)) {
         this.touch(tile)
         record.path = path
       }
-      this.marked(sel)
-      this.refresh(sel)
       changed++
-    }
+      return true
+    })
     this.end()
     return changed
   }
@@ -472,18 +618,25 @@ export class ObjectEditor {
   remove(): void {
     if (!this._selection.length) return
     this.begin()
+    const tiles = new Set<ObjectTile>()
+    const gone = new Set<string>()
     for (const sel of this._selection) {
-      for (const { tile } of this.copies(sel)) {
-        this.touch(tile)
-        if (sel.kind === 'doodad')
-          tile.objects.doodads = tile.objects.doodads.filter((d) => d.uniqueId !== sel.uniqueId)
-        else tile.objects.wmos = tile.objects.wmos.filter((w) => w.uniqueId !== sel.uniqueId)
-        this.view.refreshObjects(tile.x, tile.y)
-      }
+      for (const { tile } of this.copies(sel)) tiles.add(tile)
+      gone.add(refKey(sel))
       this.touched.delete(refKey(sel))
     }
+    for (const tile of tiles) {
+      this.touch(tile)
+      tile.objects.doodads = tile.objects.doodads.filter((d) => !gone.has(`doodad:${d.uniqueId}`))
+      tile.objects.wmos = tile.objects.wmos.filter((w) => !gone.has(`wmo:${w.uniqueId}`))
+    }
+    this.found = null
+    this.view.refreshObjectsOf(tiles)
+    const count = this._selection.length
     this._selection = []
     this.end()
+    this.letGo()
+    this.options.setStatus(count > 1 ? `${count.toLocaleString()} deleted.` : '', 'ok')
   }
 
   /** Deletes every model and WMO a tile lists (and their copies in the other loaded tiles). False: it had none. */
@@ -626,10 +779,12 @@ export class ObjectEditor {
       const ref: PlacementRef = { kind: isWmo(record) ? 'wmo' : 'doodad', uniqueId: record.uniqueId }
       if (isWmo(record)) tile.objects.wmos.push(record)
       else tile.objects.doodads.push(record)
-      this.view.refreshObjects(tile.x, tile.y)
       this.marked(ref)
       added.push(ref)
     })
+    this.found = null
+    this.view.refreshObjectsOf(new Set(tiles as ObjectTile[]))
+    this.letGo()
     this._selection = added
     this.end()
   }
@@ -652,7 +807,8 @@ export class ObjectEditor {
 
   /**
    * The gizmo was dragged. Move: everything moves with it. Turn: one object turns about all three axes; a group
-   * turns about the up axis around the gizmo. Size: models grow or shrink (a group spreads out with them).
+   * turns about the up axis around the gizmo. Size: models grow or shrink (a group spreads out with them). Every copy
+   * of a model (selectSame) turns and grows where it stands.
    */
   private gizmoMoved(
     at: { x: number; y: number; z: number },
@@ -662,6 +818,16 @@ export class ObjectEditor {
   ): void {
     const drag = this.drag
     if (!drag?.gizmo || !drag.starts.length) return
+    this.together(() => this.followGizmo(drag, at, yaw, scale, euler))
+  }
+
+  private followGizmo(
+    drag: NonNullable<ObjectEditor['drag']>,
+    at: { x: number; y: number; z: number },
+    yaw: number,
+    scale: number,
+    euler: { x: number; y: number; z: number }
+  ): void {
     const c = drag.centre
     if (this.gizmoMode === 'translate') {
       for (const s of drag.starts) {
@@ -685,7 +851,8 @@ export class ObjectEditor {
         const [x, y, z] = renderOf(s.position)
         const dx = x - c.x
         const dz = z - c.z
-        this.setPosition(s.ref, c.x + dx * cos + dz * sin, y, c.z - dx * sin + dz * cos)
+        if (this.each) this.marked(s.ref)
+        else this.setPosition(s.ref, c.x + dx * cos + dz * sin, y, c.z - dx * sin + dz * cos)
         for (const { tile, record } of this.copies(s.ref)) {
           this.touch(tile)
           record.rotation = [s.rotation[0], wrapDeg(s.rotation[1] + turn / DEG), s.rotation[2]]
@@ -696,7 +863,7 @@ export class ObjectEditor {
       // Size.
       const f = Math.max(0.01, scale)
       for (const s of drag.starts) {
-        if (drag.starts.length > 1) {
+        if (drag.starts.length > 1 && !this.each) {
           const [x, y, z] = renderOf(s.position)
           this.setPosition(s.ref, c.x + (x - c.x) * f, y, c.z + (z - c.z) * f)
         }
@@ -709,7 +876,6 @@ export class ObjectEditor {
         this.refreshTiles(s.ref)
       }
     }
-    this.sync()
   }
 
   /**
@@ -735,8 +901,9 @@ export class ObjectEditor {
       tile.objects.doodads = tile.objects.doodads.filter((d) => d !== record)
       target.objects.doodads.push(record)
     }
-    this.view.refreshObjects(tile.x, tile.y)
-    this.view.refreshObjects(target.x, target.y)
+    copies[0]!.tile = target
+    this.refreshTile(tile)
+    this.refreshTile(target)
   }
 
   /** Where each selected placement is now (for drags and group moves). */
@@ -758,6 +925,11 @@ export class ObjectEditor {
     return out
   }
 
+  /** Where the gizmo goes: the middle of the selection, or its first one when it is every copy of a model. */
+  private pivot(starts: Start[]): { x: number; y: number; z: number } | null {
+    return this.centre(this.each ? starts.slice(0, 1) : starts)
+  }
+
   /** The middle of placements' positions, in render space. */
   private centre(starts: Start[]): { x: number; y: number; z: number } | null {
     if (!starts.length) return null
@@ -776,6 +948,7 @@ export class ObjectEditor {
   // ── Undo ──────────────────────────────────────────────────────────
 
   private begin(): void {
+    this.stopSearch()
     this.tx ??= new Map()
   }
 
@@ -786,6 +959,7 @@ export class ObjectEditor {
 
   /** Ends the change going on: one undo step with each tile it changed. */
   private end(): void {
+    this.drawLater()
     const tx = this.tx
     this.tx = null
     if (!tx) return
@@ -794,7 +968,10 @@ export class ObjectEditor {
       const tile = this.view.terrainOf(index % 64, Math.floor(index / 64))?.tile as unknown as ObjectTile | undefined
       if (!tile) continue
       const after = clone(tile.objects)
-      if (JSON.stringify(after) !== JSON.stringify(before)) edits.push({ tile: index, before, after })
+      if (JSON.stringify(after) === JSON.stringify(before)) continue
+      edits.push({ tile: index, before, after })
+      // Read again from its file once it is saved and unloaded.
+      this.where?.read.delete(index)
     }
     if (edits.length) this.options.commit(edits)
     this.sync()
@@ -803,6 +980,8 @@ export class ObjectEditor {
 
   /** Puts the placements `which` of an undo step back. */
   restore(edits: ObjectEdit[], which: 'before' | 'after'): void {
+    this.stopSearch()
+    const tiles: ObjectTile[] = []
     for (const e of edits) {
       const tile = this.view.terrainOf(e.tile % 64, Math.floor(e.tile / 64))?.tile as unknown as ObjectTile | undefined
       if (!tile) continue
@@ -817,9 +996,12 @@ export class ObjectEditor {
         if (was.get(`doodad:${d.uniqueId}`) !== JSON.stringify(d)) this.touched.add(`doodad:${d.uniqueId}`)
       for (const w of tile.objects.wmos)
         if (was.get(`wmo:${w.uniqueId}`) !== JSON.stringify(w)) this.touched.add(`wmo:${w.uniqueId}`)
-      this.view.refreshObjects(tile.x, tile.y)
+      tiles.push(tile)
     }
+    this.found = null
+    this.view.refreshObjectsOf(tiles)
     this._selection = this._selection.filter((r) => this.copies(r).length)
+    if (!this._selection.length) this.letGo()
     this.sync()
     this.options.changed()
   }
@@ -840,6 +1022,8 @@ export class ObjectEditor {
           (w) => this.touched.has(`wmo:${w.uniqueId}`) && !this.view.placementBox('wmo', w.uniqueId)?.loaded
         )
       )
+    for (const tile of tiles)
+      for (const w of tile.objects.wmos) if (this.touched.has(`wmo:${w.uniqueId}`)) this.view.wantWmo(w.uniqueId)
     for (let i = 0; i < 50 && waiting(); i++) await new Promise((r) => setTimeout(r, 100))
     return !waiting()
   }
@@ -888,13 +1072,67 @@ export class ObjectEditor {
 
   /** Every loaded copy of a placement (a big WMO is listed in each tile it reaches). */
   private copies(sel: PlacementRef): { tile: ObjectTile; record: Placement }[] {
-    const out: { tile: ObjectTile; record: Placement }[] = []
-    for (const mesh of this.view.terrainTiles()) {
-      const tile = mesh.tile as unknown as ObjectTile
-      const list: Placement[] = sel.kind === 'doodad' ? tile.objects.doodads : tile.objects.wmos
-      for (const record of list) if (record.uniqueId === sel.uniqueId) out.push({ tile, record })
+    if (this.found?.version !== this.view.terrainVersion) this.found = null
+    if (!this.found) {
+      const refs = new Map<string, { tile: ObjectTile; record: Placement }[]>()
+      for (const mesh of this.view.terrainTiles()) {
+        const tile = mesh.tile as unknown as ObjectTile
+        const list = (kind: PlacementKind, records: Placement[]): void => {
+          for (const record of records) {
+            const key = refKey({ kind, uniqueId: record.uniqueId })
+            const copies = refs.get(key)
+            if (copies) copies.push({ tile, record })
+            else refs.set(key, [{ tile, record }])
+          }
+        }
+        list('doodad', tile.objects.doodads)
+        list('wmo', tile.objects.wmos)
+      }
+      this.found = { version: this.view.terrainVersion, refs }
     }
-    return out
+    return this.found.refs.get(refKey(sel)) ?? []
+  }
+
+  /** Runs changes that draw tiles again: each tile, the boxes and the gizmo once, at the end. */
+  private together(change: () => void): void {
+    if (this.stale) return change()
+    const stale = (this.stale = new Set())
+    try {
+      change()
+    } finally {
+      this.stale = null
+      if (this.drag?.moving)
+        for (const tile of stale)
+          if (!this.view.tileInReach(tile.x, tile.y)) {
+            stale.delete(tile)
+            this.later.add(tile)
+          }
+      this.view.refreshObjectsOf(stale)
+      this.sync()
+    }
+  }
+
+  /** Draws the tiles a drag left for its end. */
+  private drawLater(): void {
+    if (!this.later.size) return
+    this.view.refreshObjectsOf(this.later)
+    this.later.clear()
+  }
+
+  /** Changes each selected placement (false: it was left alone) and draws it again. */
+  private change(change: (sel: PlacementRef) => boolean | void): void {
+    this.together(() => {
+      for (const sel of this._selection) {
+        if (change(sel) === false) continue
+        this.marked(sel)
+        this.refreshTiles(sel)
+      }
+    })
+  }
+
+  private refreshTile(tile: ObjectTile): void {
+    if (this.stale) this.stale.add(tile)
+    else this.view.refreshObjects(tile.x, tile.y)
   }
 
   private marked(sel: PlacementRef): void {
@@ -903,36 +1141,35 @@ export class ObjectEditor {
 
   /** Draws the tiles holding a placement again (the boxes follow on the next sync). */
   private refreshTiles(sel: PlacementRef): void {
-    for (const { tile } of this.copies(sel)) this.view.refreshObjects(tile.x, tile.y)
-  }
-
-  private refresh(sel: PlacementRef): void {
-    this.refreshTiles(sel)
-    this.sync()
+    for (const { tile } of this.copies(sel)) this.refreshTile(tile)
   }
 
   /** The selection boxes, and the gizmo where the selection is. */
   sync(): void {
+    if (this.stale) return
     const refs = this.on ? this._selection.filter((r) => this.copies(r).length) : []
-    while (this.boxes.length > refs.length) {
-      const b = this.boxes.pop()!
-      this.view.overlay.remove(b)
-      b.dispose()
-    }
-    while (this.boxes.length < refs.length) {
-      const b = new Box3Helper(new Box3(), new Color(SELECTED_COLOR))
-      b.renderOrder = 10
-      ;(b.material as { depthTest: boolean }).depthTest = false
-      this.view.overlay.add(b)
-      this.boxes.push(b)
-    }
+    // All in one mesh: there can be thousands.
+    const lines = new Float32Array(refs.length * BOX_EDGES.length * 3)
+    let n = 0
     let measuring = false
-    refs.forEach((r, i) => {
+    for (const r of refs) {
       const bounds = this.view.placementBox(r.kind, r.uniqueId)
-      this.boxes[i]!.visible = !!bounds
-      if (bounds) this.boxes[i]!.box.copy(bounds.box)
-      if (!bounds?.loaded) measuring = true
-    })
+      if (!bounds?.loaded) {
+        measuring = true
+        if (r.kind === 'wmo') this.view.wantWmo(r.uniqueId)
+      }
+      if (!bounds) continue
+      const { min, max } = bounds.box
+      for (const corner of BOX_EDGES) {
+        lines[n++] = corner & 1 ? max.x : min.x
+        lines[n++] = corner & 2 ? max.y : min.y
+        lines[n++] = corner & 4 ? max.z : min.z
+      }
+    }
+    this.boxes.geometry.dispose()
+    this.boxes.geometry = new BufferGeometry()
+    this.boxes.geometry.setAttribute('position', new BufferAttribute(lines.subarray(0, n), 3))
+    this.boxes.visible = n > 0
     // Until a model is in, its box is a guess: measure again shortly.
     if (measuring) {
       clearTimeout(this.remeasure)
@@ -944,8 +1181,7 @@ export class ObjectEditor {
       const starts = this.starts()
       const first = starts[0]!
       const single = starts.length === 1
-      const [fx, fy, fz] = renderOf(first.position)
-      const at = single ? { x: fx, y: fy, z: fz } : this.centre(starts)!
+      const at = this.pivot(starts)!
       const euler = eulerOfRotation(first.rotation)
       this.view.setGizmo(at, euler.y, this.gizmoMode, single && this.gizmoMode === 'rotate' ? euler : undefined)
     }
@@ -955,11 +1191,10 @@ export class ObjectEditor {
   dispose(): void {
     clearTimeout(this.remeasure)
     this.setActive(false)
-    for (const b of this.boxes) {
-      this.view.overlay.remove(b)
-      b.dispose()
-    }
-    this.boxes.length = 0
+    this.search++
+    this.view.overlay.remove(this.boxes)
+    this.boxes.geometry.dispose()
+    this.boxes.material.dispose()
   }
 }
 

@@ -1,5 +1,15 @@
 import { app, ipcMain, shell } from 'electron'
-import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync
+} from 'node:fs'
 import { release } from 'node:os'
 import { dirname, join } from 'node:path'
 import { LOG_FILE_NAME, logText, type LogEntry, type LogLevel } from '@shared/logs'
@@ -135,6 +145,22 @@ export async function openLogs(what: 'file' | 'folder'): Promise<void> {
   mkdirSync(logsFolder(), { recursive: true })
   const error = await shell.openPath(what === 'file' ? join(logsFolder(), 'OathForge.log') : logsFolder())
   if (error) throw new Error(error)
+}
+
+/** The last lines of the app's log, up to `most` bytes of them; '' when there is none. */
+export function readLogEnd(most: number): string {
+  const path = join(logsFolder(), 'OathForge.log')
+  if (!existsSync(path)) return ''
+  const file = openSync(path, 'r')
+  try {
+    const { size } = statSync(path)
+    const start = Math.max(0, size - most)
+    const data = Buffer.alloc(size - start)
+    const text = data.toString('utf8', 0, readSync(file, data, 0, data.length, start))
+    return (start ? text.slice(text.indexOf('\n') + 1) : text).trim()
+  } finally {
+    closeSync(file)
+  }
 }
 
 /** An entry a window sends: checked, as plugins can call this too. */

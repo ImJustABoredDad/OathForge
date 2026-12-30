@@ -219,7 +219,7 @@
   padding-top: 4px;
 }
 
-/* Launch WoW, Plugins, Settings and the fold button: one row of icons in a box like the account's (names are tooltips). */
+/* Launch WoW, Plugins, Settings, Report a Bug and the fold button: one row of icons in a box like the account's (names are tooltips). */
 .sidebar-bar {
   display: flex;
   flex-wrap: wrap;

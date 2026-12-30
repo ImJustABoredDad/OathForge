@@ -51,6 +51,8 @@ export interface PaintStroke {
   full: Set<number>
   /** Chunks that gave up their faintest texture to make room for the new one. */
   replaced: Set<number>
+  /** Full chunks where a swap changed every cell of what it takes out, not only the ones under the brush. */
+  whole?: Set<number>
   /** The stroke paints ground effects: its cells stay as painted (a texture stroke works them out again). */
   effects?: boolean
 }
@@ -69,6 +71,8 @@ export interface EffectBrush {
   replaceRarest?: boolean
   /** Only the cells where this texture shows most. */
   onlyTexture?: string | null
+  /** Only the cells that grow one of these effect ids now (swapping one for another). */
+  onlyEffects?: ReadonlySet<number> | null
 }
 
 export interface PaintBrush {
@@ -302,6 +306,7 @@ export class TexturePainter {
     let cells = wanted.filter((c) =>
       effect === null ? !tile.noEffect[chunk * 64 + c] : !same.has(cellEffect(tile, chunk, c))
     )
+    if (brush.onlyEffects) cells = cells.filter((c) => brush.onlyEffects!.has(cellEffect(tile, chunk, c)))
     if (!cells.length) return false
     if (brush.onlyTexture) {
       const texture = brush.onlyTexture.toLowerCase()
@@ -343,6 +348,15 @@ export class TexturePainter {
       // Two layers with the same effect: the cells of one can grow it from the other, which frees the first.
       layer = ids.findIndex((_, l) => ids.some((_, k) => k < l && kind(k) === kind(l)))
       merge = layer >= 0
+      if (layer < 0 && brush.onlyEffects) {
+        // No room for a fifth: what is taken out goes from the whole chunk, so the other kinds all stay.
+        this.remember(stroke, tile, chunk)
+        ids.forEach((_, l) => {
+          if (brush.onlyEffects!.has(effectOf(l))) tile.layerEffects[chunk * 4 + l] = effect
+        })
+        ;(stroke.whole ??= new Set()).add(key)
+        return true
+      }
       if (layer < 0 && !brush.replaceRarest) {
         stroke.full.add(key)
         return false

@@ -156,12 +156,8 @@ const TOOLS: { id: TerrainTool; label: string; icon: IconDefinition; hint: [stri
     id: 'effects',
     label: 'Ground effects',
     icon: faSeedling,
-    hint: [
-      ['Drag', 'Grow the picked grass, flowers or stones'],
-      ['Shift+drag', 'Erase what grows there'],
-      ['Ctrl+click', 'Pick the one under the cursor'],
-      ['Note', 'A chunk can grow four different ones']
-    ]
+    // Its Grow, Erase and Pick buttons say it.
+    hint: []
   },
   {
     id: 'shade',
@@ -617,11 +613,7 @@ export function createTerrainPanel(
     'The brush leaves alone ground that is above the surface',
     (on) => (editor.waterBelowGround = on)
   )
-  const fishable = waterCheck(
-    'Fishing allowed',
-    'Filled water can be fished in',
-    (on) => (editor.waterFishable = on)
-  )
+  const fishable = waterCheck('Fishing allowed', 'Filled water can be fished in', (on) => (editor.waterFishable = on))
   const fatigue = waterCheck(
     'Deep water (fatigue)',
     'Swimming in filled water brings up the fatigue bar (the server needs new map files)',
@@ -901,6 +893,7 @@ export function createTerrainPanel(
     { class: 'terrain-panel panel edit-pane' },
     title,
     hint,
+    effectBox.head,
     brushBox,
     sprayBox,
     limitBox,
@@ -957,11 +950,8 @@ export function createTerrainPanel(
     }
     if (hint.dataset.tool !== current.id) {
       hint.dataset.tool = current.id
-      const brush: [string, string][] = !editor.brushTool
-        ? []
-        : editor.tool === 'effects'
-          ? [['Wheel', 'Brush size · [ ] too']]
-          : [['Wheel', 'Brush size (Shift: strength) · [ ] too']]
+      const brush: [string, string][] =
+        !editor.brushTool || editor.tool === 'effects' ? [] : [['Wheel', 'Brush size (Shift: strength) · [ ] too']]
       hint.replaceChildren(
         ...[...current.hint, ...brush].flatMap(([key, text]) => [h('dt', {}, key), h('dd', {}, text)])
       )
@@ -988,7 +978,7 @@ export function createTerrainPanel(
       paintNotice.hidden = !editor.paintNotice
     } else paintNotice.hidden = true
     const growing = editor.tool === 'effects'
-    effectBox.el.hidden = effectBox.browser.hidden = effectBox.tile.hidden = !growing
+    effectBox.head.hidden = effectBox.el.hidden = effectBox.browser.hidden = effectBox.tile.hidden = !growing
     if (growing) effectBox.refresh()
     shadeBox.hidden = editor.tool !== 'shade'
     shadowBox.hidden = editor.tool !== 'shadow'

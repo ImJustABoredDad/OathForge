@@ -19,7 +19,7 @@ import {
   type StrokeEdit
 } from '../world/terrain-sculpt'
 import { ChunkPainter, IMPASS_FLAG, type ChunkEdit, type ChunkStroke, type ChunkTile } from '../world/terrain-chunks'
-import { TexturePainter, type PaintEdit, type PaintStroke, type PaintTile } from '../world/terrain-paint'
+import { cellEffect, TexturePainter, type PaintEdit, type PaintStroke, type PaintTile } from '../world/terrain-paint'
 import {
   TerrainShader,
   type ColorEdit,
@@ -61,6 +61,12 @@ export type TerrainTool =
   | 'sky'
   | 'select'
   | 'copy'
+
+/**
+ * What the ground effects brush does: grows the picked one, puts it in the place of another only (swapFrom), clears
+ * what grows, or picks what is under the cursor.
+ */
+export type EffectMode = 'grow' | 'swap' | 'erase' | 'pick'
 
 /** The number keys that pick a tool in edit mode (Shift+1–4 stay the camera speeds). */
 export const TOOL_KEYS: Readonly<Record<string, TerrainTool>> = {
@@ -126,6 +132,9 @@ const compass = (degrees: number): { dx: number; dz: number } => ({
 
 const RING_SEGMENTS = 96
 const RING_COLOR = 0xffb454
+/** The ground effects brush while it erases, and while it picks what is under the cursor. */
+const RING_ERASE = 0xff6b6b
+const RING_PICK = 0x5ee0ff
 /** A brush dab lasts at most this long (seconds), so a stalled frame doesn't make a huge stroke. */
 const MAX_DT = 0.1
 
@@ -165,6 +174,39 @@ export class TerrainEditor {
   effectReplace = true
   /** The effects brush keeps to the texture the stroke starts on. */
   effectOnTexture = false
+  /** What the left button does with the effects brush; Shift erases and Ctrl picks whatever it is. */
+  get effectMode(): EffectMode {
+    return this._effectMode
+  }
+  set effectMode(mode: EffectMode) {
+    this._effectMode = mode
+    this.syncTint()
+    this.placeRing()
+    this.options.onChange()
+  }
+  private _effectMode: EffectMode = 'grow'
+  /** What the swap brush takes out, wherever it grows under it (null: not chosen yet). */
+  get swapFrom(): GroundEffect | null {
+    return this._swapFrom
+  }
+  set swapFrom(effect: GroundEffect | null) {
+    this._swapFrom = effect
+    this.syncTint()
+    this.options.onChange()
+  }
+  private _swapFrom: GroundEffect | null = null
+  /** The effect ids the stroke under way may change (null: any). */
+  private effectOnly: ReadonlySet<number> | null = null
+  /** The keys held over the map, as the effects brush reads them. */
+  private effectKeys: EffectMode | null = null
+  /** What the effects brush would do now, with the keys held over the map. */
+  get effectModeNow(): EffectMode {
+    return this.effectKeys ?? this._effectMode
+  }
+  /** The ground effect under the cursor (its GroundEffectTexture id; 0: none, null: the cursor isn't on the ground). */
+  effectUnder: number | null = null
+  /** The panel's: `effectUnder` is another now. */
+  onEffectUnder: (() => void) | null = null
   /** Colour the cells ground effects grow in while the tool is picked (green: the picked one, blue: others). */
   get effectCellsShown(): boolean {
     return this._effectCellsShown
@@ -352,6 +394,18 @@ export class TerrainEditor {
       },
       { passive: false }
     )
+    // Before the view's own double click (it flies to a spawn).
+    this.view.el.addEventListener(
+      'dblclick',
+      (e) => {
+        if (!this.on || this.saving || this._tool !== 'objects' || e.button !== 0) return
+        e.stopPropagation()
+        if (e.ctrlKey || e.shiftKey || e.altKey) return
+        const hit = this.view.pickPlacement(e.clientX, e.clientY)
+        if (hit) void this.objects.selectSame(hit)
+      },
+      { capture: true }
+    )
     // A model or WMO dragged from the browser is placed where it is let go.
     this.view.el.addEventListener('dragover', (e) => {
       if (!this.on || !e.dataTransfer?.types.includes(MODEL_DRAG_TYPE)) return
@@ -394,11 +448,39 @@ export class TerrainEditor {
       void clientGroundEffects()
         .then((list) => (this.effectIds = effectsById(list)))
         .catch(() => {})
-    if (effects) this.view.setChunkTint(this._effectCellsShown ? 'effects' : null, this.groundEffect?.ids)
+    // Swapping, the green is what goes: where there is something to swap.
+    const shown = this._effectMode === 'swap' ? this._swapFrom : this.groundEffect
+    if (effects) this.view.setChunkTint(this._effectCellsShown ? 'effects' : null, shown?.ids)
     else
       this.view.setChunkTint(
         this.on && (this._tool === 'area' || this._tool === 'impass') ? (this._tool as 'area' | 'impass') : null
       )
+  }
+
+  /**
+   * How many cells grow each ground effect (by GroundEffectTexture id): on the loaded tiles, or only on the one
+   * looked at (currentTile).
+   */
+  effectUse(everyTile: boolean): Map<number, number> {
+    const out = new Map<number, number>()
+    const here = this.currentTile
+    const tiles = everyTile
+      ? [...this.view.terrainTiles()].map((m) => m.tile)
+      : [here && this.view.terrainOf(here.x, here.y)?.tile]
+    for (const tile of tiles) {
+      if (!tile) continue
+      for (let chunk = 0; chunk < 256; chunk++)
+        for (let cell = 0; cell < 64; cell++) {
+          const id = cellEffect(tile, chunk, cell)
+          if (id) out.set(id, (out.get(id) ?? 0) + 1)
+        }
+    }
+    return out
+  }
+
+  /** Which tiles are loaded, as text: another one when a tile came or went. */
+  get loadedTiles(): string {
+    return [...this.view.terrainTiles()].map(({ tile }) => tile.y * 64 + tile.x).join()
   }
 
   /** Chooses the ground effect the effects brush grows. */
@@ -689,18 +771,20 @@ export class TerrainEditor {
   }
 
   private clearHistory(): void {
-    for (const step of [...this.undoStack, ...this.redoStack])
-      for (const t of step.tiles) this.view.pinTile(t % 64, Math.floor(t / 64), false)
     this.undoStack = []
     this.redoStack = []
+    this.pinDirty()
     this.options.onChange()
   }
 
-  /** Keeps exactly the tiles with unsaved changes loaded. */
+  private pinned = new Set<number>()
+
+  /** Keeps exactly the tiles with unsaved changes loaded, and those Redo would change again. */
   private pinDirty(): void {
-    const dirty = new Set(this.dirtyTiles)
-    for (const step of [...this.undoStack, ...this.redoStack])
-      for (const t of step.tiles) this.view.pinTile(t % 64, Math.floor(t / 64), dirty.has(t))
+    const keep = new Set([...this.undoStack, ...this.redoStack].flatMap((step) => step.tiles))
+    for (const t of this.pinned) if (!keep.has(t)) this.view.pinTile(t % 64, Math.floor(t / 64), false)
+    for (const t of keep) this.view.pinTile(t % 64, Math.floor(t / 64), true)
+    this.pinned = keep
   }
 
   // ── The view tool ─────────────────────────────────────────────────
@@ -738,8 +822,8 @@ export class TerrainEditor {
         }
         return true
       }
-      if (this._tool === 'effects' && e.ctrlKey) {
-        // Ctrl+click picks the ground effect under the cursor.
+      if (this._tool === 'effects' && (e.ctrlKey || (this._effectMode === 'pick' && !e.shiftKey))) {
+        // Ctrl+click (or Pick) takes the ground effect under the cursor.
         if (at) void this.pickEffectAt(at)
         return true
       }
@@ -812,14 +896,18 @@ export class TerrainEditor {
         this.paintErase = e.shiftKey
         this.paintDab(at, 1 / 60)
       } else if (this._tool === 'effects') {
-        if (!this.groundEffect && !e.shiftKey) {
-          this.options.setStatus('Pick a ground effect in the list on the right first.', 'error')
+        const erase = e.shiftKey || this._effectMode === 'erase'
+        const swap = !erase && this._effectMode === 'swap'
+        if (swap && !this.readySwap(at)) return true
+        if (!this.groundEffect && !erase) {
+          this.options.setStatus('Choose what to grow on the right first.', 'error')
           return true
         }
         this.options.setStatus('')
         this.paintStroke = this.texturePainter.begin()
         this.effectNotice = ''
-        this.paintErase = e.shiftKey
+        this.paintErase = erase
+        this.effectOnly = swap ? new Set(this._swapFrom!.ids) : null
         this.effectTexture = this.effectOnTexture ? this.texturePainter.textureAt(at.x, at.z) : null
         this.effectDab(at)
       } else if (this._tool === 'shade') {
@@ -965,7 +1053,8 @@ export class TerrainEditor {
   }
 
   get currentTile(): { x: number; y: number } | null {
-    const p = this.view.camera.position
+    // The ground effect tool works on the ground looked at (what it grows is drawn there too), not what is under the camera.
+    const p = this._tool === 'effects' ? this.view.effectCentre() : this.view.camera.position
     const x = Math.floor((p.x + ZEROPOINT) / TILE_SIZE)
     const y = Math.floor((p.z + ZEROPOINT) / TILE_SIZE)
     return this.view.terrainOf(x, y) ? { x, y } : null
@@ -1425,7 +1514,8 @@ export class TerrainEditor {
         same: effect?.ids,
         scatters: this.scatters,
         replaceRarest: this.effectReplace,
-        onlyTexture: this.effectTexture
+        onlyTexture: this.effectTexture,
+        onlyEffects: this.effectOnly
       },
       this.paintErase ? null : effect!.id
     )
@@ -1436,21 +1526,53 @@ export class TerrainEditor {
   private fullNotice(stroke: PaintStroke): string {
     const n = stroke.full.size
     const gone = stroke.replaced.size
-    if (!n && gone)
-      return `${gone === 1 ? 'A chunk' : `${gone} chunks`} grew four others already: the rarest of each made room.`
+    const squares = (count: number): string => (count === 1 ? 'One map square' : `${count} map squares`)
+    if (stroke.whole?.size)
+      return `${squares(stroke.whole.size)} grew four kinds, the most there can be: swapped in the whole square there, so the others could stay.`
+    if (!n && gone) return `${squares(gone)} grew four kinds already: the rarest there made room.`
     return n
-      ? `${n === 1 ? 'A chunk here grows' : `${n} chunks here grow`} four other effects already (one for each texture layer), so ${n === 1 ? 'it was' : 'they were'} left alone: erase one there first (Shift), or let full chunks give up their rarest.`
+      ? `${squares(n)} ${n === 1 ? 'grows' : 'grow'} four kinds already, so nothing was planted there. Erase one first, or turn on “Make room”.`
       : ''
+  }
+
+  /**
+   * Before a swap stroke: a click on something other than what goes in or out makes it what goes out. True when both
+   * are chosen and the stroke can start.
+   */
+  private readySwap(at: { x: number; z: number }): boolean {
+    const here = this.effectIds?.get(this.texturePainter.effectAt(at.x, at.z))
+    this.options.setStatus('')
+    if (here && here.id !== this._swapFrom?.id && here.id !== this.groundEffect?.id) {
+      this.swapFrom = here
+      return false
+    }
+    if (!this._swapFrom) {
+      this.options.setStatus(
+        here
+          ? 'That is what goes in already: click the plants to take out.'
+          : 'Nothing grows there: click some plants.',
+        'error'
+      )
+      return false
+    }
+    if (!this.groundEffect || this.groundEffect.id === this._swapFrom.id) {
+      this.options.setStatus('Now choose what to put in, on the right.', 'error')
+      return false
+    }
+    return true
   }
 
   /** Picks the ground effect that grows at a place on the map. */
   private async pickEffectAt(at: { x: number; z: number }): Promise<void> {
     const id = this.texturePainter.effectAt(at.x, at.z)
-    if (!id) return this.options.setStatus('No ground effect grows there.', 'error')
+    if (!id) return this.options.setStatus('Nothing grows there.', 'error')
     try {
       const found = effectsById(await clientGroundEffects()).get(id)
-      if (!found) return this.options.setStatus(`Ground effect ${id} there scatters nothing.`, 'error')
+      if (!found) return this.options.setStatus('Nothing grows there.', 'error')
       this.options.setStatus('')
+      // Swapping, it is what goes in.
+      if (this._effectMode !== 'swap') this._effectMode = 'grow'
+      this.placeRing()
       this.pickGroundEffect(found)
     } catch (err) {
       this.options.setStatus(errorMessage(err), 'error')
@@ -1477,11 +1599,13 @@ export class TerrainEditor {
   }
 
   /**
-   * Swaps one ground effect for another on the tile under the camera, or on every loaded tile (one undo step).
+   * Swaps one ground effect for another on the tile looked at, or on every loaded tile (one undo step).
    * False: nothing had it.
    */
   swapGroundEffect(from: GroundEffect, to: GroundEffect, everyTile: boolean): boolean {
-    const tiles = everyTile ? [...this.view.terrainTiles()].map((m) => m.tile as PaintTile) : [this.tileHere() as PaintTile]
+    const tiles = everyTile
+      ? [...this.view.terrainTiles()].map((m) => m.tile as PaintTile)
+      : [this.tileHere() as PaintTile]
     const stroke = this.texturePainter.begin()
     for (const tile of tiles) this.texturePainter.swapEffect(stroke, tile, from.ids, to.id)
     const done = this.texturePainter.finish(stroke)
@@ -1642,12 +1766,29 @@ export class TerrainEditor {
     if (!this.on) return
     this.pointer = { x: e.clientX, y: e.clientY }
     if (this._tool === 'objects') this.objects.hover(e)
+    if (this._tool === 'effects') {
+      const keys = e.ctrlKey ? 'pick' : e.shiftKey ? 'erase' : null
+      if (keys !== this.effectKeys) {
+        this.effectKeys = keys
+        this.onEffectUnder?.()
+      }
+    }
     this.placeRing()
+  }
+
+  /** The ground effect at a spot under the cursor, for the panel. */
+  private hoverEffect(at: { x: number; z: number } | null): void {
+    const id = at ? this.scatters(this.texturePainter.effectAt(at.x, at.z)) : null
+    if (id === this.effectUnder) return
+    this.effectUnder = id
+    this.onEffectUnder?.()
   }
 
   private readonly onPointerLeave = (): void => {
     if (this.stroking) return
     this.ring.visible = this.innerRing.visible = false
+    this.effectKeys = null
+    if (this._tool === 'effects') this.hoverEffect(null)
     this.view.redraw()
   }
 
@@ -1660,6 +1801,11 @@ export class TerrainEditor {
     }
     const at = this.view.groundPoint(this.pointer.x, this.pointer.y)
     this.ring.visible = !!at
+    const doing = this._tool === 'effects' ? this.effectModeNow : 'grow'
+    ;(this.ring.material as LineBasicMaterial).color.setHex(
+      doing === 'erase' ? RING_ERASE : doing === 'pick' ? RING_PICK : RING_COLOR
+    )
+    if (this._tool === 'effects') this.hoverEffect(at)
     const inner = this.brush.inner ?? 0
     this.innerRing.visible = !!at && inner > 0.02 && inner < 0.98 && this._tool !== 'select' && this._tool !== 'effects'
     if (!at) return void this.view.redraw()

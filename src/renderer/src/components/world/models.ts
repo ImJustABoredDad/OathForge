@@ -656,7 +656,7 @@ export class DoodadLayer {
     /** Called when something new can be drawn. */
     private readonly changed: () => void,
     /** How far (yards) a thing a yard across is drawn; bigger ones farther. */
-    private readonly near = 250
+    public near = 250
   ) {
     this.root.name = 'doodads'
     this.still = new StaticBatches(assets.uniforms)
@@ -758,10 +758,28 @@ export class DoodadLayer {
     const group = inst.group
     if (group.asset) this.bound(inst, group.asset)
     if (inst.parts && group.asset?.parts) this.still.move(group.asset.parts, inst.parts, inst.matrix)
-    if (Number.isFinite(this.lastCamera.x)) this.updateGroup(group, this.lastCamera, this.lastViewDistance)
+    if (this.moved) this.moved.add(group)
+    else if (Number.isFinite(this.lastCamera.x)) this.updateGroup(group, this.lastCamera, this.lastViewDistance)
     this.attachCarried(inst)
     this.changed()
     return true
+  }
+
+  /** The models of the instances moved so far, while many are moved at once. */
+  private moved: Set<DoodadGroup> | null = null
+
+  /** Moves many instances: each model is drawn again once at the end, not after every move. */
+  together(change: () => void): void {
+    if (this.moved) return change()
+    const moved = (this.moved = new Set())
+    try {
+      change()
+    } finally {
+      this.moved = null
+      if (Number.isFinite(this.lastCamera.x))
+        for (const group of moved)
+          if (group.state !== 'removed') this.updateGroup(group, this.lastCamera, this.lastViewDistance)
+    }
   }
 
   /** Attachment points (model space) of a group's model, at the start of its stand animation; made once. */
@@ -1211,6 +1229,16 @@ export class WmoLayer {
     }
     this.changed()
     return true
+  }
+
+  has(uniqueId: number): boolean {
+    return this.instances.has(uniqueId)
+  }
+
+  /** Loads a placed WMO now, however far away it is (edit mode measures it). */
+  want(uniqueId: number): void {
+    const inst = this.instances.get(uniqueId)
+    if (inst?.state === 'idle') this.load(inst)
   }
 
   /** A placed WMO's box in render space from its geometry (null until it is loaded, or when it isn't placed). */

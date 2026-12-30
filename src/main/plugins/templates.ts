@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { PluginManifest } from '@shared/plugin-api'
-import { APP_VERSION } from '../../app-version'
+import { SERIES_START } from '../../app-version'
 import { EXTEND_TARGETS, type PluginTemplate } from '@shared/plugins'
 import editorScript from './template/editor.js?raw'
 import extendScript from './template/extend.js?raw'
@@ -88,7 +88,7 @@ export function createFromTemplate(dir: string, id: string, name: string, templa
     version: '1.0.0',
     description: '',
     author: '',
-    minAppVersion: APP_VERSION
+    minAppVersion: SERIES_START
   }
   writeFileSync(join(dir, 'plugin.json'), JSON.stringify(manifest, null, 2) + '\n')
   writeFileSync(join(dir, 'plugin.js'), script(template, name))

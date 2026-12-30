@@ -188,6 +188,14 @@ export async function setPluginEnabled(id: string, on: boolean): Promise<void> {
   else await stopPlugin(id)
 }
 
+/** Stops a plugin and moves its folder to the Recycle Bin. */
+export async function uninstallPlugin(id: string): Promise<void> {
+  // Stopped first, while its files and its node script are still there for what it does on stop.
+  if (states.get(id)?.info.enabled) await setPluginEnabled(id, false)
+  await window.api.plugins.uninstall(id)
+  await loadPlugins()
+}
+
 /** Turns off the subscription plugins that are on but no longer may be. Returns why, for each. */
 export async function stopLapsed(): Promise<string[]> {
   const lapsed = await window.api.plugins.lapsed()

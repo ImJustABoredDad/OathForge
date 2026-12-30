@@ -55,6 +55,8 @@ export interface ClientDataSettings {
   mapsPath: string
   vmapsPath: string
   mmapsPath: string
+  /** The program Launch WoW starts: a full path, or a file name in the client folder. Empty = Wow.exe in the client folder. */
+  launchExe: string
   /** Delete the client's Cache folder each time WoW is launched from the sidebar. */
   clearCacheOnLaunch: boolean
   /** Close a WoW already running from the client folder before launching a new one. */
@@ -238,6 +240,13 @@ export function normalizePluginSettings(raw: unknown): PluginSettingValues {
   return result
 }
 
+/** The count of which tools are used, for the website's admin panel (main/usage.ts). */
+export interface UsageSettings {
+  share: boolean
+  /** The user has been told of it. Nothing is counted before. */
+  told: boolean
+}
+
 export interface WindowSettings {
   /** null until the window has been moved or closed once; the OS then picks a position. */
   x: number | null
@@ -281,6 +290,7 @@ export interface Settings {
   gameVersion: GameVersionSettings
   /** What plugins keep here: their own settings, shown on the Settings page under the plugin's name. */
   pluginSettings: PluginSettingValues
+  usage: UsageSettings
   window: WindowSettings
 }
 
@@ -310,6 +320,7 @@ export const defaultSettings: Settings = {
     mapsPath: '',
     vmapsPath: '',
     mmapsPath: '',
+    launchExe: '',
     clearCacheOnLaunch: false,
     closeRunningOnLaunch: false
   },
@@ -433,6 +444,7 @@ export const defaultSettings: Settings = {
   pluginQueries: { selected: {} },
   gameVersion: { selected: '', databases: {} },
   pluginSettings: {},
+  usage: { share: true, told: false },
   window: {
     x: null,
     y: null,

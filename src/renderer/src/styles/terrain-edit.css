@@ -777,68 +777,385 @@
   accent-color: var(--accent);
 }
 
-/* The ground effect browser: what an effect is over the pictures of its (up to four) models. */
-.asset-list .effect-row {
-  flex-direction: column-reverse;
-  align-items: stretch;
-  justify-content: center;
+/* The ground effect tool. What the brush does: three buttons, the key that does the same under each name. */
+.effect-modes {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
   gap: 4px;
-  height: 90px;
-  padding: 0 8px;
 }
 
-.effect-row > .list-main {
-  flex: none;
-}
-
-.effect-row > .effect-thumbs {
+.effect-mode {
   display: flex;
-  justify-content: flex-start;
-  gap: 4px;
-  width: auto;
-  height: 46px;
-  background: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 64px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-button);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
 }
 
-.effect-row .effect-thumbs > .list-thumb {
-  width: 46px;
-  height: 46px;
+.effect-mode:hover {
+  background: var(--bg-button-hover);
+  color: var(--text);
 }
 
-/* The picked ground effect: each of its models and its share. */
-.effect-chosen,
-.effect-models {
+.effect-mode.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.effect-mode kbd {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--bg-chip);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.effect-doing {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* The chosen effect: its models side by side, what it is and where it is from. */
+.effect-chosen {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  font-size: 12px;
+}
+
+.effect-chosen.dimmed {
+  opacity: 0.45;
+}
+
+/* Swap: what goes out over what goes in, with an arrow between. */
+.effect-out {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.effect-name {
+.effect-out > svg {
+  align-self: center;
+  color: var(--accent);
+}
+
+.effect-out > svg + h2 {
+  margin-top: -18px;
+}
+
+/* Two cards and more under them: smaller pictures. */
+.effect-out .effect-shares > .list-thumb,
+.effect-out:not([hidden]) ~ .effect-chosen .effect-shares > .list-thumb {
+  height: 42px;
+}
+
+.effect-out .effect-empty,
+.effect-out:not([hidden]) ~ .effect-chosen .effect-empty {
+  height: 40px;
+}
+
+.effect-swap-all {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.effect-swap-all > .btn {
+  justify-content: center;
+}
+
+.effect-shares {
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.effect-shares > .list-thumb {
+  flex: 0 1 60px;
+  width: auto;
+  min-width: 0;
+  height: 60px;
+}
+
+.effect-name {
+  font-size: 13px;
   font-weight: 600;
 }
 
-.effect-name > .muted {
-  font-size: 12px;
-  font-weight: 400;
-  white-space: nowrap;
+.effect-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 64px;
+  color: var(--text-muted);
 }
 
-.effect-model {
+.effect-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.effect-line > .asset-tabs {
+  flex: 0 1 208px;
+}
+
+.effect-legend {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.effect-legend[hidden] {
+  display: none;
+}
+
+.effect-key {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.effect-under {
   display: flex;
   align-items: center;
   gap: 8px;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  background: var(--recess);
   font-size: 12px;
 }
 
-.effect-model-name {
+.effect-under > * {
+  flex: none;
+}
+
+.effect-under > .effect-under-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.effect-under-pictures {
+  display: flex;
+  gap: 2px;
+}
+
+.effect-under-pictures > .list-thumb {
+  width: 24px;
+  height: 24px;
+}
+
+.effect-notice {
+  padding: 6px 8px;
+  border-left: 2px solid var(--warn);
+  background: var(--recess);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* The gallery: search and zone, the kinds, and cards two in a row. */
+.effect-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 126px;
+  gap: 4px;
+}
+
+.effect-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.effect-chip {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.effect-chip:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.effect-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.effect-chip:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* The border is the gap between the cards. */
+.asset-list .effect-card {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  height: 154px;
+  padding: 4px;
+  border: 3px solid transparent;
+  border-radius: 7px;
+  background: var(--bg-panel) padding-box;
+}
+
+.asset-list .effect-card:hover {
+  background: var(--bg-hover) padding-box;
+}
+
+.asset-list .effect-card.active {
+  background: var(--bg-active) padding-box;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.effect-card > .list-main {
+  flex: none;
+  padding: 0 2px;
+}
+
+.effect-card > .effect-pictures {
+  display: grid;
+  align-items: stretch;
+  justify-content: stretch;
+  gap: 2px;
+  width: auto;
+  height: 98px;
+  background: none;
+}
+
+.effect-pictures:not([data-count='1']) {
+  grid-template-columns: 1fr 1fr;
+}
+
+.effect-pictures:is([data-count='3'], [data-count='4']) {
+  grid-template-rows: 1fr 1fr;
+}
+
+.effect-pictures > .list-thumb {
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.effect-pictures[data-count='3'] > .list-thumb:first-child {
+  grid-row: 1 / 3;
+}
+
+.effect-count {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.effect-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.effect-link:hover {
+  text-decoration: underline;
+}
+
+/* A whole tile at once, folded away under the gallery. */
+.effect-tile {
+  flex: none;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.effect-tile > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.effect-tile > summary > svg {
+  color: var(--text-muted);
+}
+
+.effect-tile[open] > summary {
+  margin-bottom: 10px;
+}
+
+.effect-tile[open] > summary > svg {
+  transform: rotate(180deg);
+}
+
+.effect-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 82px;
+  overflow-y: auto;
+}
+
+.effect-source {
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  cursor: pointer;
+}
+
+.effect-source:hover {
+  background: var(--bg-hover);
+}
+
+.effect-source.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.effect-source > .list-thumb {
+  width: 30px;
+  height: 30px;
+}
+
+.effect-run {
+  justify-content: center;
 }
 
 /* The skybox browser: a wide picture of the sky with its name under it. */
@@ -1022,26 +1339,6 @@
   justify-content: space-between;
   gap: 8px;
   min-height: 28px;
-}
-
-/* The ground effect tool's swap: under the brush settings, with pictures of what goes. */
-.effect-swap {
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-
-.effect-swap-pictures {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.effect-swap-pictures:empty {
-  display: none;
-}
-
-.effect-swap .btn {
-  justify-content: center;
 }
 
 /* The water level's step buttons. */

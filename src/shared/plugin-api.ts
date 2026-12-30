@@ -79,7 +79,10 @@ export interface PluginManifest {
    * The page calls its functions with core.nodeScript.invoke(name, ...args).
    */
   node?: string
-  /** Earliest supported Oath Forge release, written as major.minor.patch. */
+  /**
+   * The Oath Forge release the plugin is made for, written as major.minor.patch. Only the first two numbers count: one
+   * made for any 0.5 release runs in every 0.5 release, and an app older than that (0.4) refuses it.
+   */
   minAppVersion: string
   /**
    * The plugin's default query set: the file in its queries folder (without .sql) it was written
@@ -887,7 +890,7 @@ export interface TerrainEditor {
   pasteMode: 'ground' | 'absolute'
   /** Ground was copied with the copy tool. */
   readonly hasClip: boolean
-  /** The tile under the camera (null: none loaded there); the whole-tile actions below work on it and throw otherwise. */
+  /** The tile under the camera, or with the effects tool the one looked at (null: none loaded there); the whole-tile actions below work on it and throw otherwise. */
   readonly currentTile: { x: number; y: number } | null
   /** The view's time of day in minutes (the Lights tool's colours are shown at it). */
   timeOfDay: number

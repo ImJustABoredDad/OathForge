@@ -105,6 +105,7 @@ const api: Api = {
   exportFolders: () => ipcRenderer.invoke(IpcChannel.exportFolders),
   dialog: {
     pickFolder: (title, defaultPath) => ipcRenderer.invoke(IpcChannel.pickFolder, title, defaultPath),
+    pickExe: (title, defaultPath) => ipcRenderer.invoke(IpcChannel.pickExe, title, defaultPath),
     saveImage: (title, defaultName, image) => ipcRenderer.invoke(IpcChannel.saveImage, title, defaultName, image),
     openImage: (title) => ipcRenderer.invoke(IpcChannel.openImage, title)
   },
@@ -157,6 +158,7 @@ const api: Api = {
     install: (id) => ipcRenderer.invoke(IpcChannel.pluginInstall, id),
     offers: (fresh) => ipcRenderer.invoke(IpcChannel.pluginOffers, fresh),
     update: (id) => ipcRenderer.invoke(IpcChannel.pluginUpdate, id),
+    uninstall: (id) => ipcRenderer.invoke(IpcChannel.pluginUninstall, id),
     refusal: (id) => ipcRenderer.invoke(IpcChannel.pluginRefusal, id),
     lapsed: () => ipcRenderer.invoke(IpcChannel.pluginLapsed),
     devTools: () => ipcRenderer.invoke(IpcChannel.pluginDevTools),
@@ -193,6 +195,14 @@ const api: Api = {
       ipcRenderer.on(IpcChannel.accountChanged, listener)
       return () => ipcRenderer.removeListener(IpcChannel.accountChanged, listener)
     }
+  },
+  usage: {
+    opened: (tool) => ipcRenderer.invoke(IpcChannel.usageOpened, tool)
+  },
+  bugs: {
+    about: () => ipcRenderer.invoke(IpcChannel.bugAbout),
+    log: () => ipcRenderer.invoke(IpcChannel.bugLog),
+    send: (report) => ipcRenderer.invoke(IpcChannel.bugSend, report)
   },
   updates: {
     check: () => ipcRenderer.invoke(IpcChannel.updateCheck),

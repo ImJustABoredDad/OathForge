@@ -111,7 +111,7 @@ export class GroundEffectLayer {
     this.dirty = true
   }
 
-  /** Grows the cells that came near the camera or changed, and takes away the ones out of reach. */
+  /** Grows the cells that came near `camera` (or the spot given instead) or changed, and takes away the ones out of reach. */
   update(camera: Vector3): void {
     if (!this.on || !this.effects) return
     const moved = Math.hypot(camera.x - this.from.x, camera.z - this.from.z)
