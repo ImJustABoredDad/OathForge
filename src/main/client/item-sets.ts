@@ -9,6 +9,7 @@ import {
 } from '@shared/model'
 import type { ModelService } from './models'
 import { errorText } from '@shared/text'
+import { noteProblem } from '../problems'
 
 const armorSlots = new Map<number, ArmorSlot>([
   [1, 'head'],
@@ -154,6 +155,7 @@ export async function buildSetCatalog(
       groups.set(entry, { name: dbc.localized(r, 1), ids: members })
     }
   } catch (err) {
+    noteProblem('Item set names', err)
     warnings.push(`Set names unavailable. ${errorText(err)}`)
   }
 
@@ -168,13 +170,15 @@ export async function buildSetCatalog(
     }
   } catch (err) {
     if (!groups.size) throw err
+    noteProblem('Items of the sets', err)
     warnings.push(`Client data only. Item names and server variants unavailable. ${errorText(err)}`)
   }
 
   const optional = (file: string) => {
     try {
       return models.dbc(file)
-    } catch {
+    } catch (err) {
+      noteProblem(file, err)
       warnings.push(`${file} unavailable.`)
       return null
     }

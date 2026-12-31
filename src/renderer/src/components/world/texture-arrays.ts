@@ -1,5 +1,6 @@
 import { DataArrayTexture, type WebGLRenderer } from 'three'
 import type { RequestQueue } from './queue'
+import { worldData } from './world-data'
 
 /**
  * Model textures (M2 and WMO) as layers of texture arrays, so that the parts of a model that
@@ -13,6 +14,16 @@ import type { RequestQueue } from './queue'
 /** Layers per page, by layer size (with mips: 11, 22, 45 and 45 MB a page). */
 const PAGE_LAYERS: Record<number, number> = { 64: 512, 128: 256, 256: 128, 512: 32 }
 
+/** Sets the anisotropic filtering of a texture array made here (1: off), as far as the graphics card goes. */
+export function filterArray(renderer: WebGLRenderer, texture: WebGLTexture, level: number): void {
+  const gl = renderer.getContext() as WebGL2RenderingContext
+  const aniso = gl.getExtension('EXT_texture_filter_anisotropic')
+  if (!aniso) return
+  renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, texture)
+  const most = gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number
+  gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(level, most))
+}
+
 export class TexturePage {
   /** What materials bind; three.js uses the WebGL texture below for it. */
   readonly texture: DataArrayTexture
@@ -25,7 +36,8 @@ export class TexturePage {
     renderer: WebGLRenderer,
     readonly id: number,
     readonly size: number,
-    readonly layers: number
+    readonly layers: number,
+    filter: number
   ) {
     this.texture = new DataArrayTexture(null, size, size, layers)
     this.levels = Math.log2(size) + 1
@@ -37,8 +49,7 @@ export class TexturePage {
     // Repeat; the shader clamps the coordinates of textures that clamp.
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT)
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT)
-    const aniso = gl.getExtension('EXT_texture_filter_anisotropic')
-    if (aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4)
+    filterArray(renderer, this.glTexture, filter)
     // three.js binds this texture for `texture` as long as `texture` is never marked for upload.
     ;(renderer.properties.get(this.texture) as { __webglTexture?: WebGLTexture }).__webglTexture = this.glTexture
     for (let i = layers - 1; i >= 0; i--) this.free.push(i)
@@ -108,6 +119,14 @@ export class ModelTextureArrays {
     this.gl = renderer.getContext() as WebGL2RenderingContext
   }
 
+  /** Anisotropic filtering of the model textures. */
+  private filter = 4
+
+  setFilter(level: number): void {
+    this.filter = level
+    for (const p of this.pages) filterArray(this.renderer, p.glTexture, level)
+  }
+
   /** The texture's layer (loading it the first time); null when it can't be read. */
   acquire(path: string, priority: () => number): Promise<TextureSlot | null> {
     const key = path.toLowerCase()
@@ -116,7 +135,7 @@ export class ModelTextureArrays {
       entry = {
         refs: 0,
         slot: this.queue
-          .run(priority, () => window.api.world.texture({ path, maxSize: this.maxSize, squareFit: true }))
+          .run(priority, () => worldData.texture({ path, maxSize: this.maxSize, squareFit: true }))
           .then((data) => {
             if (!data || !this.entries.has(key)) return null
             const page = this.pageFor(data.width)
@@ -150,7 +169,7 @@ export class ModelTextureArrays {
   private pageFor(size: number): TexturePage {
     const found = this.pages.find((p) => p.size === size && p.free.length)
     if (found) return found
-    const page = new TexturePage(this.gl, this.renderer, this.pages.length, size, PAGE_LAYERS[size] ?? 32)
+    const page = new TexturePage(this.gl, this.renderer, this.pages.length, size, PAGE_LAYERS[size] ?? 32, this.filter)
     this.pages.push(page)
     return page
   }

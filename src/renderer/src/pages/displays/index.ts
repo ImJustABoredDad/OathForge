@@ -15,10 +15,12 @@ import { matchesSet, showSet, WORN } from './set-viewer'
 import type { DisplaySet, SetPiece, DisplayKind, DisplayListItem, DisplayUser } from '@shared/model'
 import { iconCanvas } from '../../components/preview/item-tooltip'
 import { modelViewSettings, PreviewPanel, saveModelViewSettings } from '../../components/preview/preview-panel'
+import { rowsOf } from '../../data/indexes'
 import { createRecordIndex, type RecordIndex } from '../../components/record/record-index'
 import { amountSort, createRecordList, entrySort, nameSort, type RecordList } from '../../components/record/record-list'
 import { createTabs } from '../../components/tabs'
 import { debounce, errorMessage, h } from '../../lib/dom'
+import { copyText } from '../../lib/clipboard'
 import { fa } from '../../lib/icons'
 import type { PageInstance } from '../index'
 import { pageHeader } from '../../components/page-header'
@@ -110,7 +112,7 @@ const indexes = new Map<DisplayKind, RecordIndex<DisplayListItem>>()
 function displayIndex(kind: DisplayKind): RecordIndex<DisplayListItem> {
   let index = indexes.get(kind)
   if (!index) {
-    index = createRecordIndex(() => window.api.displays.list(kind))
+    index = createRecordIndex(() => rowsOf('displays', kind))
     indexes.set(kind, index)
   }
   return index
@@ -482,10 +484,7 @@ export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
   document.addEventListener('keydown', onKey)
 
   function copy(text: string, description: string): void {
-    void navigator.clipboard.writeText(text).then(
-      () => (status.textContent = 'Copied ' + description + '.'),
-      () => (status.textContent = 'Could not copy.')
-    )
+    void copyText(text).then((ok) => (status.textContent = ok ? 'Copied ' + description + '.' : 'Could not copy.'))
   }
 
   const unsubscribe = setIndex.subscribe(() => {
@@ -506,10 +505,7 @@ export async function renderDisplays(root: HTMLElement): Promise<PageInstance> {
       copy(ids.join(', '), ids.length + ' display IDs')
       return
     }
-    void navigator.clipboard.writeText(String(current.entry)).then(
-      () => (status.textContent = `Copied ${current?.entry}.`),
-      () => (status.textContent = 'Couldn’t copy.')
-    )
+    copy(String(current.entry), String(current.entry))
   })
 
   tabs.select(kind)

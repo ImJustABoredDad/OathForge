@@ -1,5 +1,5 @@
 import type { Dispose, PluginApi } from '@shared/plugin-api'
-import { APP_VERSION } from '../../../app-version'
+import { APP_VERSION, isHeld } from '../../../app-version'
 import type { PluginInfo } from '@shared/plugins'
 import { debounce, errorMessage } from '../lib/dom'
 import { writeLog } from '../lib/log'
@@ -21,7 +21,8 @@ import { loadPluginSettings } from './plugin-settings'
  * problems without adding anything; the Plugins page shows the result.
  */
 
-export type PluginStatus = 'off' | 'loading' | 'active' | 'error'
+/** held: it is on, but made for an older Oath Forge, and the user is asked first (components/old-plugins.ts). */
+export type PluginStatus = 'off' | 'held' | 'loading' | 'active' | 'error'
 
 export interface PluginCheck extends CheckReport {
   /** What the plugin adds, in words. */
@@ -83,6 +84,18 @@ export function runningPlugins(): string[] {
 export function watchPlugins(fn: () => void): Dispose {
   watchers.add(fn)
   return () => void watchers.delete(fn)
+}
+
+let held: (() => void) | null = null
+/** Calls back whenever a plugin that is on waits for the user, also when one does already. */
+export function watchHeld(fn: () => void): void {
+  held = debounce(fn, 100)
+  held()
+}
+
+/** Whether the user has to say first that this plugin may run. */
+export async function waitsForUser(info: PluginInfo): Promise<boolean> {
+  return !info.core && !!info.manifest && isHeld(info.id, info.manifest, await window.api.settings.get())
 }
 
 const changed = debounce(() => watchers.forEach((fn) => fn()), 50)
@@ -288,6 +301,14 @@ async function startPlugin(id: string, restart: boolean): Promise<void> {
   const manifest = info.manifest
   const core = corePlugin(id)
   if (core) return startCore(state, core)
+  if (await waitsForUser(info)) {
+    state.status = 'held'
+    state.error = null
+    changed()
+    held?.()
+    return
+  }
+  if (running.has(id) || states.get(id) !== state || !state.info.enabled) return // started or turned off meanwhile
   state.status = 'loading'
   state.error = null
   state.added = []
@@ -325,19 +346,22 @@ async function startPlugin(id: string, restart: boolean): Promise<void> {
     )
     // A new host name on every start, so the browser imports every module of the plugin afresh.
     await import(/* @vite-ignore */ `plugin://${host}/${manifest.main}`)
-    if (running.get(id) !== run) {
-      // Stopped while the script ran: what it added after the stop is removed again.
-      for (const dispose of run.disposers.reverse()) dispose()
-      apis.delete(host)
-      return
-    }
+    if (running.get(id) !== run) return discard(run)
     state.status = 'active'
     state.runs++
   } catch (err) {
+    // Stopped while it started: that is why it failed, and a newer start may be running by now.
+    if (running.get(id) !== run) return discard(run)
     await stopPlugin(id)
     fail(state, errorMessage(err))
   }
   changed()
+}
+
+/** Removes what a start that was stopped halfway added after the stop. */
+function discard(run: Running): void {
+  for (const dispose of run.disposers.reverse()) dispose()
+  apis.delete(run.host)
 }
 
 /** A core plugin starts in this window: its pages are added as any plugin's are, and go with it. */

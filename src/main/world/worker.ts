@@ -1,5 +1,6 @@
 import { parentPort } from 'node:worker_threads'
 import { WorldLoader, type WorldJob } from './loader'
+import { logText, type LogLevel } from '@shared/logs'
 import { errorText } from '@shared/text'
 import { engine, setEngineDefault } from '../engine'
 import { installEngineModules, type EngineModuleRef } from '../engine-modules'
@@ -17,7 +18,14 @@ export interface WorkerRequest {
   engineModules: EngineModuleRef[]
 }
 
-export type WorkerResponse = { id: number; result: unknown } | { id: number; error: string }
+export type WorkerResponse =
+  | { id: number; result: unknown }
+  | { id: number; error: string; stack?: string }
+  /** A line for a plugin's log: only the main process writes the log files. */
+  | { log: LogLevel; plugin: string; text: string }
+
+const tell = (log: LogLevel, plugin: string, ...values: unknown[]): void =>
+  parentPort!.postMessage({ log, plugin, text: logText(...values) } satisfies WorkerResponse)
 
 const loader = new WorldLoader()
 setEngineDefault('world.run', (job, clientPath) => loader.run(job, clientPath))
@@ -32,7 +40,12 @@ async function installModules(modules: EngineModuleRef[]): Promise<void> {
   uninstall = null
   installedKey = key
   loader.reset()
-  if (modules.length) uninstall = await installEngineModules(modules)
+  if (modules.length)
+    uninstall = await installEngineModules(
+      modules,
+      (plugin, message) => tell('error', plugin, `Engine module (world worker): ${message}`),
+      (plugin, values) => tell('info', plugin, ...values)
+    )
 }
 
 let ready: Promise<void> = Promise.resolve()
@@ -40,12 +53,14 @@ let ready: Promise<void> = Promise.resolve()
 parentPort!.on('message', async (request: WorkerRequest) => {
   try {
     // One install at a time: jobs that arrive while the modules load wait for them.
-    ready = ready.then(() => installModules(request.engineModules ?? []))
+    // One that failed was that job's error; the next one tries again.
+    ready = ready.catch(() => {}).then(() => installModules(request.engineModules ?? []))
     await ready
     const result = engine('world.run')(request.job, request.clientPath)
     parentPort!.postMessage({ id: request.id, result } satisfies WorkerResponse, buffersOf(result))
   } catch (err) {
-    parentPort!.postMessage({ id: request.id, error: errorText(err) } satisfies WorkerResponse)
+    const stack = err instanceof Error ? err.stack : undefined
+    parentPort!.postMessage({ id: request.id, error: errorText(err), stack } satisfies WorkerResponse)
   }
 })
 

@@ -42,13 +42,21 @@ export class SingleTableRepository<L> {
   async list(): Promise<L[]> {
     const [rows] = await this.db
       .pool()
-      .query<RowDataPacket[]>(sql('table.list', undefined, this.options.owner), [this.options.listColumns, this.table.name, this.key])
+      .query<RowDataPacket[]>(sql('table.list', undefined, this.options.owner), [
+        this.options.listColumns,
+        this.table.name,
+        this.key
+      ])
     return rows as L[]
   }
 
   /** Pass the transaction's connection when reading back inside one, or the read sees the old row. */
   async load(id: number, conn: Queryable = this.db.pool()): Promise<SingleRecord | null> {
-    const [rows] = await conn.query<RowDataPacket[]>(sql('table.load', undefined, this.options.owner), [this.table.name, this.key, id])
+    const [rows] = await conn.query<RowDataPacket[]>(sql('table.load', undefined, this.options.owner), [
+      this.table.name,
+      this.key,
+      id
+    ])
     return rows[0] ? { template: pickRow(this.table, rows[0]) } : null
   }
 
@@ -62,7 +70,12 @@ export class SingleTableRepository<L> {
         [this.key, this.table.name, this.key, id],
         `${this.options.noun} ${id}`
       )
-      await conn.query(sql('table.update_row', undefined, this.options.owner), [this.table.name, withoutKey(this.table, row), this.key, id])
+      await conn.query(sql('table.update_row', undefined, this.options.owner), [
+        this.table.name,
+        withoutKey(this.table, row),
+        this.key,
+        id
+      ])
       return (await this.load(id, conn))!
     })
   }
@@ -83,7 +96,11 @@ export class SingleTableRepository<L> {
         id
       )
       await conn.query(sql('table.insert_row', undefined, this.options.owner), [this.table.name, row])
-      const [rows] = await conn.query<RowDataPacket[]>(sql('table.load', undefined, this.options.owner), [this.table.name, this.key, id])
+      const [rows] = await conn.query<RowDataPacket[]>(sql('table.load', undefined, this.options.owner), [
+        this.table.name,
+        this.key,
+        id
+      ])
       return { template: pickRow(this.table, rows[0]!) }
     })
   }
@@ -93,6 +110,11 @@ export class SingleTableRepository<L> {
   }
 
   async nextEntry(): Promise<number> {
-    return readNumber(this.db.pool(), sql('table.next_entry', undefined, this.options.owner), [this.key, this.table.name], 'next')
+    return readNumber(
+      this.db.pool(),
+      sql('table.next_entry', undefined, this.options.owner),
+      [this.key, this.table.name],
+      'next'
+    )
   }
 }

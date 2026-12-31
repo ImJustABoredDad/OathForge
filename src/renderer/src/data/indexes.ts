@@ -24,18 +24,33 @@ export interface IndexRows {
   vendors: VendorListItem
 }
 export type IndexName = keyof IndexRows
-export const INDEX_NAMES: IndexName[] = ['creatures', 'items', 'gameobjects', 'quests', 'titles', 'professions', 'spells', 'npcText', 'vendors']
+export const INDEX_NAMES: IndexName[] = [
+  'creatures',
+  'items',
+  'gameobjects',
+  'quests',
+  'titles',
+  'professions',
+  'spells',
+  'npcText',
+  'vendors'
+]
+
+/** The rows of a list, by the quick way (see Api.listText). */
+export async function rowsOf<L>(name: Parameters<typeof window.api.listText>[0], kind?: string): Promise<L[]> {
+  return JSON.parse(await window.api.listText(name, kind)) as L[]
+}
 
 const sources: { [K in IndexName]: () => Promise<IndexRows[K][]> } = {
-  creatures: () => window.api.creatures.list(),
-  items: () => window.api.items.list(),
-  gameobjects: () => window.api.gameobjects.list(),
-  quests: () => window.api.quests.list(),
-  titles: () => window.api.titles.list(),
-  professions: () => window.api.professions.list(),
-  spells: () => window.api.spells.list(),
-  npcText: () => window.api.npcText.list(),
-  vendors: () => window.api.npcVendor.list()
+  creatures: () => rowsOf('creatures'),
+  items: () => rowsOf('items'),
+  gameobjects: () => rowsOf('gameobjects'),
+  quests: () => rowsOf('quests'),
+  titles: () => rowsOf('titles'),
+  professions: () => rowsOf('professions'),
+  spells: () => rowsOf('spells'),
+  npcText: () => rowsOf('npcText'),
+  vendors: () => rowsOf('npcVendor')
 }
 const made = new Map<string, RecordIndex<never>>()
 
@@ -61,7 +76,7 @@ const lootIndexes = new Map<LootTableId, RecordIndex<LootListItem>>()
 export function lootIndex(table: LootTableId): RecordIndex<LootListItem> {
   let index = lootIndexes.get(table)
   if (!index) {
-    index = createRecordIndex<LootListItem>(() => window.api.loot.list(table))
+    index = createRecordIndex<LootListItem>(() => rowsOf('loot', table))
     lootIndexes.set(table, index)
   }
   return index

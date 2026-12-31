@@ -1,6 +1,7 @@
 import { app, safeStorage } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { DEFAULT_VIEW_DISTANCE } from '@shared/graphics'
 import {
   defaultSettings,
   normalizeAppearance,
@@ -62,7 +63,8 @@ export class SettingsStore {
   async update<K extends SettingsSection>(section: K, value: Settings[K]): Promise<Settings> {
     if (!Object.hasOwn(defaultSettings, section)) throw new Error(`Unknown settings section "${section}".`)
     // Plugin settings have no fixed keys: each plugin's own values are kept as they are.
-    const merged = section === 'pluginSettings' ? normalizePluginSettings(value) : mergeSection(defaultSettings[section], value)
+    const merged =
+      section === 'pluginSettings' ? normalizePluginSettings(value) : mergeSection(defaultSettings[section], value)
     this.settings = {
       ...this.settings,
       [section]: section === 'appearance' ? normalizeAppearance(merged as Settings['appearance']) : merged
@@ -150,6 +152,9 @@ function migrate(raw: Record<string, unknown>, settings: Settings): void {
     c.vmapsPath = join(folder, 'vmaps')
     c.mmapsPath = join(folder, 'mmaps')
   }
+  // Older versions had no graphics settings, and always saved the view distance: their default (2000) was no choice.
+  const map = (raw['mapView'] ?? {}) as Record<string, unknown>
+  if (!map['graphics'] && map['viewDistance'] === 2000) settings.mapView.viewDistance = DEFAULT_VIEW_DISTANCE
 }
 
 /**

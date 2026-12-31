@@ -68,7 +68,7 @@ export type TerrainTool =
  */
 export type EffectMode = 'grow' | 'swap' | 'erase' | 'pick'
 
-/** The number keys that pick a tool in edit mode (Shift+1–4 stay the camera speeds). */
+/** The number keys that pick a tool in edit mode. */
 export const TOOL_KEYS: Readonly<Record<string, TerrainTool>> = {
   Digit1: 'raise',
   Digit2: 'smooth',
@@ -383,13 +383,13 @@ export class TerrainEditor {
     this.view.overlay.add(this.selectionPoints)
     this.view.el.addEventListener('pointermove', this.onPointerMove)
     this.view.el.addEventListener('pointerleave', this.onPointerLeave)
-    // The wheel sizes the brush (Shift: its strength); the camera doesn't use it.
+    // The wheel sizes the brush (Ctrl: its strength); with Shift it is the camera's speed.
     this.view.el.addEventListener(
       'wheel',
       (e) => {
-        if (!this.on || !this.brushTool || e.ctrlKey || !e.deltaY) return
+        if (!this.on || !this.brushTool || e.shiftKey || !e.deltaY) return
         e.preventDefault()
-        if (e.shiftKey) this.strengthenBrush(e.deltaY < 0 ? 1 : -1)
+        if (e.ctrlKey) this.strengthenBrush(e.deltaY < 0 ? 1 : -1)
         else this.resizeBrush(e.deltaY < 0 ? 1 : -1)
       },
       { passive: false }
@@ -1382,11 +1382,19 @@ export class TerrainEditor {
     this.options.onChange()
   }
 
+  private lastTick = 0
+
   /** Shift is held (from the pointer's events): the raise brush lowers. */
   private shift = false
 
   /** One frame of a stroke: the brush works for the time since the last frame, where the pointer is. */
   private readonly tick = (now: number): void => {
+    // About 60 steps a second whatever the frame rate: in shorter ones a soft brush's change would round to nothing.
+    if (now - this.lastTick < 15) {
+      this.frame = requestAnimationFrame(this.tick)
+      return
+    }
+    this.lastTick = now
     if (this.selecting) {
       const at = this.pointer ? this.view.groundPoint(this.pointer.x, this.pointer.y) : null
       if (at) this.selectDab(at)
@@ -1870,7 +1878,7 @@ export class TerrainEditor {
     this.options.onChange()
   }
 
-  /** Brush strength by a step (Shift+wheel), 1–60. */
+  /** Brush strength by a step (Ctrl+wheel), 1–60. */
   strengthenBrush(steps: number): void {
     this.brush.speed = Math.max(1, Math.min(60, this.brush.speed + Math.sign(steps)))
     this.options.onChange()

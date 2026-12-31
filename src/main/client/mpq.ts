@@ -47,13 +47,19 @@ function hashString(text: string, type: HashType): number {
 function decrypt(data: Buffer, key: number): void {
   let seed = 0xeeeeeeee
   const words = data.length >>> 2
+  // Whole numbers at a time: an array's tables are half a million of them. Only a buffer that starts at one can be.
+  const aligned = data.byteOffset % 4 === 0
+  const at = aligned
+    ? new Uint32Array(data.buffer, data.byteOffset, words)
+    : new Uint32Array(new Uint8Array(data.subarray(0, words * 4)).buffer)
   for (let i = 0; i < words; i++) {
     seed = (seed + CRYPT_TABLE[0x400 + (key & 0xff)]!) >>> 0
-    const value = (data.readUInt32LE(i * 4) ^ ((key + seed) >>> 0)) >>> 0
-    data.writeUInt32LE(value, i * 4)
+    const value = (at[i]! ^ ((key + seed) >>> 0)) >>> 0
+    at[i] = value
     key = ((((~key << 21) >>> 0) + 0x11111111) | (key >>> 11)) >>> 0
     seed = (value + seed + (seed << 5) + 3) >>> 0
   }
+  if (!aligned) data.set(new Uint8Array(at.buffer, at.byteOffset, words * 4))
 }
 
 const FLAG_IMPLODE = 0x00000100
@@ -80,7 +86,9 @@ export class MpqArchive {
   private readonly sectorSize: number
   /** nameA, nameB, locale|platform, blockIndex per entry. */
   private readonly hashes: Uint32Array
-  private readonly blocks: Block[]
+  /** position, compressedSize, size, flags per file; `highPositions`: the upper 16 bits of the positions. */
+  private readonly blocks: Uint32Array
+  private readonly highPositions: Buffer | null
 
   constructor(readonly path: string) {
     this.fd = openSync(path, 'r')
@@ -119,8 +127,7 @@ export class MpqArchive {
       const hashData = Buffer.alloc(hashCount * 16)
       this.readAt(hashData, base + hashPos)
       decrypt(hashData, hashString('(hash table)', HashType.FileKey))
-      this.hashes = new Uint32Array(hashCount * 4)
-      for (let i = 0; i < hashCount * 4; i++) this.hashes[i] = hashData.readUInt32LE(i * 4)
+      this.hashes = new Uint32Array(hashData.buffer, hashData.byteOffset, hashCount * 4)
 
       const blockData = Buffer.alloc(blockCount * 16)
       this.readAt(blockData, base + blockPos)
@@ -130,15 +137,8 @@ export class MpqArchive {
         hi = Buffer.alloc(blockCount * 2)
         this.readAt(hi, base + hiBlockPos)
       }
-      this.blocks = []
-      for (let i = 0; i < blockCount; i++) {
-        this.blocks.push({
-          position: blockData.readUInt32LE(i * 16) + (hi ? hi.readUInt16LE(i * 2) * 0x100000000 : 0),
-          compressedSize: blockData.readUInt32LE(i * 16 + 4),
-          size: blockData.readUInt32LE(i * 16 + 8),
-          flags: blockData.readUInt32LE(i * 16 + 12)
-        })
-      }
+      this.blocks = new Uint32Array(blockData.buffer, blockData.byteOffset, blockCount * 4)
+      this.highPositions = hi
     } catch (err) {
       closeSync(this.fd)
       throw err
@@ -147,6 +147,17 @@ export class MpqArchive {
 
   close(): void {
     closeSync(this.fd)
+  }
+
+  private block(index: number): Block | undefined {
+    const at = index * 4
+    if (at + 3 >= this.blocks.length) return undefined
+    return {
+      position: this.blocks[at]! + (this.highPositions ? this.highPositions.readUInt16LE(index * 2) * 0x100000000 : 0),
+      compressedSize: this.blocks[at + 1]!,
+      size: this.blocks[at + 2]!,
+      flags: this.blocks[at + 3]!
+    }
   }
 
   /**
@@ -163,7 +174,7 @@ export class MpqArchive {
       const blockIndex = this.hashes[i * 4 + 3]!
       if (blockIndex === HASH_EMPTY) break
       if (this.hashes[i * 4] !== a || this.hashes[i * 4 + 1] !== b) continue
-      const block = this.blocks[blockIndex]
+      const block = this.block(blockIndex)
       if (!block || !(block.flags & FLAG_EXISTS)) continue
       if (block.flags & FLAG_DELETE_MARKER) return null
       // Prefer the neutral locale (0), but take any.
@@ -218,12 +229,16 @@ export class MpqArchive {
     const table = Buffer.alloc(tableCount * 4)
     this.readAt(table, position)
     if (key) decrypt(table, (key - 1) >>> 0)
+    // The sectors lie one after another: one read for all of them, instead of one for each 4 KB.
+    const from = table.readUInt32LE(0)
+    const packed = Buffer.allocUnsafe(Math.max(0, table.readUInt32LE(sectors * 4) - from))
+    this.readAt(packed, position + from)
     for (let s = 0; s < sectors; s++) {
       const start = table.readUInt32LE(s * 4)
       const end = table.readUInt32LE(s * 4 + 4)
       const expected = Math.min(this.sectorSize, block.size - s * this.sectorSize)
-      const sector = Buffer.alloc(end - start)
-      this.readAt(sector, position + start)
+      if (start < from || end < start || end - from > packed.length) throw new Error(`${name}: damaged sector table.`)
+      const sector = packed.subarray(start - from, end - from)
       if (key) decrypt(sector, (key + s) >>> 0)
       const data = sector.length < expected ? decompress(sector, expected, name) : sector
       data.copy(out, s * this.sectorSize, 0, expected)
@@ -245,7 +260,8 @@ function decompress(data: Buffer, size: number, name: string): Buffer {
   const mask = data[0]!
   let body = data.subarray(1)
   if (mask & 0x10) body = bunzip2(body)
-  if (mask & 0x02) body = inflateSync(body)
+  // Room for all of it at once (and a little more, so zlib sees it is done) instead of its usual 16 KB for each 4 KB.
+  if (mask & 0x02) body = inflateSync(body, { chunkSize: Math.max(64, size + 64) })
   if (mask & ~0x12) throw new Error(`${name}: unsupported MPQ compression 0x${mask.toString(16)}.`)
   if (body.length < size) throw new Error(`${name}: decompressed to ${body.length} bytes, expected ${size}.`)
   return body

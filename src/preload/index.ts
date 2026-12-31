@@ -3,6 +3,7 @@ import type { DbcJob } from '@shared/dbc-database'
 import type { RecordingState } from '@shared/recording'
 import type { UpdateProgress } from '@shared/updates'
 import type { Account } from '@shared/account'
+import { WORLD_DATA_PORT, WORLD_DATA_WANTED } from '@shared/world-data'
 import { IpcChannel, RECORD_APIS, recordChannel, type Api, type RecordApiName } from '@shared/ipc'
 
 // The only bridge between the page and the main process. The page has no Node access;
@@ -21,6 +22,7 @@ const records = Object.fromEntries(
 ) as Pick<Api, RecordApiName>
 
 const api: Api = {
+  listText: (name, kind) => ipcRenderer.invoke(IpcChannel.listText, name, kind),
   settings: {
     get: () => ipcRenderer.invoke(IpcChannel.settingsGet),
     update: (section, value) => ipcRenderer.invoke(IpcChannel.settingsUpdate, section, value)
@@ -78,7 +80,7 @@ const api: Api = {
     liquid: (pattern) => ipcRenderer.invoke(IpcChannel.worldLiquid, pattern),
     objects: (mapId) => ipcRenderer.invoke(IpcChannel.worldObjects, mapId),
     objectDetails: (kind, guid) => ipcRenderer.invoke(IpcChannel.worldObjectDetails, kind, guid),
-    areas: (mapId) => ipcRenderer.invoke(IpcChannel.worldAreas, mapId),
+    areas: (mapId, background) => ipcRenderer.invoke(IpcChannel.worldAreas, mapId, background),
     spawnTemplate: (kind, entry) => ipcRenderer.invoke(IpcChannel.worldSpawnTemplate, kind, entry),
     templateList: (kind, query, descending, offset, limit) =>
       ipcRenderer.invoke(IpcChannel.worldTemplateList, kind, query, descending, offset, limit),
@@ -161,6 +163,12 @@ const api: Api = {
     uninstall: (id) => ipcRenderer.invoke(IpcChannel.pluginUninstall, id),
     refusal: (id) => ipcRenderer.invoke(IpcChannel.pluginRefusal, id),
     lapsed: () => ipcRenderer.invoke(IpcChannel.pluginLapsed),
+    linked: () => ipcRenderer.invoke(IpcChannel.pluginTakeLinked),
+    onLinked: (callback) => {
+      const listener = (): void => callback()
+      ipcRenderer.on(IpcChannel.pluginLinked, listener)
+      return () => ipcRenderer.removeListener(IpcChannel.pluginLinked, listener)
+    },
     devTools: () => ipcRenderer.invoke(IpcChannel.pluginDevTools),
     onChanged: (callback) => {
       const listener = (_e: IpcRendererEvent, id: string): void => callback(id)
@@ -222,3 +230,9 @@ const api: Api = {
 }
 
 contextBridge.exposeInMainWorld('api', api)
+
+// The 3D view's port to the world's files goes to the page itself: what comes through window.api is copied once more.
+window.addEventListener('message', (e) => {
+  if (e.source === window && e.data === WORLD_DATA_WANTED) ipcRenderer.send(IpcChannel.worldDataPort)
+})
+ipcRenderer.on(IpcChannel.worldDataPort, (e) => window.postMessage(WORLD_DATA_PORT, '*', e.ports))

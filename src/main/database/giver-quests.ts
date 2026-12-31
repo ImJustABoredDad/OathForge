@@ -15,7 +15,12 @@ export type GiverQuests = Record<GiverQuestKey, Row[]>
 
 const KEYS: GiverQuestKey[] = ['questStarts', 'questEnds']
 
-export async function loadGiverQuests(conn: Queryable, tables: GiverQuestTables, id: number, owner: string): Promise<GiverQuests> {
+export async function loadGiverQuests(
+  conn: Queryable,
+  tables: GiverQuestTables,
+  id: number,
+  owner: string
+): Promise<GiverQuests> {
   const result = {} as GiverQuests
   for (const key of KEYS) {
     const [rows] = await conn.query<RowDataPacket[]>(sql('giver.load_quests', { table: tables[key].name }, owner), [id])
@@ -37,7 +42,12 @@ export function prepareGiverQuests(tables: GiverQuestTables, record: GiverQuests
   return result
 }
 
-export async function deleteGiverQuests(conn: PoolConnection, tables: GiverQuestTables, id: number, owner: string): Promise<void> {
+export async function deleteGiverQuests(
+  conn: PoolConnection,
+  tables: GiverQuestTables,
+  id: number,
+  owner: string
+): Promise<void> {
   for (const key of KEYS) await conn.query(sql('giver.delete_quests', { table: tables[key].name }, owner), [id])
 }
 
@@ -55,9 +65,15 @@ export async function writeGiverQuests(
 }
 
 /** How many quests the giver starts or ends, for the Delete dialog. */
-export function countGiverQuests(conn: Queryable, tables: GiverQuestTables, id: number, owner: string): Promise<number> {
-  return readNumber(conn, sql('giver.count_quests', { starts: tables.questStarts.name, ends: tables.questEnds.name }, owner), [
-    id,
-    id
-  ])
+export function countGiverQuests(
+  conn: Queryable,
+  tables: GiverQuestTables,
+  id: number,
+  owner: string
+): Promise<number> {
+  return readNumber(
+    conn,
+    sql('giver.count_quests', { starts: tables.questStarts.name, ends: tables.questEnds.name }, owner),
+    [id, id]
+  )
 }

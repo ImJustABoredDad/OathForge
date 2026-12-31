@@ -191,7 +191,7 @@
   display: none;
 }
 
-/* The pages: scrolls when there are more than fit; Launch WoW, Plugins and Settings stay under it. */
+/* The pages: scrolls when there are more than fit; Launch Client, Plugins and Settings stay under it. */
 .sidebar-scroll {
   flex: 1 1 auto;
   min-height: 0;
@@ -219,7 +219,7 @@
   padding-top: 4px;
 }
 
-/* Launch WoW, Plugins, Settings, Report a Bug and the fold button: one row of icons in a box like the account's (names are tooltips). */
+/* Launch Client, Plugins, Settings, Report a Bug and the fold button: one row of icons in a box like the account's (names are tooltips). */
 .sidebar-bar {
   display: flex;
   flex-wrap: wrap;
@@ -330,6 +330,13 @@
 .sidebar-btn.active {
   background: var(--bg-active);
   color: var(--text);
+}
+
+/* Being dragged to another place (menu-order.ts). */
+.sidebar-btn.dragging {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  opacity: 0.6;
 }
 
 .sidebar-btn.active::before {

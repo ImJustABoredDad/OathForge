@@ -28,9 +28,9 @@ import {
 } from '../database/repository'
 import { pickRow, sanitizeRow } from '../database/rows'
 import type { SettingsStore } from '../settings/store'
+import { askToImport } from './not-imported'
 
 /** MySQL errors that mean the DBC database or one of its tables isn't there. */
-const MISSING = new Set(['ER_NO_SUCH_TABLE', 'ER_BAD_DB_ERROR'])
 
 /** SPELL_EFFECT_CREATE_ITEM: the effect a recipe's spell has. */
 const EFFECT_CREATE_ITEM = 24
@@ -62,13 +62,18 @@ export class ProfessionRepository {
 
   async list(): Promise<ProfessionListItem[]> {
     try {
-      const [rows] = await this.db.pool().query<RowDataPacket[]>(sql('profession.list'))
+      const [[rows], [icons]] = await Promise.all([
+        this.db.pool().query<RowDataPacket[]>(sql('profession.list')),
+        this.db.pool().query<RowDataPacket[]>(sql('profession.icons'))
+      ])
+      const iconOf = new Map(icons.map((r) => [num(r.id), num(r.icon_id)]))
       return rows.map((r) => ({
         entry: num(r.id),
         name: String(r.name_enus ?? ''),
         category: num(r.category),
         recipes: num(r.recipes),
-        rules: num(r.rules)
+        rules: num(r.rules),
+        icon: iconOf.get(num(r.id)) ?? 0
       }))
     } catch (err) {
       throw this.friendly(err)
@@ -196,10 +201,13 @@ export class ProfessionRepository {
     try {
       const out: RecipeInfo[] = []
       for (let i = 0; i < wanted.length; i += 500) {
-        const [rows] = await this.db
-          .pool()
-          .query<RowDataPacket[]>(sql('profession.recipe_info'), [wanted.slice(i, i + 500)])
-        for (const r of rows) out.push(describeSpell(r))
+        const part = [wanted.slice(i, i + 500)]
+        const [[rows], [crafting]] = await Promise.all([
+          this.db.pool().query<RowDataPacket[]>(sql('profession.recipe_info'), part),
+          this.db.pool().query<RowDataPacket[]>(sql('profession.crafting_spells'), part)
+        ])
+        const crafts = new Set(crafting.map((r) => num(r.id)))
+        for (const r of rows) out.push(describeSpell(r, crafts.has(num(r.id))))
       }
       return out
     } catch (err) {
@@ -307,19 +315,16 @@ export class ProfessionRepository {
   }
 
   private friendly(err: unknown): unknown {
-    const code = (err as { code?: string }).code
-    if (code && MISSING.has(code)) {
-      const db = this.settings.section('mysql').dbcDatabase
-      return new Error(
-        `The ${db} database is missing a table the Skills page needs (skillline, skilllineability, skillraceclassinfo, skilltiers or spell). Import the DBC folder on the DBC page first.`
-      )
-    }
-    return err
+    const db = this.settings.section('mysql').dbcDatabase
+    return askToImport(
+      err,
+      `The ${db} database is missing a table the Skills page needs (skillline, skilllineability, skillraceclassinfo, skilltiers or spell). Import the DBC folder on the DBC page first.`
+    )
   }
 }
 
 /** A recipe's crafting columns from a spell row. */
-function describeSpell(r: RowDataPacket): RecipeInfo {
+function describeSpell(r: RowDataPacket, crafting: boolean): RecipeInfo {
   const reagents: RecipeSpell['reagents'] = []
   for (let i = 1; i <= MAX_REAGENTS; i++) {
     const item = num(r[`reagent_${i}`])
@@ -338,6 +343,7 @@ function describeSpell(r: RowDataPacket): RecipeInfo {
     creates,
     effects: [num(r.effect_1), num(r.effect_2), num(r.effect_3)].filter((e) => e > 0),
     description: String(r.spell_desc_enus ?? ''),
-    icon: num(r.spell_icon_id)
+    icon: num(r.spell_icon_id),
+    crafting
   }
 }

@@ -48,5 +48,5 @@ export async function buildCreatureTooltip(t: Row, info: CreatureTooltipInfo | n
       )
     )
   }
-  return h('div', { class: 'tooltip-wrap' }, h('div', { class: 'wow-tooltip' }, ...lines))
+  return h('div', { class: 'tooltip-wrap' }, h('div', { class: 'game-tooltip' }, ...lines))
 }

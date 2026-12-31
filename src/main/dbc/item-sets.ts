@@ -14,6 +14,7 @@ import { checkEntry, checkName } from '../database/repository'
 import { pickRow, sanitizeRow, withoutKey } from '../database/rows'
 import { SingleTableRepository } from '../database/single-table'
 import type { SettingsStore } from '../settings/store'
+import { askToImport } from './not-imported'
 
 export class ItemSetRepository extends SingleTableRepository<RowDataPacket> {
   private readonly pool: DatabasePool
@@ -41,9 +42,7 @@ export class ItemSetRepository extends SingleTableRepository<RowDataPacket> {
     try {
       return (await this.list()).map(describeItemSet)
     } catch (error) {
-      if (['ER_NO_SUCH_TABLE', 'ER_BAD_DB_ERROR'].includes((error as { code?: string }).code ?? ''))
-        throw new Error('Import ItemSet.dbc on the DBC page before editing item sets.')
-      throw error
+      throw askToImport(error, 'Import ItemSet.dbc on the DBC page before editing item sets.')
     }
   }
 

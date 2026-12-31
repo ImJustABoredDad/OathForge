@@ -21,7 +21,7 @@ function buildTooltip(record: Previewed): HTMLElement {
     const min = Number(record.addon?.mingold ?? 0)
     lines.push(h('div', { class: 'tt-line tt-small tt-grey' }, `Money: ${min}–${gold} copper`))
   }
-  return h('div', { class: 'tooltip-wrap' }, h('div', { class: 'wow-tooltip' }, ...lines))
+  return h('div', { class: 'tooltip-wrap' }, h('div', { class: 'game-tooltip' }, ...lines))
 }
 
 export function createGameObjectPreview(): RecordPreview<Previewed> {

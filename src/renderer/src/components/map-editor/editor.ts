@@ -880,7 +880,10 @@ export class MapEditor implements ViewTool {
       this.clear()
       if (result.exported) {
         await view.reloadObjects(true)
-        this.options.setStatus('Written to Exports\\SQL. The database is unchanged, so the map shows it as before.', 'ok')
+        this.options.setStatus(
+          'Written to Exports\\SQL. The database is unchanged, so the map shows it as before.',
+          'ok'
+        )
         return true
       }
       this.options.setStatus('Checking saved spawns...')
@@ -1439,21 +1442,33 @@ export class MapEditor implements ViewTool {
     }
     const snap = h(
       'button',
-      { class: 'btn', type: 'button', title: 'Put this point on the floor or ground under it (or above, if it is below everything)' },
+      {
+        class: 'btn',
+        type: 'button',
+        title: 'Put this point on the floor or ground under it (or above, if it is below everything)'
+      },
       fa(faArrowsDownToLine),
       'Snap to Ground'
     )
     snap.addEventListener('click', () => void this.snapPoint(o, i, w, fromTemplate))
     const smooth = h(
       'button',
-      { class: 'btn', type: 'button', title: 'Add a point on each side of this one, on a curve through its neighbours' },
+      {
+        class: 'btn',
+        type: 'button',
+        title: 'Add a point on each side of this one, on a curve through its neighbours'
+      },
       fa(faBezierCurve),
       'Smooth'
     )
     smooth.addEventListener('click', () => void this.smoothPoint(o, points, i, fromTemplate))
     const play = h(
       'button',
-      { class: 'btn', type: 'button', title: 'Put the creature on the point before this one and let it walk on, to see this point in action' },
+      {
+        class: 'btn',
+        type: 'button',
+        title: 'Put the creature on the point before this one and let it walk on, to see this point in action'
+      },
       fa(faPlay),
       'Play'
     )
@@ -1490,8 +1505,11 @@ export class MapEditor implements ViewTool {
         0,
         [
           'Speed (yd/s)',
-          num(round(w.velocity ?? 0), 0.5, 'How fast it goes to this point (velocity); 0 for its own walk or run speed', (n) =>
-            set({ velocity: Math.max(0, n) })
+          num(
+            round(w.velocity ?? 0),
+            0.5,
+            'How fast it goes to this point (velocity); 0 for its own walk or run speed',
+            (n) => set({ velocity: Math.max(0, n) })
           )
         ],
         [
@@ -1518,9 +1536,7 @@ export class MapEditor implements ViewTool {
       ),
       h('dl', { class: 'map-edit-fields' }, ...fields.flatMap(([label, el]) => [h('dt', {}, label), h('dd', {}, el)])),
       // What the picked action does, in full (the dropdown cuts it short).
-      w.action
-        ? h('div', { class: 'map-info-note' }, this.actions?.find((a) => a.id === w.action)?.summary ?? '')
-        : '',
+      w.action ? h('div', { class: 'map-info-note' }, this.actions?.find((a) => a.id === w.action)?.summary ?? '') : '',
       w.orientation !== null && !w.delay
         ? h('div', { class: 'map-info-note map-edit-warning' }, 'The facing is only used with a wait above 0.')
         : ''
@@ -1551,8 +1567,7 @@ export class MapEditor implements ViewTool {
       const [a, b, c, d] = [at(from - 1), at(from), at(from + 1), at(from + 2)]
       // Legs this short (yards) are smooth enough; more points would only crowd them.
       if (Math.hypot(...b.position.map((v, k) => v - c.position[k]!)) < 2) continue
-      const mid = (k: number): number =>
-        (9 * (b.position[k]! + c.position[k]!) - a.position[k]! - d.position[k]!) / 16
+      const mid = (k: number): number => (9 * (b.position[k]! + c.position[k]!) - a.position[k]! - d.position[k]!) / 16
       const [x, y, z] = [mid(0), mid(1), mid(2)]
       const height = await this.view.floorHeight(-y, z, -x)
       added.push({
@@ -1573,7 +1588,8 @@ export class MapEditor implements ViewTool {
       const draft = this.draftOf(o, fromTemplate)
       if (!draft || draft.points.length !== n) return
       // From the end of the list back, so the earlier places stay as they were.
-      for (const { after, point } of [...added].sort((p, q) => q.after - p.after)) draft.points.splice(after + 1, 0, point)
+      for (const { after, point } of [...added].sort((p, q) => q.after - p.after))
+        draft.points.splice(after + 1, 0, point)
       this.pathChanged(o)
       this.view.highlightPoint(i + added.filter((p) => p.after < i).length)
       this.options.onChange()

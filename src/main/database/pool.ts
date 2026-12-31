@@ -72,7 +72,10 @@ export class DatabasePool {
       .then(([rows]) => {
         if (this.current?.pool === pool) setSchema(this.schemaName, schemaFromRows(rows as never))
       })
-      .catch(() => {})
+      .catch((err) => {
+        // Closed, or replaced by one with other settings, while it was reading: nobody needs the answer.
+        if (this.current?.pool === pool) console.warn('Could not read which columns the tables have:', err)
+      })
   }
 
   /** Runs `work` in a transaction; rolls back if it throws. */

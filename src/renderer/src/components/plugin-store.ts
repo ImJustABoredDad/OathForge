@@ -2,7 +2,7 @@ import { faCrown, faDownload, faTrash } from '@fortawesome/free-solid-svg-icons'
 import { ACCOUNT_PAGE } from '@shared/account'
 import type { LibraryPlugin } from '@shared/plugin-store'
 import { h } from '../lib/dom'
-import { uninstallPlugin } from '../plugins/loader'
+import { loadPlugins, uninstallPlugin } from '../plugins/loader'
 import { logIn } from './account'
 import { openModal } from './modal'
 import { toast } from './toast'
@@ -22,6 +22,19 @@ export async function subscribersOnly(reason: string): Promise<void> {
         : { label: 'Log In', kind: 'primary', onClick: logIn }
     ]
   })
+}
+
+/** Installs a plugin of the website; it stays off. False when the account may not have it, which is shown. */
+export async function installPlugin(plugin: LibraryPlugin): Promise<boolean> {
+  const refused = await window.api.plugins.refusal(plugin.id)
+  if (refused) {
+    void subscribersOnly(refused)
+    return false
+  }
+  await window.api.plugins.install(plugin.id)
+  await loadPlugins()
+  toast(`${plugin.name} is installed. Turn it on to use it.`, 'success')
+  return true
 }
 
 /** Asks, then uninstalls a plugin. */

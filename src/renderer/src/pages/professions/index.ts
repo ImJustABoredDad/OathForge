@@ -5,6 +5,7 @@ import { plural } from '@shared/text'
 import { dbcExport } from '../../components/dbc-export'
 import { amountSort, entrySort, nameSort } from '../../components/record/record-list'
 import { renderRecordPage } from '../../components/record/record-page'
+import { resetSpellIcons, spellIconImage } from '../../components/spell-icon'
 import { indexOf } from '../../data/indexes'
 import { h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
@@ -30,6 +31,8 @@ const categoryRank = (item: ProfessionListItem): number =>
 export function renderProfessions(root: HTMLElement): PageInstance {
   const api = window.api.professions
   const state = createState()
+  // Read again: SpellIcon.dbc may have been imported since.
+  resetSpellIcons()
 
   const exporter = dbcExport({
     tables: ['skillline', 'skilllineability', 'skillraceclassinfo', 'spell'],
@@ -59,6 +62,7 @@ export function renderProfessions(root: HTMLElement): PageInstance {
         amountSort('recipes', 'Count', (i) => i.recipes)
       ],
       matches: (p, q) => p.name.toLowerCase().includes(q) || categoryLabel(p.category).toLowerCase().includes(q),
+      icon: (p) => spellIconImage(p.icon, 28, 0, true),
       row: (p) => ({
         name: p.name || '(no name)',
         sub: categoryLabel(p.category),
@@ -91,7 +95,9 @@ export function renderProfessions(root: HTMLElement): PageInstance {
         // New and changed recipe spells show in the Spells page's list and the spell pickers.
         if (record.spells.length) {
           invalidateLookups('spell')
-          void indexOf('spells').load(true).catch(() => {})
+          void indexOf('spells')
+            .load(true)
+            .catch(() => {})
         }
         return saved
       },
@@ -103,7 +109,8 @@ export function renderProfessions(root: HTMLElement): PageInstance {
       name: asText(r.skill.name_enus),
       category: asNumber(r.skill.category),
       recipes: r.abilities.length,
-      rules: r.races.length
+      rules: r.races.length,
+      icon: asNumber(r.skill.icon_id)
     }),
     duplicateNote: (r) =>
       `Copies skill ${r.skill.id} with its race/class rows to a new ID. Its ${plural(r.abilities.length, 'ability', 'abilities')} are not copied: a spell belongs to one skill line.`,

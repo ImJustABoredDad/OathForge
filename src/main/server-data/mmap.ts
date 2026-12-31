@@ -278,7 +278,8 @@ export class NavMesh {
       )
       try {
         tile = existsSync(file) ? parseNavTile(readFileSync(file), gx, gy) : null
-      } catch {
+      } catch (err) {
+        console.warn(`${file} can't be read:`, err)
         tile = null
       }
       if (this.tiles.size >= 40) {

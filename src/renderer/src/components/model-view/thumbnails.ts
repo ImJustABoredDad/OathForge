@@ -107,7 +107,7 @@ export class Thumbnails {
       }
       await this.viewer.show(result)
       if (kind === 'sky') this.viewer.lookAround()
-      return this.viewer.snapshot()
+      return await this.viewer.thumbnail()
     } catch {
       return null
     }

@@ -27,6 +27,9 @@ import {
 } from '@shared/world'
 import { LIGHTING_GLSL, type WorldUniforms } from './lighting'
 import type { RequestQueue } from './queue'
+import { detailAt, hasHoles, terrainIndex, terrainUvs, wholeTileIndices, type TerrainDetail } from './terrain-lod'
+import { worldData } from './world-data'
+import { filterArray } from './texture-arrays'
 
 /**
  * Terrain: every tile is one mesh (256 chunks, one draw call). Its textures live in one
@@ -35,8 +38,10 @@ import type { RequestQueue } from './queue'
  * 3.3.5 client does: each layer drawn over the ones below by its alpha.
  */
 
-/** Layers in the shared texture array; 255 in a vertex means "no layer". Layer 0 is grey (missing file). */
-const LAYERS = 255
+/** Layers the shared texture array starts with (it grows when they are all in use). Layer 0 is grey (missing file). */
+const LAYERS = 256
+/** In a vertex: the chunk has no such layer. */
+const NO_LAYER = 65535
 const MISSING = 0
 
 interface Slot {
@@ -53,13 +58,16 @@ const LEVELS = Math.log2(TERRAIN_TEXTURE_SIZE) + 1
  * The terrain texture array: one 256 × 256 layer per tileset texture in use, with reference
  * counts. The array is a WebGL texture made here and handed to three.js: layers are uploaded
  * one at a time with their mip levels (made by the worker), because letting three.js rebuild
- * the mipmaps of the whole array whenever a layer changes stalls the GPU.
+ * the mipmaps of the whole array whenever a layer changes stalls the GPU. A far view of a map with many textures
+ * (Northrend has over 300) needs more layers than it starts with: then the array doubles.
  */
 export class TerrainTextures {
   /** What materials bind; three.js uses the WebGL texture below for it. */
   readonly texture = new DataArrayTexture(null, TERRAIN_TEXTURE_SIZE, TERRAIN_TEXTURE_SIZE, LAYERS)
   private readonly gl: WebGL2RenderingContext
-  private readonly glTexture: WebGLTexture
+  private glTexture: WebGLTexture
+  private layers = LAYERS
+  private filter = 8
   private readonly slots = new Map<string, Slot>()
   private readonly free: number[] = []
 
@@ -67,21 +75,55 @@ export class TerrainTextures {
     private readonly renderer: WebGLRenderer,
     private readonly queue: RequestQueue
   ) {
-    const gl = (this.gl = renderer.getContext() as WebGL2RenderingContext)
-    this.glTexture = gl.createTexture()!
+    this.gl = renderer.getContext() as WebGL2RenderingContext
+    this.glTexture = this.make()
+    this.upload(MISSING, null)
+    for (let i = LAYERS - 1; i >= 1; i--) this.free.push(i)
+  }
+
+  /** A WebGL texture with `layers` empty layers, in place of the one there was. */
+  private make(): WebGLTexture {
+    const { gl, renderer } = this
+    const made = gl.createTexture()!
     const size = TERRAIN_TEXTURE_SIZE
-    renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, this.glTexture)
-    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, LEVELS, gl.RGBA8, size, size, LAYERS)
+    renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, made)
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, LEVELS, gl.RGBA8, size, size, this.layers)
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT)
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT)
-    const aniso = gl.getExtension('EXT_texture_filter_anisotropic')
-    if (aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8)
+    filterArray(renderer, made, this.filter)
     // three.js binds this texture for `texture` as long as `texture` is never marked for upload.
-    ;(renderer.properties.get(this.texture) as { __webglTexture?: WebGLTexture }).__webglTexture = this.glTexture
-    this.upload(MISSING, null)
-    for (let i = LAYERS - 1; i >= 1; i--) this.free.push(i)
+    ;(renderer.properties.get(this.texture) as { __webglTexture?: WebGLTexture }).__webglTexture = made
+    return made
+  }
+
+  /** Twice the layers, with what is in them; false when the graphics card doesn't go that far. */
+  private grow(): boolean {
+    const { gl, renderer, layers: had, glTexture: old } = this
+    if (had * 2 > (gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) as number)) return false
+    this.layers = had * 2
+    this.glTexture = this.make()
+    const from = gl.createFramebuffer()!
+    renderer.state.bindFramebuffer(gl.FRAMEBUFFER, from)
+    for (let layer = 0; layer < had; layer++) {
+      for (let level = 0; level < LEVELS; level++) {
+        const size = TERRAIN_TEXTURE_SIZE >> level
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, old, level, layer)
+        gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, layer, 0, 0, size, size)
+      }
+    }
+    renderer.state.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.deleteFramebuffer(from)
+    gl.deleteTexture(old)
+    for (let i = this.layers - 1; i >= had; i--) this.free.push(i)
+    return true
+  }
+
+  /** How sharp the ground stays seen at an angle: anisotropic filtering, 1 (off) to 16. */
+  setFilter(level: number): void {
+    this.filter = level
+    filterArray(this.renderer, this.glTexture, level)
   }
 
   /** Layers for these files (loading them when needed); resolves once their pixels are in. */
@@ -152,9 +194,7 @@ export class TerrainTextures {
     const made: Slot = { layer, refs: 1, lastUsed: 0, ready: Promise.resolve() }
     if (layer !== MISSING) {
       made.ready = this.queue
-        .run(priority, () =>
-          window.api.world.texture({ path, maxSize: TERRAIN_TEXTURE_SIZE, square: TERRAIN_TEXTURE_SIZE })
-        )
+        .run(priority, () => worldData.texture({ path, maxSize: TERRAIN_TEXTURE_SIZE, square: TERRAIN_TEXTURE_SIZE }))
         .catch(() => null)
         .then((data) => this.upload(layer, data?.rgba ?? null))
     }
@@ -162,7 +202,10 @@ export class TerrainTextures {
     return made
   }
 
-  /** A free layer, or the least recently used one nothing draws with; the grey layer when all are in use. */
+  /**
+   * A free layer, or the least recently used one nothing draws with; more layers when all are in use, and the grey one
+   * when there can't be.
+   */
   private takeLayer(): number {
     const free = this.free.pop()
     if (free !== undefined) return free
@@ -171,7 +214,7 @@ export class TerrainTextures {
       if (entry[1].refs === 0 && entry[1].layer !== MISSING && (!oldest || entry[1].lastUsed < oldest[1].lastUsed))
         oldest = entry
     }
-    if (!oldest) return MISSING
+    if (!oldest) return this.grow() ? this.free.pop()! : MISSING
     this.slots.delete(oldest[0])
     return oldest[1].layer
   }
@@ -230,10 +273,10 @@ vec3 layer(float index) {
 
 void main() {
   vec4 alpha = texture(uAlpha, vAlphaUv);
-  vec3 color = vLayers.x < 255.0 ? layer(vLayers.x) : vec3(0.5);
-  if (vLayers.y < 255.0) color = mix(color, layer(vLayers.y), alpha.r);
-  if (vLayers.z < 255.0) color = mix(color, layer(vLayers.z), alpha.g);
-  if (vLayers.w < 255.0) color = mix(color, layer(vLayers.w), alpha.b);
+  vec3 color = vLayers.x < ${NO_LAYER}.0 ? layer(vLayers.x) : vec3(0.5);
+  if (vLayers.y < ${NO_LAYER}.0) color = mix(color, layer(vLayers.y), alpha.r);
+  if (vLayers.z < ${NO_LAYER}.0) color = mix(color, layer(vLayers.z), alpha.g);
+  if (vLayers.w < ${NO_LAYER}.0) color = mix(color, layer(vLayers.w), alpha.b);
   color *= vColor;
   color = clamp(color * worldLight(vNormal), 0.0, 1.0);
   // MCSH: Noggit darkens shadowed spots by 85/255.
@@ -325,6 +368,27 @@ function edgeIndices(triangles: ArrayLike<number>): Uint32Array {
   return Uint32Array.from(out)
 }
 
+/** The terrain shader with a tile's textures (none: only to have it compiled early). */
+export function createTerrainMaterial(
+  uniforms: WorldUniforms,
+  textures: DataArrayTexture | null = null,
+  alpha: DataTexture | null = null,
+  tint: DataTexture | null = null
+): ShaderMaterial {
+  return new ShaderMaterial({
+    glslVersion: GLSL3,
+    vertexShader: VERTEX,
+    fragmentShader: FRAGMENT,
+    uniforms: {
+      ...uniforms,
+      uTextures: { value: textures },
+      uAlpha: { value: alpha },
+      uTint: { value: tint },
+      uTintOn: { value: 0 }
+    }
+  })
+}
+
 /** One tile on screen. */
 export class TerrainMesh {
   readonly mesh: Mesh
@@ -343,16 +407,21 @@ export class TerrainMesh {
     uniforms: WorldUniforms
   ) {
     this.layerOf = layerOf.slice()
-    // The reader left the tile's texture indices in the vertices; they become texture array layers.
+    // The reader left the tile's texture indices in the vertices, or nothing; they become texture array layers.
+    if (!tile.layers.length) tile.layers = new Uint16Array((tile.positions.length / 3) * 4)
     this.setLayers(Array.from({ length: 256 }, (_, i) => i))
     const layers = tile.layers
+    // The same for every tile: one copy is kept, in memory and on the GPU.
+    const uvs = terrainUvs()
+    tile.uvs = uvs.array as Float32Array
+    if (!hasHoles(tile.holes)) tile.indices = wholeTileIndices()
     const geometry = new BufferGeometry()
     geometry.setAttribute('position', new BufferAttribute(tile.positions, 3))
     geometry.setAttribute('normal', new BufferAttribute(tile.normals, 3, true))
     geometry.setAttribute('mccv', new BufferAttribute(tile.colors, 4, true))
-    geometry.setAttribute('uvs', new BufferAttribute(tile.uvs, 4))
+    geometry.setAttribute('uvs', uvs)
     geometry.setAttribute('layers', new BufferAttribute(layers, 4))
-    geometry.setIndex(new BufferAttribute(tile.indices, 1))
+    geometry.setIndex(terrainIndex(tile.holes, 0))
     const center = new Vector3(TILE_SIZE / 2, (tile.minHeight + tile.maxHeight) / 2, TILE_SIZE / 2)
     geometry.boundingBox = new Box3(
       new Vector3(0, tile.minHeight, 0),
@@ -374,23 +443,26 @@ export class TerrainMesh {
     this.tint.generateMipmaps = false
     this.tint.needsUpdate = true
 
-    const material = (this.material = new ShaderMaterial({
-      glslVersion: GLSL3,
-      vertexShader: VERTEX,
-      fragmentShader: FRAGMENT,
-      uniforms: {
-        ...uniforms,
-        uTextures: { value: textures.texture },
-        uAlpha: { value: this.alpha },
-        uTint: { value: this.tint },
-        uTintOn: { value: 0 }
-      }
-    }))
+    const material = (this.material = createTerrainMaterial(uniforms, textures.texture, this.alpha, this.tint))
     this.mesh = new Mesh(geometry, material)
     this.mesh.position.set(tile.origin[0], 0, tile.origin[2])
     this.mesh.matrixAutoUpdate = false
     this.mesh.updateMatrix()
     this.mesh.name = `tile ${tile.x}_${tile.y}`
+  }
+
+  /** The detail it's drawn with (see terrain-lod.ts), and the triangles of each it was drawn with so far. */
+  private detail: TerrainDetail = 0
+  private readonly indices: (BufferAttribute | undefined)[] = []
+
+  /** Draws the tile with the detail for its distance from the camera; true when that changed. */
+  setDistance(distance: number): boolean {
+    const detail = detailAt(distance, this.detail)
+    if (detail === this.detail) return false
+    this.indices[this.detail] = this.mesh.geometry.index!
+    this.detail = detail
+    this.mesh.geometry.setIndex((this.indices[detail] ??= terrainIndex(this.tile.holes, detail)))
+    return true
   }
 
   /** The triangles' edges over the textured tile (the view's wireframe layer), made the first time. */
@@ -447,7 +519,7 @@ export class TerrainMesh {
     for (const chunk of chunks) {
       for (let l = 0; l < 4; l++) {
         const t = chunkLayers[chunk * 4 + l]!
-        const layer = t === 255 ? 255 : (this.layerOf[t] ?? MISSING)
+        const layer = t === 255 ? NO_LAYER : (this.layerOf[t] ?? MISSING)
         for (let v = chunk * 145; v < chunk * 145 + 145; v++) layers[v * 4 + l] = layer
       }
     }
@@ -489,7 +561,8 @@ export class TerrainMesh {
   /** The tile's holes changed (edit mode): the triangles are made again without the cells in a hole. */
   refreshHoles(): void {
     this.tile.indices = buildTerrainIndices(this.tile.holes)
-    this.mesh.geometry.setIndex(new BufferAttribute(this.tile.indices, 1))
+    this.indices.length = 0
+    this.mesh.geometry.setIndex(terrainIndex(this.tile.holes, this.detail))
     this.refreshWire()
   }
 
@@ -531,6 +604,9 @@ export class TerrainMesh {
   }
 
   dispose(): void {
+    // What it shares with the other tiles stays on the GPU.
+    this.mesh.geometry.setIndex(null)
+    this.mesh.geometry.deleteAttribute('uvs')
     this.mesh.geometry.dispose()
     // The wire shares the tile's positions, so only its index is its own.
     this.wire?.geometry.dispose()

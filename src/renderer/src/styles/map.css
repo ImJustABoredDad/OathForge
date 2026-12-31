@@ -283,10 +283,34 @@
   width: 110px;
 }
 
+/* Every shortcut, in as many columns as fit. */
+.map-help {
+  width: min(1060px, calc(100% - 16px));
+}
+
+.map-help-groups {
+  columns: 300px;
+  column-gap: 28px;
+}
+
+.map-help-groups section {
+  break-inside: avoid;
+  padding-bottom: 14px;
+}
+
+.map-help-groups h2 {
+  margin: 0 0 6px;
+}
+
+.map-help .map-help-groups p {
+  margin-top: 6px;
+}
+
 .map-help dl {
   margin: 0;
   display: grid;
   grid-template-columns: auto 1fr;
+  align-items: baseline;
   gap: 4px 12px;
 }
 
@@ -316,4 +340,85 @@
   border-radius: var(--radius);
   background: var(--bg-panel);
   text-align: center;
+}
+
+/* The Graphics window (graphics-dialog.ts): at the side and without dimming, so the view shows each change. */
+.graphics-overlay {
+  place-items: start end;
+  padding: 100px 16px 16px;
+  background: none;
+}
+
+.graphics-overlay .modal {
+  max-height: calc(100vh - 116px);
+}
+
+.graphics-dialog {
+  display: grid;
+  gap: 16px;
+}
+
+.graphics-level {
+  display: block;
+  /* Each stop sits over the middle of its name. */
+  width: calc(80% + 16px);
+  margin: 0 auto;
+  accent-color: var(--accent);
+}
+
+.graphics-stops {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  margin-top: 4px;
+}
+
+.graphics-stop {
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.graphics-stop:hover {
+  color: var(--text);
+}
+
+.graphics-stop.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.graphics-about {
+  margin: 6px 0 0;
+  text-align: center;
+}
+
+.graphics-group {
+  display: grid;
+  gap: 2px;
+}
+
+.graphics-group h3 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.graphics-row {
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 10px;
+  height: 28px;
+}
+
+.graphics-value {
+  text-align: right;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }

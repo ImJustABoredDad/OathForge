@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   statSync,
   watch,
   writeFileSync,
@@ -14,7 +15,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import { basename, dirname, extname, join, normalize, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { PluginManifest } from '@shared/plugin-api'
-import { checkAppVersion } from '../../app-version'
+import { checkAppVersion, isHeld } from '../../app-version'
 import { CORE_PLUGIN_META } from '@shared/core-plugins'
 import { sql } from '../database/queries'
 import { BUILT_IN_QUERIES, type QueryName } from '../database/queries/trinitycore-335'
@@ -28,6 +29,7 @@ import type {
 } from '@shared/plugins'
 import type { PluginQuerySetGroup } from '@shared/queries'
 import { errorText } from '@shared/text'
+import { openFolder, openPath } from '../open-path'
 import { DatabasePool, type WorldDatabase } from '../database/pool'
 import { dataFolder, pluginsFolder } from '../folders'
 import type { SettingsStore } from '../settings/store'
@@ -93,8 +95,8 @@ export class PluginHost {
   private readonly nodeScripts: NodeScripts
   private watcher: FSWatcher | null = null
   private readonly changeTimers = new Map<string, NodeJS.Timeout>()
-  /** Files a plugin wrote itself (core.files.writeText): their change doesn't reload it. */
-  private readonly ownWrites = new Map<string, number>()
+  /** What each plugin's folder looked like last (folderState): tells a change from a file that was only read. */
+  private readonly states = new Map<string, string>()
   /** Called (main process) when a plugin's files change on disk. */
   private readonly changeListeners = new Set<(id: string) => void>()
   /** The query sets plugins ship (their queries folders). */
@@ -164,9 +166,8 @@ export class PluginHost {
     if (!on) await this.nodeScripts.stop(id)
   }
 
-  openFolder(id?: string): Promise<string> {
-    mkdirSync(this.folder, { recursive: true })
-    return shell.openPath(id && ID.test(id) ? join(this.folder, id) : this.folder)
+  openFolder(id?: string): Promise<void> {
+    return id && ID.test(id) ? openPath(join(this.folder, id)) : openFolder(this.folder)
   }
 
   /** A new plugin from the template (plugin.json, plugin.js, types). Returns its id. */
@@ -263,7 +264,7 @@ export class PluginHost {
     if (manifest.engine) {
       if (!existsSync(join(dir, manifest.engine)))
         result.errors.push(`The engine module "${manifest.engine}" isn't in the folder.`)
-      else if (!/.mjs$/i.test(manifest.engine))
+      else if (!/\.mjs$/i.test(manifest.engine))
         result.errors.push('The engine module must end in .mjs: it is an ES module the main process and the world workers import.')
     }
     for (const file of scriptFiles(dir)) {
@@ -277,16 +278,24 @@ export class PluginHost {
   readData(id: string): unknown {
     const file = this.dataFile(id)
     if (!existsSync(file)) return null
+    const text = readFileSync(file, 'utf8')
     try {
-      return JSON.parse(readFileSync(file, 'utf8'))
-    } catch {
+      return JSON.parse(text)
+    } catch (err) {
+      // Kept under another name: the plugin starts empty, and what it saves next must not take the old data's place.
+      const kept = file.replace(/\.json$/, `.invalid-${Date.now()}.json`)
+      renameSync(file, kept)
+      console.error(`The stored data of the plugin ${id} could not be read and was moved to ${kept}:`, err)
       return null
     }
   }
 
   writeData(id: string, value: unknown): void {
     mkdirSync(this.dataFolder, { recursive: true })
-    writeFileSync(this.dataFile(id), JSON.stringify(value ?? null, null, 2) + '\n')
+    const file = this.dataFile(id)
+    // A temp file, then renamed: a crash can never leave half of it.
+    writeFileSync(file + '.tmp', JSON.stringify(value ?? null, null, 2) + '\n')
+    renameSync(file + '.tmp', file)
   }
 
   /** core.files.writeText: a text file inside the plugin's folder. */
@@ -295,8 +304,9 @@ export class PluginHost {
     const file = normalize(join(root, path))
     if (!file.startsWith(root + sep)) throw new Error(`"${path}" is outside the plugin's folder.`)
     mkdirSync(dirname(file), { recursive: true })
-    this.ownWrites.set(file, Date.now())
     writeFileSync(file, text)
+    // Its own file doesn't reload it. (A change by someone else that is waiting still does.)
+    if (!this.changeTimers.has(id)) this.states.set(id, folderState(root))
   }
 
   /**
@@ -378,9 +388,13 @@ export class PluginHost {
    */
   engineModules(): EngineModuleRef[] {
     const selected = this.settings.section('gameVersion').selected
+    const settings = {
+      plugins: this.settings.section('plugins'),
+      pluginUpdates: this.settings.section('pluginUpdates')
+    }
     return this.list().flatMap((info) => {
       const manifest = info.manifest
-      if (!info.enabled || !manifest?.engine) return []
+      if (!info.enabled || !manifest?.engine || isHeld(info.id, manifest, settings)) return []
       if (manifest.gameVersion && manifest.gameVersion.id !== selected) return []
       return [{ plugin: info.id, folder: info.folder, file: join(info.folder, manifest.engine) }]
     })
@@ -388,8 +402,7 @@ export class PluginHost {
 
   /** Opens the plugin's queries folder in Explorer. */
   async openQueryFolder(id: string): Promise<void> {
-    const error = await shell.openPath(this.querySets.ensureFolder(this.pluginRef(id)))
-    if (error) throw new Error(error)
+    await openPath(this.querySets.ensureFolder(this.pluginRef(id)))
   }
 
   async nodeStart(id: string, restart: boolean): Promise<void> {
@@ -443,25 +456,28 @@ export class PluginHost {
   /** Tells every window when a plugin's files change (a quarter second after the last change). */
   private watch(): void {
     mkdirSync(this.folder, { recursive: true })
+    for (const id of readdirSync(this.folder)) if (ID.test(id)) this.states.set(id, folderState(join(this.folder, id)))
     try {
       this.watcher = watch(this.folder, { recursive: true }, (_event, name) => {
         if (!name) return
         const parts = name.split(/[\\/]/)
         const id = parts[0]!
         if (!ID.test(id) || parts.slice(1).some((p) => SKIP_FOLDERS.has(p) || p.startsWith('.'))) return
-        const written = this.ownWrites.get(join(this.folder, name))
-        if (written && Date.now() - written < 2000) return
         clearTimeout(this.changeTimers.get(id))
         this.changeTimers.set(
           id,
           setTimeout(() => {
             this.changeTimers.delete(id)
+            // Windows also reports a file that was only read: about once an hour it writes down when that was.
+            const state = folderState(join(this.folder, id))
+            if (state === (this.states.get(id) ?? '')) return
+            this.states.set(id, state)
             for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IpcChannel.pluginChanged, id)
             this.changeListeners.forEach((fn) => fn(id))
           }, 250)
         )
       })
-      this.watcher.on('error', () => {})
+      this.watcher.on('error', (err) => console.warn('Plugins folder:', err))
     } catch (err) {
       console.error('Could not watch the plugins folder:', err)
     }
@@ -506,6 +522,31 @@ export class PluginHost {
     const response = await net.fetch(pathToFileURL(file).toString())
     return new Response(response.body, { headers })
   }
+}
+
+/** The files of a plugin with their size and time of change, as one text; '' when the folder isn't there. */
+function folderState(dir: string): string {
+  const files: string[] = []
+  const add = (folder: string, depth: number): void => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || SKIP_FOLDERS.has(entry.name)) continue
+      const path = join(folder, entry.name)
+      if (entry.isDirectory()) {
+        if (depth < 8) add(path, depth + 1)
+      } else {
+        const { size, mtimeMs } = statSync(path)
+        files.push(`${path}|${size}|${mtimeMs}`)
+      }
+    }
+  }
+  if (!existsSync(dir)) return ''
+  try {
+    add(dir, 0)
+  } catch {
+    // A file that went away while it was looked at: never the same as a state read in full.
+    files.push(`changing ${Date.now()}`)
+  }
+  return ['folder', ...files].join('\n')
 }
 
 const moveFolder = (from: string, to: string): Promise<void> => whenFree(() => rename(from, to))

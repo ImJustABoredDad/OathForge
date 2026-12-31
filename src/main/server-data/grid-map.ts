@@ -217,7 +217,8 @@ export class GridMaps {
       const path = this.file(mapId, gx, gy)
       try {
         tile = existsSync(path) ? parseGridTile(readFileSync(path)) : null
-      } catch {
+      } catch (err) {
+        console.warn(`${path} can't be read:`, err)
         tile = null
       }
       if (this.tiles.size >= 96) this.tiles.delete(this.tiles.keys().next().value!)

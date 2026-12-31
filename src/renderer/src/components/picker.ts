@@ -6,7 +6,7 @@ import { fa } from '../lib/icons'
 import { openModal } from './modal'
 import { scrollTopButton } from './scroll-top'
 import { sharedThumbnails, type ThumbKind } from './model-view/thumbnails'
-import {spellDescription} from './spell-description'
+import { spellDescription } from './spell-description'
 import { drawSpellIcon } from './spell-icon'
 
 /** Lookups whose results are 3D models: each row shows a small picture of the model, drawn as the row scrolls into view. */
@@ -289,9 +289,12 @@ function pickFrom(kind: LookupKind, multiple: boolean, options: PickerOptions): 
     }
 
     // ── Pictures ─────────────────────────────────────────────────────
+    /** The row's picture box (a pick-many row starts with its checkbox). */
+    const pictureOf = (row: HTMLElement): HTMLElement => row.querySelector<HTMLElement>('.picker-thumb, .picker-icon')!
+
     function setPicture(row: HTMLElement, url: string | null): void {
       row.dataset.drawn = '1'
-      ;(row.firstElementChild as HTMLElement).replaceChildren(
+      pictureOf(row).replaceChildren(
         url
           ? h('img', { src: url, alt: '', draggable: 'false' })
           : h('span', { class: 'picker-thumb-none', title: 'No model the client can show' }, '–')
@@ -303,7 +306,7 @@ function pickFrom(kind: LookupKind, multiple: boolean, options: PickerOptions): 
       if (row.dataset.icon) {
         row.dataset.drawn = '1'
         const canvas = h('canvas', { width: '32', height: '32' })
-        ;(row.firstElementChild as HTMLElement).replaceChildren(canvas)
+        pictureOf(row).replaceChildren(canvas)
         void drawSpellIcon(canvas, { id: 0, name: '', path: row.dataset.icon })
         return
       }

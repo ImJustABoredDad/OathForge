@@ -65,7 +65,7 @@ function readHoliday(dbc: DbcFile, record: number, overrides: RowDataPacket[]): 
   }
 }
 
-/** A packed holiday date (WoW's time format) as local time, seconds; `year` replaces its own. */
+/** A packed holiday date (the client's time format) as local time, seconds; `year` replaces its own. */
 function holidayDate(date: number, year?: number): number {
   return (
     new Date(

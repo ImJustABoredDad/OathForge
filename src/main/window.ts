@@ -1,9 +1,18 @@
-import { app, BrowserWindow, nativeTheme, screen, shell, type BrowserWindowConstructorOptions } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  nativeTheme,
+  screen,
+  shell,
+  type BrowserWindowConstructorOptions,
+  type Event
+} from 'electron'
 import { join } from 'node:path'
 import type { WindowSettings } from '@shared/settings'
 import type { SettingsStore } from './settings/store'
 import { IpcChannel } from '@shared/ipc'
 import { recorder } from './database/recorder'
+import { APP_VERSION } from '../app-version'
 
 /**
  * A window showing the app's renderer: the main window, or a window of its own for a plugin
@@ -34,6 +43,17 @@ function appWindow(options: BrowserWindowConstructorOptions, hash?: string): Bro
     return { action: 'deny' }
   })
 
+  // The page stays where it is: another one in this window would get everything window.api can do. (A reload is fine.)
+  const stay = (e: Event & { url: string }): void => {
+    const page = (url: string): string => url.split('#')[0]!
+    if (page(e.url) === page(win.webContents.getURL())) return
+    e.preventDefault()
+    console.warn(`A link to ${e.url.slice(0, 200)} was not opened in the app's window.`)
+    if (e.url.startsWith('https://')) void shell.openExternal(e.url)
+  }
+  win.webContents.on('will-navigate', stay)
+  win.webContents.on('will-redirect', stay)
+
   // `npm run dev` serves the renderer from electron-vite's dev server (hot reload); the packaged app loads the built file.
   const devUrl = process.env['ELECTRON_RENDERER_URL']
   if (!app.isPackaged && devUrl) void win.loadURL(hash ? `${devUrl}#${hash}` : devUrl)
@@ -45,7 +65,16 @@ export function createMainWindow(settings: SettingsStore): BrowserWindow {
   const saved = settings.section('window')
   const position = isOnScreen(saved) ? { x: saved.x!, y: saved.y! } : {}
 
-  const win = appWindow({ ...position, width: saved.width, height: saved.height, minWidth: 900, minHeight: 600 })
+  const win = appWindow({
+    ...position,
+    title: `Oath Forge ${APP_VERSION}`,
+    width: saved.width,
+    height: saved.height,
+    minWidth: 900,
+    minHeight: 600
+  })
+  // Keeps the version (the page's <title> has none).
+  win.on('page-title-updated', (e) => e.preventDefault())
   win.once('ready-to-show', () => {
     if (saved.maximized) win.maximize()
     win.show()

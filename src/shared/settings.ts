@@ -1,5 +1,6 @@
 import { DEFAULT_WEIGHTS, type GearWeights } from './item/gear-weights'
 import type { VersionDatabases } from './versions'
+import { DEFAULT_GRAPHICS, DEFAULT_VIEW_DISTANCE, type GraphicsPreset, type GraphicsSettings } from './graphics'
 
 /**
  * Every setting the app has. All of it is stored in one file, settings.json, in the
@@ -43,7 +44,7 @@ export interface ClientDataSettings {
   customDbcExport: boolean
   /** Folder the DBC page exports DBC files to, when customDbcExport is on. */
   dbcExportPath: string
-  /** The WoW 3.3.5 client folder (with Data*.MPQ), for models, textures and icons. Empty = not set. */
+  /** The 3.3.5 client folder (with Data*.MPQ), for models, textures and icons. Empty = not set. */
   clientPath: string
   /**
    * Read the server's maps, vmaps and mmaps (ground heights, collision and navigation on the Map
@@ -55,11 +56,11 @@ export interface ClientDataSettings {
   mapsPath: string
   vmapsPath: string
   mmapsPath: string
-  /** The program Launch WoW starts: a full path, or a file name in the client folder. Empty = Wow.exe in the client folder. */
+  /** The program Launch Client starts: a full path, or a file name in the client folder. Empty = the client’s own program. */
   launchExe: string
-  /** Delete the client's Cache folder each time WoW is launched from the sidebar. */
+  /** Delete the client's Cache folder each time the client is launched from the sidebar. */
   clearCacheOnLaunch: boolean
-  /** Close a WoW already running from the client folder before launching a new one. */
+  /** Close a client already running from the client folder before launching a new one. */
   closeRunningOnLaunch: boolean
 }
 
@@ -124,7 +125,11 @@ export interface MapViewSettings {
   cameras: Record<string, number[]>
   /** How far terrain and models are drawn, in yards (Noggit's view distance). */
   viewDistance: number
-  /** Camera speed in yards per second (Noggit's move_speed; O halves it, P doubles it). */
+  /** How much the view draws besides that, and how finely (the Graphics window). */
+  graphics: GraphicsSettings
+  /** The user's own settings, kept while a preset is on (empty: there were none). */
+  customGraphics: Partial<GraphicsPreset>
+  /** Camera speed in yards per second (Shift+wheel or the speed button). */
   moveSpeed: number
   /** Swaps up and down for mouse look (Noggit's I key). */
   invertMouse: boolean
@@ -188,6 +193,16 @@ export interface PluginSettings {
   warnOnEnable: boolean
   /** The ids of the core plugins (the app's own tools) that are turned off; they are on by default. */
   coreDisabled: string[]
+  /** The plugins made for an older Oath Forge that the user lets run: "<id>@<version>@<the app's series>". */
+  runOld: string[]
+}
+
+/** Updates of the plugins, and what happens to those made for an older Oath Forge (renderer components/old-plugins.ts). */
+export interface PluginUpdateSettings {
+  /** Install the website's newer versions when the app starts. */
+  auto: boolean
+  /** Ask before running a plugin made for an older Oath Forge. */
+  askOld: boolean
 }
 
 /** How the app looks: dark or light, and the colour of buttons, links and selections. */
@@ -247,6 +262,14 @@ export interface UsageSettings {
   told: boolean
 }
 
+/** The order the user dragged the sidebar into (renderer layout/menu-order.ts). Empty: the app's own. */
+export interface SidebarSettings {
+  /** The groups' names. */
+  groups: string[]
+  /** The page ids, of all groups. */
+  pages: string[]
+}
+
 export interface WindowSettings {
   /** null until the window has been moved or closed once; the OS then picks a position. */
   x: number | null
@@ -286,11 +309,13 @@ export interface Settings {
   displayFinder: DisplayFinderSettings
   mapView: MapViewSettings
   plugins: PluginSettings
+  pluginUpdates: PluginUpdateSettings
   pluginQueries: PluginQuerySettings
   gameVersion: GameVersionSettings
   /** What plugins keep here: their own settings, shown on the Settings page under the plugin's name. */
   pluginSettings: PluginSettingValues
   usage: UsageSettings
+  sidebar: SidebarSettings
   window: WindowSettings
 }
 
@@ -405,7 +430,9 @@ export const defaultSettings: Settings = {
   mapView: {
     mapId: 1,
     cameras: {},
-    viewDistance: 2000,
+    viewDistance: DEFAULT_VIEW_DISTANCE,
+    graphics: DEFAULT_GRAPHICS,
+    customGraphics: {},
     moveSpeed: 200.6,
     invertMouse: false,
     showCreatures: true,
@@ -439,11 +466,14 @@ export const defaultSettings: Settings = {
   plugins: {
     enabled: [],
     warnOnEnable: true,
-    coreDisabled: []
+    coreDisabled: [],
+    runOld: []
   },
+  pluginUpdates: { auto: false, askOld: true },
   pluginQueries: { selected: {} },
   gameVersion: { selected: '', databases: {} },
   pluginSettings: {},
+  sidebar: { groups: [], pages: [] },
   usage: { share: true, told: false },
   window: {
     x: null,

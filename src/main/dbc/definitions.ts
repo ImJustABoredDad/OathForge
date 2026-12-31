@@ -108,5 +108,11 @@ function lookups(): void {
   byTable = new Map(list.map((d) => [d.table, d]))
 }
 
-export const definitionForFile = (file: string): DbcDefinition | undefined => (lookups(), byFile.get(file.toLowerCase()))
-export const definitionForTable = (table: string): DbcDefinition | undefined => (lookups(), byTable.get(table.toLowerCase()))
+export const definitionForFile = (file: string): DbcDefinition | undefined => (
+  lookups(),
+  byFile.get(file.toLowerCase())
+)
+export const definitionForTable = (table: string): DbcDefinition | undefined => (
+  lookups(),
+  byTable.get(table.toLowerCase())
+)

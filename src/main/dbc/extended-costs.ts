@@ -15,12 +15,9 @@ import { checkEntry, copySource } from '../database/repository'
 import { pickRow, sanitizeRow } from '../database/rows'
 import { SingleTableRepository } from '../database/single-table'
 import type { SettingsStore } from '../settings/store'
+import { askToImport } from './not-imported'
 
 const owner = 'client-noteworthy'
-
-/** True for the errors MySQL gives when the DBC database or its itemextendedcost table isn't there. */
-const notImported = (error: unknown): boolean =>
-  ['ER_NO_SUCH_TABLE', 'ER_BAD_DB_ERROR'].includes((error as { code?: string }).code ?? '')
 
 /**
  * ItemExtendedCost.dbc as imported into the DBC database: vendor prices in honor, arena points and
@@ -54,8 +51,7 @@ export class ExtendedCostRepository extends SingleTableRepository<RowDataPacket>
     try {
       rows = await this.list()
     } catch (error) {
-      if (notImported(error)) throw new Error('Import ItemExtendedCost.dbc on the DBC page before editing costs.')
-      throw error
+      throw askToImport(error, 'Import ItemExtendedCost.dbc on the DBC page before editing costs.')
     }
     const costs = rows.map((row) => pickRow(extendedCost, row))
     const names = await this.itemNames(costs.flatMap((row) => costItems(row).map((cost) => cost.item)))

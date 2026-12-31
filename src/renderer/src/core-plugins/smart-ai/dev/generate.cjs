@@ -135,15 +135,27 @@ function invokerEvents() {
 }
 
 const TYPE_ORDER = [
-  'CREATURE', 'GAMEOBJECT', 'AREATRIGGER', 'EVENT', 'GOSSIP', 'QUEST', 'SPELL', 'TRANSPORT', 'INSTANCE',
-  'TIMED_ACTIONLIST', 'SCENE', 'AREATRIGGER_ENTITY'
+  'CREATURE',
+  'GAMEOBJECT',
+  'AREATRIGGER',
+  'EVENT',
+  'GOSSIP',
+  'QUEST',
+  'SPELL',
+  'TRANSPORT',
+  'INSTANCE',
+  'TIMED_ACTIONLIST',
+  'SCENE',
+  'AREATRIGGER_ENTITY'
 ]
 const scriptTypes = enumeration('SmartScriptType', 'SMART_SCRIPT_TYPE_').map((t) => ({ ...t, name: t.name }))
 
 const status = (comment) =>
   /UNUSED|DO NOT REUSE|DEPRECATED/i.test(comment)
     ? 'unused'
-    : /RESERVED|NOT SUPPORTED YET|PENDING CHERRYPICK|NEEDS CHERRYPICK|don't use on 3\.3\.5a|used on 4\.3\.4|NYI/i.test(comment)
+    : /RESERVED|NOT SUPPORTED YET|PENDING CHERRYPICK|NEEDS CHERRYPICK|don't use on 3\.3\.5a|used on 4\.3\.4|NYI/i.test(
+          comment
+        )
       ? 'unavailable'
       : ''
 
@@ -190,7 +202,13 @@ const revision = (() => {
   }
 })()
 
-const data = { source: server + ' SmartScriptMgr.h' + (revision ? ' @ ' + revision : ''), scriptTypes, events, actions, targets }
+const data = {
+  source: server + ' SmartScriptMgr.h' + (revision ? ' @ ' + revision : ''),
+  scriptTypes,
+  events,
+  actions,
+  targets
+}
 const out = path.join(__dirname, '..', azerothCore ? 'smart-data-ac.js' : 'smart-data.js')
 fs.writeFileSync(
   out,
@@ -199,5 +217,8 @@ fs.writeFileSync(
     JSON.stringify(data) +
     '\n'
 )
-console.log(`${events.length} events, ${actions.length} actions, ${targets.length} targets, ${scriptTypes.length} script types → ${out}`)
-if (missing.length) console.log('No parameter struct found (shown with raw params):', missing.map((m) => m.key).join(', '))
+console.log(
+  `${events.length} events, ${actions.length} actions, ${targets.length} targets, ${scriptTypes.length} script types → ${out}`
+)
+if (missing.length)
+  console.log('No parameter struct found (shown with raw params):', missing.map((m) => m.key).join(', '))

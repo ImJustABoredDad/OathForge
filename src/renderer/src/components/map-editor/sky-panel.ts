@@ -91,7 +91,7 @@ export function createSkyBox(editor: TerrainEditor): SkyBox {
   // ── The skies ────────────────────────────────────────────────────
   const search = h('input', {
     type: 'search',
-    placeholder: 'Search (nagrand, aurora, storm…)',
+    placeholder: 'Search (aurora, storm, night…)',
     title: 'Search by the sky model’s name'
   }) as HTMLInputElement
   search.addEventListener('input', () => refresh())

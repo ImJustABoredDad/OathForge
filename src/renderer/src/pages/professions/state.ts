@@ -64,7 +64,8 @@ export function shownSpell(state: ProfessionState, record: ProfessionRecord, id:
       creates: true,
       effects: [24],
       description: donor?.description ?? '',
-      icon: extra.spell_icon_id ?? 0
+      icon: extra.spell_icon_id ?? 0,
+      crafting: donor?.crafting ?? false
     }
   }
   if (!base) return undefined

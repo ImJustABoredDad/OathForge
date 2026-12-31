@@ -332,7 +332,7 @@ function issues({ template }: ItemSetRecord): EditorIssue[] {
 
 /** The set as an item tooltip lists it: name (0/n), the pieces and the bonuses. */
 function setPreview(): RecordPreview<ItemSetRecord> {
-  const tooltip = h('div', { class: 'wow-tooltip' })
+  const tooltip = h('div', { class: 'game-tooltip' })
   const el = h(
     'aside',
     { class: 'preview-pane' },

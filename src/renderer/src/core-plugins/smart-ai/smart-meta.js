@@ -12,16 +12,24 @@ export const isAzerothCore = () => azerothCore
 
 /** Lookup kinds of the app (core.lookups) that a parameter can hold. */
 const KIND_BY_FIELD = {
-  spell: 'spell', spellId: 'spell', spell_id: 'spell',
-  creature: 'creature', creatureEntry: 'creature',
-  quest: 'quest', questID: 'quest',
+  spell: 'spell',
+  spellId: 'spell',
+  spell_id: 'spell',
+  creature: 'creature',
+  creatureEntry: 'creature',
+  quest: 'quest',
+  questID: 'quest',
   emote: 'emote',
   emotes: 'emote',
   factionID: 'faction',
   pathID: 'waypointPath',
-  mapID: 'map', map: 'map',
-  zoneId: 'area', area: 'area', areaLightId: null,
-  gossipMenuId: 'gossipMenu', gossipNpcTextId: 'npcText',
+  mapID: 'map',
+  map: 'map',
+  zoneId: 'area',
+  area: 'area',
+  areaLightId: null,
+  gossipMenuId: 'gossipMenu',
+  gossipNpcTextId: 'npcText',
   textGroupID: null
 }
 
@@ -84,52 +92,145 @@ const AC_KIND_OVERRIDES = {
 
 // ── Value lists: [value, label] ──────────────────────────────────────────
 
-const REACT_STATES = [[0, 'Passive'], [1, 'Defensive'], [2, 'Aggressive']]
+const REACT_STATES = [
+  [0, 'Passive'],
+  [1, 'Defensive'],
+  [2, 'Aggressive']
+]
 const SUMMON_TYPES = [
-  [1, 'Timed or dead despawn'], [2, 'Timed or corpse despawn'], [3, 'Timed despawn'],
-  [4, 'Timed despawn out of combat'], [5, 'Corpse despawn'], [6, 'Corpse timed despawn'],
-  [7, 'Dead despawn'], [8, 'Manual despawn']
+  [1, 'Timed or dead despawn'],
+  [2, 'Timed or corpse despawn'],
+  [3, 'Timed despawn'],
+  [4, 'Timed despawn out of combat'],
+  [5, 'Corpse despawn'],
+  [6, 'Corpse timed despawn'],
+  [7, 'Dead despawn'],
+  [8, 'Manual despawn']
 ]
 const MOVE_TYPES = [
-  [0, 'Walk'], [1, 'Run'], [2, 'Run back'], [3, 'Swim'], [4, 'Swim back'], [5, 'Turn rate'],
-  [6, 'Flight'], [7, 'Flight back'], [8, 'Pitch rate']
+  [0, 'Walk'],
+  [1, 'Run'],
+  [2, 'Run back'],
+  [3, 'Swim'],
+  [4, 'Swim back'],
+  [5, 'Turn rate'],
+  [6, 'Flight'],
+  [7, 'Flight back'],
+  [8, 'Pitch rate']
 ]
-const POWERS = [[0, 'Mana'], [1, 'Rage'], [2, 'Focus'], [3, 'Energy'], [4, 'Happiness'], [5, 'Runes'], [6, 'Runic power']]
-const LOOT_STATES = [[0, 'Not ready'], [1, 'Ready'], [2, 'Activated'], [3, 'Just deactivated']]
-const GO_STATES = [[0, 'Active'], [1, 'Ready'], [2, 'Active alternative']]
-const SHEATH = [[0, 'Unarmed'], [1, 'Melee'], [2, 'Ranged']]
-const HOSTILITY = [[0, 'Hostile only'], [1, 'Not hostile'], [2, 'Any']]
-const RESPAWN_CONDITION = [[0, 'None'], [1, 'Map'], [2, 'Area']]
-const TIMER_TYPES = [[0, 'Out of combat'], [1, 'In combat'], [2, 'Always']]
-const SLOTS = [[0, 'Default'], [1, 'Active'], [2, 'Controlled']]
-const SPAWN_TYPES = [[0, 'Creature'], [1, 'Game object']]
-const CREDIT_TYPES = [[0, 'Monster kill'], [1, 'Event']]
-const INST_DATA_TYPES = [[0, 'Set data'], [1, 'Set boss state']]
+const POWERS = [
+  [0, 'Mana'],
+  [1, 'Rage'],
+  [2, 'Focus'],
+  [3, 'Energy'],
+  [4, 'Happiness'],
+  [5, 'Runes'],
+  [6, 'Runic power']
+]
+const LOOT_STATES = [
+  [0, 'Not ready'],
+  [1, 'Ready'],
+  [2, 'Activated'],
+  [3, 'Just deactivated']
+]
+const GO_STATES = [
+  [0, 'Active'],
+  [1, 'Ready'],
+  [2, 'Active alternative']
+]
+const SHEATH = [
+  [0, 'Unarmed'],
+  [1, 'Melee'],
+  [2, 'Ranged']
+]
+const HOSTILITY = [
+  [0, 'Hostile only'],
+  [1, 'Not hostile'],
+  [2, 'Any']
+]
+const RESPAWN_CONDITION = [
+  [0, 'None'],
+  [1, 'Map'],
+  [2, 'Area']
+]
+const TIMER_TYPES = [
+  [0, 'Out of combat'],
+  [1, 'In combat'],
+  [2, 'Always']
+]
+const SLOTS = [
+  [0, 'Default'],
+  [1, 'Active'],
+  [2, 'Controlled']
+]
+const SPAWN_TYPES = [
+  [0, 'Creature'],
+  [1, 'Game object']
+]
+const CREDIT_TYPES = [
+  [0, 'Monster kill'],
+  [1, 'Event']
+]
+const INST_DATA_TYPES = [
+  [0, 'Set data'],
+  [1, 'Set boss state']
+]
 const GO_ACTIONS = [
-  [0, 'None'], [1, 'Animate custom 0'], [2, 'Animate custom 1'], [3, 'Animate custom 2'], [4, 'Animate custom 3'],
-  [5, 'Disturb (triggers a trap)'], [6, 'Unlock'], [7, 'Lock'], [8, 'Open'], [9, 'Open and unlock'], [10, 'Close'],
-  [11, 'Toggle open'], [12, 'Destroy'], [13, 'Rebuild']
+  [0, 'None'],
+  [1, 'Animate custom 0'],
+  [2, 'Animate custom 1'],
+  [3, 'Animate custom 2'],
+  [4, 'Animate custom 3'],
+  [5, 'Disturb (triggers a trap)'],
+  [6, 'Unlock'],
+  [7, 'Lock'],
+  [8, 'Open'],
+  [9, 'Open and unlock'],
+  [10, 'Close'],
+  [11, 'Toggle open'],
+  [12, 'Destroy'],
+  [13, 'Rebuild']
 ]
 
 const CAST_FLAGS = [
-  [0x01, 'Interrupt previous cast'], [0x02, 'Triggered (no cost, no cast time)'],
-  [0x20, 'Only if the target lacks the aura'], [0x40, 'Stop combat movement if cast succeeds']
+  [0x01, 'Interrupt previous cast'],
+  [0x02, 'Triggered (no cost, no cast time)'],
+  [0x20, 'Only if the target lacks the aura'],
+  [0x40, 'Stop combat movement if cast succeeds']
 ]
 const AC_CAST_FLAGS = [
-  ...CAST_FLAGS, [0x80, 'Only with more than one enemy'], [0x100, 'Only if the target uses mana'],
-  [0x200, 'Allow combat movement when out of line of sight'], [0x400, "Main spell (its range is the creature's chase distance)"]
+  ...CAST_FLAGS,
+  [0x80, 'Only with more than one enemy'],
+  [0x100, 'Only if the target uses mana'],
+  [0x200, 'Allow combat movement when out of line of sight'],
+  [0x400, "Main spell (its range is the creature's chase distance)"]
 ]
 const TC_EVENT_FLAGS = [
-  [0x001, 'Not repeatable'], [0x080, 'Debug only'], [0x100, "Don't reset"], [0x200, 'While charmed']
+  [0x001, 'Not repeatable'],
+  [0x080, 'Debug only'],
+  [0x100, "Don't reset"],
+  [0x200, 'While charmed']
 ]
 const AC_EVENT_FLAGS = [
-  [0x001, 'Not repeatable'], [0x002, 'Difficulty 0 (normal / 10 player)'], [0x004, 'Difficulty 1 (heroic / 25 player)'],
-  [0x008, 'Difficulty 2 (10 player heroic)'], [0x010, 'Difficulty 3 (25 player heroic)'],
-  [0x080, 'Debug only'], [0x100, "Don't reset"], [0x200, 'While charmed']
+  [0x001, 'Not repeatable'],
+  [0x002, 'Difficulty 0 (normal / 10 player)'],
+  [0x004, 'Difficulty 1 (heroic / 25 player)'],
+  [0x008, 'Difficulty 2 (10 player heroic)'],
+  [0x010, 'Difficulty 3 (25 player heroic)'],
+  [0x080, 'Debug only'],
+  [0x100, "Don't reset"],
+  [0x200, 'While charmed']
 ]
 export let EVENT_FLAGS = TC_EVENT_FLAGS
-const SUMMON_FLAGS = [[1, 'Personal spawn'], [2, 'Prefer unit']]
-const SPAWN_FLAGS = [[1, 'Ignore respawn'], [2, 'Force spawn'], [4, "Don't save respawn"]]
+const SUMMON_FLAGS = [
+  [1, 'Personal spawn'],
+  [2, 'Prefer unit']
+]
+const SPAWN_FLAGS = [
+  [1, 'Ignore respawn'],
+  [2, 'Force spawn'],
+  [4, "Don't save respawn"]
+]
 export const PHASES = Array.from({ length: 12 }, (_, i) => [1 << i, 'Phase ' + (i + 1)])
 export const ALL_PHASES = 4095
 export const ALL_EVENT_FLAGS = 0x3ff
@@ -169,16 +270,47 @@ const ENUMS = {
   'action.ADD_NPC_FLAG.flag': { npcFlags: true },
   'action.REMOVE_NPC_FLAG.flag': { npcFlags: true }
 }
-const FORCED_MOVEMENT = [[0, "The path's own"], [1, 'Walk'], [2, 'Run'], [3, 'Fly']]
-const PATH_SOURCES = [[0, 'waypoint_data'], [1, 'waypoints (escort paths)']]
-const LIVING_STATES = [[0, 'Alive or dead'], [1, 'Alive'], [2, 'Dead']]
-const UNIT_KINDS = [[0, 'Creature'], [1, 'Game object']]
-const STORED_KINDS = [[1, 'Creature'], [2, 'Game object']]
-const FLAG_FIELDS = [[0, 'Unit flags'], [1, 'Unit flags 2']]
-const MUSIC_TO = [[0, 'The targets'], [1, 'Players in the zone'], [2, 'Players in the area']]
+const FORCED_MOVEMENT = [
+  [0, "The path's own"],
+  [1, 'Walk'],
+  [2, 'Run'],
+  [3, 'Fly']
+]
+const PATH_SOURCES = [
+  [0, 'waypoint_data'],
+  [1, 'waypoints (escort paths)']
+]
+const LIVING_STATES = [
+  [0, 'Alive or dead'],
+  [1, 'Alive'],
+  [2, 'Dead']
+]
+const UNIT_KINDS = [
+  [0, 'Creature'],
+  [1, 'Game object']
+]
+const STORED_KINDS = [
+  [1, 'Creature'],
+  [2, 'Game object']
+]
+const FLAG_FIELDS = [
+  [0, 'Unit flags'],
+  [1, 'Unit flags 2']
+]
+const MUSIC_TO = [
+  [0, 'The targets'],
+  [1, 'Players in the zone'],
+  [2, 'Players in the area']
+]
 const IMMUNITIES = [
-  [0, 'Spell effect'], [1, 'Aura type'], [2, 'School'], [3, 'Damage school'], [4, 'Dispel type'], [5, 'Mechanic'],
-  [6, 'Spell id'], [7, 'Everything but a spell id']
+  [0, 'Spell effect'],
+  [1, 'Aura type'],
+  [2, 'School'],
+  [3, 'Damage school'],
+  [4, 'Dispel type'],
+  [5, 'Mechanic'],
+  [6, 'Spell id'],
+  [7, 'Everything but a spell id']
 ]
 /** What AzerothCore has more or otherwise. */
 const AC_ENUMS = {
@@ -187,7 +319,12 @@ const AC_ENUMS = {
   'action.INVOKER_CAST.castFlags': { options: AC_CAST_FLAGS, flags: true },
   'action.CROSS_CAST.flags': { options: AC_CAST_FLAGS, flags: true },
   'action.CUSTOM_CAST.flags': { options: AC_CAST_FLAGS, flags: true },
-  'action.SUMMON_GO.summonType': { options: [[0, 'Timed, or when the summoner dies'], [1, 'Timed']] },
+  'action.SUMMON_GO.summonType': {
+    options: [
+      [0, 'Timed, or when the summoner dies'],
+      [1, 'Timed']
+    ]
+  },
   'action.FOLLOW.aliveState': { options: LIVING_STATES },
   'action.ESCORT_START.forcedMovement': { options: FORCED_MOVEMENT },
   'action.ESCORT_START.reactState': { options: REACT_STATES },
@@ -200,33 +337,88 @@ const AC_ENUMS = {
   'action.RANDOM_MUSIC.type': { options: MUSIC_TO },
   'action.ADD_IMMUNITY.type': { options: IMMUNITIES },
   'action.REMOVE_IMMUNITY.type': { options: IMMUNITIES },
-  'action.SCRIPTED_SPAWN.state': { options: [[0, 'Stop respawning'], [1, 'Respawn once'], [2, 'Respawn']] },
+  'action.SCRIPTED_SPAWN.state': {
+    options: [
+      [0, 'Stop respawning'],
+      [1, 'Respawn once'],
+      [2, 'Respawn']
+    ]
+  },
   'action.SET_ORIENTATION_TARGET.type': {
-    options: [[0, 'Its home orientation'], [1, "The target's orientation field"], [2, 'This unit'], [3, 'The target given below']]
+    options: [
+      [0, 'Its home orientation'],
+      [1, "The target's orientation field"],
+      [2, 'This unit'],
+      [3, 'The target given below']
+    ]
   },
   'action.SET_ORIENTATION_TARGET.targetType': { targets: true },
-  'action.SET_ANIM_TIER.animTier': { options: [[0, 'Ground'], [1, 'Swim'], [2, 'Hover'], [3, 'Fly'], [4, 'Submerged']] },
-  'action.INSTALL_AI_TEMPLATE.id': {
-    options: [[0, 'Basic'], [1, 'Caster'], [2, 'Turret'], [3, 'Passive'], [4, 'Caged (game object part)'], [5, 'Caged (NPC part)']]
+  'action.SET_ANIM_TIER.animTier': {
+    options: [
+      [0, 'Ground'],
+      [1, 'Swim'],
+      [2, 'Hover'],
+      [3, 'Fly'],
+      [4, 'Submerged']
+    ]
   },
-  'action.FOLLOW_GROUP.followState': { options: [[0, 'Stop following'], [1, 'Follow']] },
+  'action.INSTALL_AI_TEMPLATE.id': {
+    options: [
+      [0, 'Basic'],
+      [1, 'Caster'],
+      [2, 'Turret'],
+      [3, 'Passive'],
+      [4, 'Caged (game object part)'],
+      [5, 'Caged (NPC part)']
+    ]
+  },
+  'action.FOLLOW_GROUP.followState': {
+    options: [
+      [0, 'Stop following'],
+      [1, 'Follow']
+    ]
+  },
   'action.FOLLOW_GROUP.followType': {
     options: [
-      [0, 'None'], [1, 'Circle'], [2, 'Half circle behind'], [3, 'Half circle in front'], [4, 'Line'], [5, 'Column'],
-      [6, 'Angular (like geese)'], [7, 'Single file']
+      [0, 'None'],
+      [1, 'Circle'],
+      [2, 'Half circle behind'],
+      [3, 'Half circle in front'],
+      [4, 'Line'],
+      [5, 'Column'],
+      [6, 'Angular (like geese)'],
+      [7, 'Single file']
     ]
   },
   'event.GO_STATE_CHANGED.state': { options: GO_STATES },
   'event.NEAR_UNIT.type': { options: UNIT_KINDS },
   'event.NEAR_UNIT_NEGATION.type': { options: UNIT_KINDS },
-  'event.CHARMED.onRemove': { options: [[0, 'On apply'], [1, 'On remove']] },
+  'event.CHARMED.onRemove': {
+    options: [
+      [0, 'On apply'],
+      [1, 'On remove']
+    ]
+  },
   'target.CREATURE_RANGE.livingState': { options: LIVING_STATES },
   'target.CREATURE_DISTANCE.livingState': { options: LIVING_STATES },
   'target.SUMMONED_CREATURES.livingState': { options: LIVING_STATES },
-  'target.ROLE_SELECTION.roleMask': { options: [[1, 'Tanks'], [2, 'Healers'], [4, 'Damage dealers']], flags: true },
+  'target.ROLE_SELECTION.roleMask': {
+    options: [
+      [1, 'Tanks'],
+      [2, 'Healers'],
+      [4, 'Damage dealers']
+    ],
+    flags: true
+  },
   'target.INSTANCE_STORAGE.type': { options: STORED_KINDS },
   'target.SHARED_OWNER_ENTITIES.type': { options: STORED_KINDS },
-  'target.FORMATION.type': { options: [[0, 'Members'], [1, 'Leader'], [2, 'All']] }
+  'target.FORMATION.type': {
+    options: [
+      [0, 'Members'],
+      [1, 'Leader'],
+      [2, 'All']
+    ]
+  }
 }
 
 /** Names of AzerothCore fields the struct member says wrong (min / max are the first timer where a range follows). */
@@ -243,23 +435,53 @@ const AC_FIELD_LABELS = {
 
 /** Parameters that may be 0 where the server accepts "none / any" (everything else of a lookup kind must exist). */
 const ZERO_OK_ACTION = new Set([
-  'REMOVEAURASFROMSPELL.spell', 'WP_START.quest', 'WP_STOP.quest', 'FOLLOW.entry', 'MORPH_TO_ENTRY_OR_MODEL.creature',
-  'MOUNT_TO_ENTRY_OR_MODEL.creature', 'SET_FACTION.factionID', 'INTERRUPT_SPELL.spell_id', 'RANDOM_EMOTE.emotes',
-  'PLAY_EMOTE.emote', 'SET_EMOTE_STATE.emote', 'SEND_GOSSIP_MENU.gossipNpcTextId',
-  'ESCORT_START.quest', 'ESCORT_STOP.quest'
+  'REMOVEAURASFROMSPELL.spell',
+  'WP_START.quest',
+  'WP_STOP.quest',
+  'FOLLOW.entry',
+  'MORPH_TO_ENTRY_OR_MODEL.creature',
+  'MOUNT_TO_ENTRY_OR_MODEL.creature',
+  'SET_FACTION.factionID',
+  'INTERRUPT_SPELL.spell_id',
+  'RANDOM_EMOTE.emotes',
+  'PLAY_EMOTE.emote',
+  'SET_EMOTE_STATE.emote',
+  'SEND_GOSSIP_MENU.gossipNpcTextId',
+  'ESCORT_START.quest',
+  'ESCORT_STOP.quest'
 ])
 /** Events whose spell must be given (the others treat 0 as "any"). */
 const SPELL_REQUIRED_EVENTS = new Set([
-  'VICTIM_CASTING', 'FRIENDLY_MISSING_BUFF', 'HAS_AURA', 'TARGET_BUFFED', 'ON_SPELL_CAST', 'ON_SPELL_FAILED',
-  'ON_SPELL_START', 'ON_AURA_APPLIED', 'ON_AURA_REMOVED'
+  'VICTIM_CASTING',
+  'FRIENDLY_MISSING_BUFF',
+  'HAS_AURA',
+  'TARGET_BUFFED',
+  'ON_SPELL_CAST',
+  'ON_SPELL_FAILED',
+  'ON_SPELL_START',
+  'ON_AURA_APPLIED',
+  'ON_AURA_REMOVED'
 ])
 
 // ── Names ────────────────────────────────────────────────────────────────
 
 const WORDS = {
-  IC: '(in combat)', OOC: '(out of combat)', LOS: 'line of sight', GO: 'game object', WP: 'waypoint',
-  PCT: '%', HP: 'HP', NPC: 'NPC', PC: 'player', AI: 'AI', CC: 'crowd control', INST: 'instance', GOBJ: 'game object',
-  GOBJECT: 'game object', DATA64: 'data (64-bit)', INCREMENT: 'increment'
+  IC: '(in combat)',
+  OOC: '(out of combat)',
+  LOS: 'line of sight',
+  GO: 'game object',
+  WP: 'waypoint',
+  PCT: '%',
+  HP: 'HP',
+  NPC: 'NPC',
+  PC: 'player',
+  AI: 'AI',
+  CC: 'crowd control',
+  INST: 'instance',
+  GOBJ: 'game object',
+  GOBJECT: 'game object',
+  DATA64: 'data (64-bit)',
+  INCREMENT: 'increment'
 }
 
 /** SPELLHIT_TARGET → "Spellhit target". */
@@ -270,8 +492,19 @@ export function label(key) {
 }
 
 export const SCRIPT_TYPE_NAMES = {
-  0: 'Creature', 1: 'Game object', 2: 'Area trigger', 3: 'Event', 4: 'Gossip', 5: 'Quest', 6: 'Spell',
-  7: 'Transport', 8: 'Instance', 9: 'Timed action list', 10: 'Scene', 11: 'Area trigger entity', 12: 'Area trigger entity (custom)'
+  0: 'Creature',
+  1: 'Game object',
+  2: 'Area trigger',
+  3: 'Event',
+  4: 'Gossip',
+  5: 'Quest',
+  6: 'Spell',
+  7: 'Transport',
+  8: 'Instance',
+  9: 'Timed action list',
+  10: 'Scene',
+  11: 'Area trigger entity',
+  12: 'Area trigger entity (custom)'
 }
 /** The types the server loads (SmartAIMgr::LoadSmartAIFromDB; the rest log "not yet implemented"). */
 export const LOADED_SCRIPT_TYPES = [0, 1, 2, 9]
@@ -528,17 +761,33 @@ const AC_EVENT_PHRASES = {
   SUMMONED_UNIT_EVADE: 'A summoned {creature} evades'
 }
 const TARGET_PHRASES = {
-  NONE: '', SELF: 'itself', VICTIM: 'its victim', ACTION_INVOKER: 'the invoker', POSITION: 'a position',
-  HOSTILE_RANDOM: 'a random enemy', HOSTILE_SECOND_AGGRO: 'its second target', HOSTILE_LAST_AGGRO: 'its last target',
-  CLOSEST_PLAYER: 'the closest player', INVOKER_PARTY: "the invoker's party", OWNER_OR_SUMMONER: 'its owner',
-  THREAT_LIST: 'everything on its threat list', STORED: 'stored targets {id}', LOOT_RECIPIENTS: 'the loot recipients',
-  CLOSEST_CREATURE: 'the closest {entry}', CREATURE_RANGE: '{creature} within {maxDist} yards',
-  CLOSEST_GAMEOBJECT: 'the closest game object {entry}', PLAYER_RANGE: 'players within {maxDist} yards',
-  CLOSEST_FRIENDLY: 'the closest friendly', CLOSEST_ENEMY: 'the closest enemy'
+  NONE: '',
+  SELF: 'itself',
+  VICTIM: 'its victim',
+  ACTION_INVOKER: 'the invoker',
+  POSITION: 'a position',
+  HOSTILE_RANDOM: 'a random enemy',
+  HOSTILE_SECOND_AGGRO: 'its second target',
+  HOSTILE_LAST_AGGRO: 'its last target',
+  CLOSEST_PLAYER: 'the closest player',
+  INVOKER_PARTY: "the invoker's party",
+  OWNER_OR_SUMMONER: 'its owner',
+  THREAT_LIST: 'everything on its threat list',
+  STORED: 'stored targets {id}',
+  LOOT_RECIPIENTS: 'the loot recipients',
+  CLOSEST_CREATURE: 'the closest {entry}',
+  CREATURE_RANGE: '{creature} within {maxDist} yards',
+  CLOSEST_GAMEOBJECT: 'the closest game object {entry}',
+  PLAYER_RANGE: 'players within {maxDist} yards',
+  CLOSEST_FRIENDLY: 'the closest friendly',
+  CLOSEST_ENEMY: 'the closest enemy'
 }
 const AC_TARGET_PHRASES = {
-  PLAYER_WITH_AURA: 'players with {spellId}', RANDOM_POINT: 'a random point within {range} yards', ROLE_SELECTION: '{roleMask}',
-  SUMMONED_CREATURES: 'its summoned {entry}', FORMATION: 'its formation ({type})'
+  PLAYER_WITH_AURA: 'players with {spellId}',
+  RANDOM_POINT: 'a random point within {range} yards',
+  ROLE_SELECTION: '{roleMask}',
+  SUMMONED_CREATURES: 'its summoned {entry}',
+  FORMATION: 'its formation ({type})'
 }
 
 /**
@@ -582,7 +831,9 @@ export function sentence(which, typeId, values, name) {
   return phrase
     .replace(/\{(\w+)\?([^}]*)\}/g, (_, field, text) => {
       const p = byName.get(field)
-      return p && Number(values[p.index - 1] ?? 0) ? text.replace(/\{(\w+)\}/g, (_x, f) => (byName.get(f) ? shown(byName.get(f)) : '')) : ''
+      return p && Number(values[p.index - 1] ?? 0)
+        ? text.replace(/\{(\w+)\}/g, (_x, f) => (byName.get(f) ? shown(byName.get(f)) : ''))
+        : ''
     })
     .replace(/\{(\w+)\}/g, (_, field) => (byName.get(field) ? shown(byName.get(field)) : '?'))
     .trim()

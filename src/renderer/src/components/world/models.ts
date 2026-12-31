@@ -29,6 +29,7 @@ import { animates, applyLook, ModelAnimator, staticLook, type AnimatedBatch, typ
 import type { WorldUniforms } from './lighting'
 import { createModelMaterial, type ModelTextures } from './materials'
 import type { RequestQueue } from './queue'
+import { worldData } from './world-data'
 import type { ModelTextureArrays } from './texture-arrays'
 import { StaticBatches, type BatchPart } from './batches'
 import { sphereOutsideCone } from './math'
@@ -98,7 +99,7 @@ export class ModelAssets {
   m2(model: ModelRef | string, priority: () => number, variant: ModelVariant = 'doodad'): Promise<ModelAsset | null> {
     const ref = toRef(model)
     return this.acquire(this.m2s, keyOf(ref, variant), ref.path, async (entry) => {
-      const loaded = await this.queue.run(priority, () => window.api.world.model(ref))
+      const loaded = await this.queue.run(priority, () => worldData.model(ref))
       // Ground clutter is lit as the ground it stands on is, not as its flat cards (half would be dark).
       if (/^world\\nodxt\\detail\\/i.test(ref.path)) {
         for (let i = 0; i < loaded.normals.length; i++) loaded.normals[i] = i % 3 === 2 ? 1 : 0
@@ -110,7 +111,7 @@ export class ModelAssets {
 
   wmo(path: string, priority: () => number): Promise<WmoAsset | null> {
     return this.acquire(this.wmos, keyOf({ path }, 'doodad'), path, async (entry) => {
-      const wmo = await this.queue.run(priority, () => window.api.world.wmo(path))
+      const wmo = await this.queue.run(priority, () => worldData.wmo(path))
       const asset = await this.build(wmo.model, entry, priority, false, false)
       return { ...asset, wmo }
     })
@@ -491,10 +492,18 @@ export class ModelAssets {
 
 /** Models with the same file, skins and geosets share one asset. */
 function keyOf(ref: ModelRef, variant: ModelVariant): string {
+  // Asked for every placement: thousands share a reference.
+  let key = keys.get(ref)
+  if (!key) keys.set(ref, (key = doodadKey(ref)))
+  return variant === 'sky' ? `${key}#sky` : key
+}
+const keys = new WeakMap<ModelRef, string>()
+
+function doodadKey(ref: ModelRef): string {
   const skins = (ref.skins ?? []).map((s) => `${s.type}=${s.file.toLowerCase()}`).join(',')
   const character = ref.geosets ? `g${ref.geosets.join('.')}` : ''
   const animation = ref.animation ? `@${ref.animation}` : ''
-  return `${ref.path.toLowerCase()}|${skins}|${character}${animation}${variant === 'sky' ? '#sky' : ''}`
+  return `${ref.path.toLowerCase()}|${skins}|${character}${animation}`
 }
 
 /** What a model carries (helm, shoulders), as part of its group's key. */
@@ -509,8 +518,13 @@ export const refKey = (ref: ModelRef): string => keyOf(ref, 'doodad')
 
 /** A reference from a path, or the reference itself. */
 export function toRef(model: ModelRef | string): ModelRef {
-  return typeof model === 'string' ? { path: model } : model
+  if (typeof model !== 'string') return model
+  let ref = pathRefs.get(model)
+  if (!ref) pathRefs.set(model, (ref = { path: model }))
+  return ref
 }
+/** One reference per path, so its key is made once. */
+const pathRefs = new Map<string, ModelRef>()
 
 function disposeAsset(asset: ModelAsset): void {
   asset.geometry.dispose()
@@ -540,8 +554,6 @@ interface DoodadInstance {
   index: number
   /** Its copies in the layer's still batches (one per part), once its model is in and still. */
   parts: number[] | null
-  /** Whether those copies are shown. */
-  shown: boolean
 }
 
 interface DoodadGroup {
@@ -549,10 +561,17 @@ interface DoodadGroup {
   /** Its key in the layer: the model with its skins and geosets. */
   id: string
   instances: DoodadInstance[]
+  /** The instances' bounding spheres (x, y, z, r each), side by side: a pass reads all of them. */
+  spheres: Float32Array
+  /** 1 for the instances whose copies in the still batches are shown. */
+  shown: Uint8Array
   state: 'idle' | 'loading' | 'ready' | 'failed' | 'removed'
   asset: ModelAsset | null
   mesh: InstancedMesh | null
   capacity: number
+  /** The instances in the mesh, by index in `instances`, and whether their matrices have to be written again. */
+  written: Int32Array
+  stale: boolean
   /** Distance from the camera to the nearest instance, at the last update. */
   nearest: number
   /** Instances drawn at the last update. */
@@ -574,10 +593,10 @@ interface Emitting {
 const DOODAD_LOAD_DISTANCE = 900
 /**
  * How far a doodad of a given radius is drawn: small things go first, as in the client. `near`
- * is how far a thing a yard across is drawn (the layer's own: creatures less than scenery).
+ * is how far a thing a yard across is drawn (the layer's own: creatures less than scenery), `detail` stretches it all.
  */
-const doodadReach = (radius: number, viewDistance: number, near: number): number =>
-  Math.min(viewDistance + radius, near + radius * 30)
+const doodadReach = (radius: number, viewDistance: number, near: number, detail: number): number =>
+  Math.min(viewDistance + radius, (near + radius * 30) * detail)
 /** Time per frame spent picking which doodads to draw; a full pass is spread over frames. */
 const UPDATE_BUDGET_MS = 2.5
 /**
@@ -606,11 +625,16 @@ export interface ViewCone {
 const CONE_WIDEN = 2
 /** How often animated models are posed when big on screen (ms). */
 const ANIMATE_STEP_MS = 1000 / 30
+/** Passes over every model start at most this often (unless the camera turned). */
+const PASS_EVERY_MS = 100
+/** Time per frame spent placing the doodads of WMOs that came in. */
+const FILL_BUDGET_MS = 2
 /**
  * How far a WMO of a given radius is drawn (yards, past its edge): big ones (cities) to the view
  * distance, a house about 1200 yards (a few pixels by then).
  */
-const wmoReach = (radius: number, viewDistance: number): number => Math.min(viewDistance, 800 + radius * 20)
+const wmoReach = (radius: number, viewDistance: number, detail: number): number =>
+  Math.min(viewDistance, (800 + radius * 20) * detail)
 
 export class DoodadLayer {
   readonly root = new Group()
@@ -620,6 +644,7 @@ export class DoodadLayer {
   /** Groups still to update in the current pass. */
   private pass: DoodadGroup[] = []
   private readonly passFrom = new Vector3(Infinity, 0, 0)
+  private passAt = -Infinity
   /** Where the camera looked when the pass started. */
   private readonly passLook = new Vector3(0, 0, 0)
   /** cos of the turn after which a new pass starts (half the cone's margin). */
@@ -680,10 +705,14 @@ export class DoodadLayer {
         ref,
         id,
         instances: [],
+        spheres: new Float32Array(16),
+        shown: new Uint8Array(4),
         state: 'idle',
         asset: null,
         mesh: null,
         capacity: 0,
+        written: new Int32Array(0),
+        stale: true,
         nearest: Infinity,
         drawn: 0
       }
@@ -704,14 +733,36 @@ export class DoodadLayer {
       r: 0,
       refs: 1,
       index: group.instances.length,
-      parts: null,
-      shown: false
+      parts: null
     }
-    if (group.asset) this.bound(instance, group.asset)
     group.instances.push(instance)
+    if (group.shown.length < group.instances.length) {
+      const spheres = new Float32Array(group.spheres.length * 2)
+      spheres.set(group.spheres)
+      group.spheres = spheres
+      const shown = new Uint8Array(group.shown.length * 2)
+      shown.set(group.shown)
+      group.shown = shown
+    }
+    group.shown[instance.index] = 0
+    if (group.asset) this.bound(instance, group.asset)
+    else this.noteSphere(instance)
     this.instances.set(key, instance)
     this.attachCarried(instance)
     this.dirty = true
+  }
+
+  /**
+   * Gives a placed instance another model and matrix, for every tile that placed it: taking it out and adding it again
+   * would only count one tile less and one more, and keep the old model.
+   */
+  replace(key: string, model: ModelRef | string, matrix: ArrayLike<number>): void {
+    const refs = this.instances.get(key)?.refs ?? 1
+    const old = this.instances.get(key)
+    if (old) old.refs = 1
+    this.remove(key)
+    this.add(key, model, matrix)
+    this.instances.get(key)!.refs = refs
   }
 
   remove(key: string): void {
@@ -728,8 +779,11 @@ export class DoodadLayer {
     const last = group.instances.pop()!
     if (last !== instance) {
       group.instances[instance.index] = last
+      group.shown[instance.index] = group.shown[last.index]!
       last.index = instance.index
+      this.noteSphere(last)
     }
+    group.stale = true
     this.dirty = true
     if (group.instances.length) return
     this.groups.delete(group.id)
@@ -756,7 +810,9 @@ export class DoodadLayer {
     inst.y = inst.matrix[13]!
     inst.z = inst.matrix[14]!
     const group = inst.group
+    group.stale = true
     if (group.asset) this.bound(inst, group.asset)
+    else this.noteSphere(inst)
     if (inst.parts && group.asset?.parts) this.still.move(group.asset.parts, inst.parts, inst.matrix)
     if (this.moved) this.moved.add(group)
     else if (Number.isFinite(this.lastCamera.x)) this.updateGroup(group, this.lastCamera, this.lastViewDistance)
@@ -854,6 +910,26 @@ export class DoodadLayer {
     return this.instances.get(key) ?? null
   }
 
+  /** Stretches how far everything in the layer is drawn (1: as usual). */
+  get detail(): number {
+    return this._detail
+  }
+  set detail(detail: number) {
+    if (detail !== this._detail) this.dirty = true
+    this._detail = detail
+  }
+  private _detail = 1
+
+  /** How many of the emitters run: 0 none, 1 as usual, more than that for more. */
+  get effects(): number {
+    return this._effects
+  }
+  set effects(part: number) {
+    if (part !== this._effects) this.dirty = true
+    this._effects = part
+  }
+  private _effects = 1
+
   /** Instances not drawn (edit mode's Hide), by key; they stay placed. */
   readonly hidden = new Set<string>()
 
@@ -882,7 +958,7 @@ export class DoodadLayer {
    * went, and runs a few milliseconds per frame until it's done, so flying never stalls on it.
    * Without a cone everything around the camera is drawn.
    */
-  update(camera: Vector3, viewDistance: number, cone?: ViewCone): void {
+  update(camera: Vector3, viewDistance: number, cone?: ViewCone, budgetMs = UPDATE_BUDGET_MS): void {
     this.lastCamera.copy(camera)
     this.lastViewDistance = viewDistance
     if (cone) {
@@ -892,6 +968,10 @@ export class DoodadLayer {
     if (!this.pass.length) {
       const turned = cone ? cone.look.dot(this.passLook) < this.turnLimit : false
       if (!this.dirty && !turned && this.passFrom.distanceToSquared(camera) < 8 * 8) return
+      // Flying fast, with models coming in, there'd be one after the other. Turning can't wait: it would show gaps.
+      const now = performance.now()
+      if (!turned && now - this.passAt < PASS_EVERY_MS) return
+      this.passAt = now
       this.dirty = false
       this.passFrom.copy(camera)
       if (cone) {
@@ -908,7 +988,7 @@ export class DoodadLayer {
       this.animated.clear()
       this.emitterCandidates.clear()
     }
-    const deadline = performance.now() + UPDATE_BUDGET_MS
+    const deadline = performance.now() + budgetMs
     let any = false
     while (this.pass.length && performance.now() < deadline) {
       const group = this.pass.pop()!
@@ -1008,38 +1088,55 @@ export class DoodadLayer {
     const lz = this.coneLook.z
     const coneAngle = this.coneAngle
     const emits = !!asset?.model.particles?.length
+    const drawable = !!(array || parts)
+    const near = this.near
+    const detail = this.detail
+    const smallest = PARTICLE_MIN_SIZE / Math.max(this.effects, 0.05)
+    const { instances, spheres, shown, written } = group
+    const hidden = this.hidden.size ? this.hidden : null
     let nearest = Infinity
     let biggest = 0
     let n = 0
-    for (const inst of group.instances) {
-      const dx = inst.x - cx
-      const dy = inst.y - cy
-      const dz = inst.z - cz
+    // Whether the mesh has to be written again: other instances than last time, or one that moved.
+    let changed = group.stale
+    for (let i = 0; i < instances.length; i++) {
+      const at = i * 4
+      const dx = spheres[at]! - cx
+      const dy = spheres[at + 1]! - cy
+      const dz = spheres[at + 2]! - cz
+      const r = spheres[at + 3]!
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz)
       if (d < nearest) nearest = d
-      let visible =
-        !!(array || parts) && !this.hidden.has(inst.key) && d - inst.r <= doodadReach(inst.r, viewDistance, this.near)
-      // Outside the cone: the angle to its centre less the angle its bounding sphere spans.
-      if (visible && culling && d > inst.r) {
-        if (sphereOutsideCone(dx, dy, dz, d, inst.r, lx, ly, lz, coneAngle)) visible = false
-      }
-      if (parts) {
-        if (visible && !inst.parts) inst.parts = this.still.add(parts, inst.matrix)
-        if (inst.parts && visible !== inst.shown) this.still.show(parts, inst.parts, visible)
-        inst.shown = visible
+      const visible =
+        drawable &&
+        d - r <= doodadReach(r, viewDistance, near, detail) &&
+        // Outside the cone: the angle to its centre less the angle its bounding sphere spans.
+        !(culling && d > r && sphereOutsideCone(dx, dy, dz, d, r, lx, ly, lz, coneAngle)) &&
+        !hidden?.has(instances[i]!.key)
+      if (parts && visible !== (shown[i] === 1)) {
+        const inst = instances[i]!
+        inst.parts ??= this.still.add(parts, inst.matrix)
+        this.still.show(parts, inst.parts, visible)
+        shown[i] = visible ? 1 : 0
       }
       if (!visible) continue
-      if (array) array.set(inst.matrix, n * 16)
-      n++
-      biggest = Math.max(biggest, (inst.r + 1) / Math.max(d, 1))
-      if (emits && d < PARTICLE_RANGE) {
-        const size = (inst.r + 1) / Math.max(d, 1)
-        if (size >= PARTICLE_MIN_SIZE) this.emitterCandidates.set(inst, { asset: asset!, size })
+      if (array) {
+        if (changed || written[n] !== i) {
+          changed = true
+          written[n] = i
+          array.set(instances[i]!.matrix, n * 16)
+        }
       }
+      n++
+      const size = (r + 1) / Math.max(d, 1)
+      if (size > biggest) biggest = size
+      if (emits && d < PARTICLE_RANGE && size >= smallest)
+        this.emitterCandidates.set(instances[i]!, { asset: asset!, size })
     }
     group.nearest = nearest
     group.drawn = n
-    if (group.state === 'idle' && nearest < Math.min(viewDistance, DOODAD_LOAD_DISTANCE)) this.load(group)
+    if (group.state === 'idle' && nearest < Math.min(viewDistance, DOODAD_LOAD_DISTANCE * Math.max(1, detail)))
+      this.load(group)
     // Posed 30 times a second when big on screen; 15 or 7.5 when all its copies are small.
     if (asset && n && asset.animator) {
       const step = biggest > 0.05 ? ANIMATE_STEP_MS : biggest > 0.015 ? ANIMATE_STEP_MS * 2 : ANIMATE_STEP_MS * 4
@@ -1048,6 +1145,8 @@ export class DoodadLayer {
     if (!mesh) return
     mesh.count = n
     mesh.visible = n > 0
+    group.stale = false
+    if (!changed || !n) return
     mesh.instanceMatrix.clearUpdateRanges()
     mesh.instanceMatrix.addUpdateRange(0, n * 16)
     mesh.instanceMatrix.needsUpdate = true
@@ -1067,7 +1166,9 @@ export class DoodadLayer {
 
   /** Runs emitters on the candidates that look biggest (up to the limit) and stops the rest. */
   private pickEmitters(): void {
-    const chosen = [...this.emitterCandidates].sort((a, b) => b[1].size - a[1].size).slice(0, PARTICLE_LIMIT)
+    const chosen = [...this.emitterCandidates]
+      .sort((a, b) => b[1].size - a[1].size)
+      .slice(0, Math.round(PARTICLE_LIMIT * this.effects))
     const keep = new Set(chosen.map(([inst]) => inst))
     for (const inst of [...this.emitting.keys()]) if (!keep.has(inst)) this.stopEmitter(inst)
     for (const [inst, { asset }] of chosen) {
@@ -1097,6 +1198,17 @@ export class DoodadLayer {
     inst.y = c.y
     inst.z = c.z
     inst.r = asset.radius * inst.scale
+    this.noteSphere(inst)
+  }
+
+  /** Copies an instance's sphere to where the passes read it. */
+  private noteSphere(inst: DoodadInstance): void {
+    const { spheres } = inst.group
+    const at = inst.index * 4
+    spheres[at] = inst.x
+    spheres[at + 1] = inst.y
+    spheres[at + 2] = inst.z
+    spheres[at + 3] = inst.r
   }
 
   private load(group: DoodadGroup): void {
@@ -1128,6 +1240,8 @@ export class DoodadLayer {
     mesh.count = 0
     group.mesh = mesh
     group.capacity = capacity
+    group.written = new Int32Array(capacity)
+    group.stale = true
     this.root.add(mesh)
   }
 }
@@ -1143,6 +1257,8 @@ interface WmoInstance {
   mesh: Mesh | null
   asset: WmoAsset | null
   doodads: string[]
+  /** Its doodads still to be placed (indices into the WMO's list). */
+  waiting: number[]
   center: Vector3
   radius: number
 }
@@ -1180,9 +1296,11 @@ export class WmoLayer {
       mesh: null,
       asset: null,
       doodads: [],
+      waiting: [],
       center: min.clone().add(max).multiplyScalar(0.5),
       radius: Math.max(1, min.distanceTo(max) / 2)
     })
+    this.settled = false
   }
 
   remove(uniqueId: number): void {
@@ -1190,6 +1308,8 @@ export class WmoLayer {
     if (!inst || --inst.refs > 0) return
     this.instances.delete(uniqueId)
     if (inst.mesh) this.root.remove(inst.mesh)
+    inst.waiting = []
+    this.filling.delete(inst)
     inst.removeLiquid?.()
     for (const key of inst.doodads) this.doodads.remove(key)
     if (inst.state !== 'idle') this.assets.releaseWmo(inst.placement.path)
@@ -1213,19 +1333,34 @@ export class WmoLayer {
       this.changed()
       return true
     }
+    const sameSet = inst.placement.doodadSet === placement.doodadSet
     inst.placement = placement
+    this.settled = false
     const min = new Vector3(...placement.min)
     const max = new Vector3(...placement.max)
     inst.center = min.clone().add(max).multiplyScalar(0.5)
     inst.radius = Math.max(1, min.distanceTo(max) / 2)
     if (inst.state === 'ready' && inst.asset && inst.mesh) {
-      for (const key of inst.doodads) this.doodads.remove(key)
-      inst.doodads = []
+      const matrix = new Matrix4().fromArray(placement.matrix)
+      inst.mesh.matrix.copy(matrix)
+      inst.mesh.matrixWorldNeedsUpdate = true
       inst.removeLiquid?.()
-      inst.removeLiquid = null
-      this.root.remove(inst.mesh)
-      inst.mesh = null
-      this.show(inst, inst.asset)
+      inst.removeLiquid = inst.asset.wmo.liquid ? this.addLiquid(inst.asset.wmo.liquid, matrix) : null
+      if (sameSet) {
+        // The furniture goes along where it is: it isn't taken out and placed again on every step of a drag.
+        const list = inst.asset.wmo.doodads
+        const local = new Matrix4()
+        this.doodads.together(() => {
+          for (const key of inst.doodads) {
+            const i = Number(key.slice(key.indexOf(':') + 1))
+            this.doodads.move(key, local.fromArray(list.matrices, i * 16).premultiply(matrix).elements)
+          }
+        })
+      } else {
+        for (const key of inst.doodads) this.doodads.remove(key)
+        inst.doodads = []
+        this.furnish(inst, inst.asset)
+      }
     }
     this.changed()
     return true
@@ -1296,12 +1431,37 @@ export class WmoLayer {
     return [...this.instances.values()].map((i) => ({ center: i.center, radius: i.radius }))
   }
 
+  /** The WMOs whose doodads are still being placed. */
+  private readonly filling = new Set<WmoInstance>()
+  /** Nothing was added or moved since the last update, which was for this camera place and view distance. */
+  private settled = false
+  private readonly updatedAt = new Vector3(Infinity, 0, 0)
+  private updatedReach = 0
+
+  /** Stretches how far WMOs are drawn (1: as usual). */
+  set detail(detail: number) {
+    if (detail !== this._detail) this.settled = false
+    this._detail = detail
+  }
+  private _detail = 1
+
+  /** WMOs still taking in their doodads. */
+  get busy(): number {
+    return this.filling.size
+  }
+
   update(viewDistance: number): void {
+    this.fill(FILL_BUDGET_MS)
+    if (this.settled && this.updatedReach === viewDistance && this.updatedAt.distanceToSquared(this.camera) < 1) return
+    this.settled = true
+    this.updatedAt.copy(this.camera)
+    this.updatedReach = viewDistance
     for (const inst of this.instances.values()) {
       const distance = this.temp.copy(inst.center).distanceTo(this.camera) - inst.radius
       if (inst.state === 'idle' && distance < viewDistance) this.load(inst)
       if (inst.mesh)
-        inst.mesh.visible = !this.hidden.has(inst.placement.uniqueId) && distance < wmoReach(inst.radius, viewDistance)
+        inst.mesh.visible =
+          !this.hidden.has(inst.placement.uniqueId) && distance < wmoReach(inst.radius, viewDistance, this._detail)
     }
   }
 
@@ -1310,6 +1470,34 @@ export class WmoLayer {
       inst.refs = 1
       this.remove(id)
     }
+  }
+
+  /** Places doodads that wait, for so many milliseconds: a city has thousands. */
+  private fill(budgetMs: number): void {
+    if (!this.filling.size) return
+    const deadline = performance.now() + budgetMs
+    for (const inst of this.filling) {
+      const list = inst.asset!.wmo.doodads
+      const placement = new Matrix4().fromArray(inst.placement.matrix)
+      const local = new Matrix4()
+      const id = inst.placement.uniqueId
+      const hidden = this.hidden.has(id) || !this.doodadsShown
+      while (inst.waiting.length) {
+        const i = inst.waiting.pop()!
+        const key = `w${id}:${i}`
+        this.doodads.add(
+          key,
+          list.paths[list.models[i]!]!,
+          local.fromArray(list.matrices, i * 16).premultiply(placement)
+        )
+        inst.doodads.push(key)
+        if (hidden) this.doodads.setHidden(key, true)
+        if (inst.waiting.length % 16 === 0 && performance.now() > deadline) break
+      }
+      if (inst.waiting.length) return this.changed()
+      this.filling.delete(inst)
+    }
+    this.changed()
   }
 
   private load(inst: WmoInstance): void {
@@ -1323,6 +1511,7 @@ export class WmoLayer {
       }
       inst.state = 'ready'
       inst.asset = asset
+      this.settled = false
       this.show(inst, asset)
       this.changed()
     })
@@ -1338,21 +1527,22 @@ export class WmoLayer {
     this.root.add(mesh)
     const placement = new Matrix4().fromArray(inst.placement.matrix)
     if (asset.wmo.liquid) inst.removeLiquid = this.addLiquid(asset.wmo.liquid, placement)
+    this.furnish(inst, asset)
+  }
+
+  /** Has the doodads of a WMO's sets placed (a few milliseconds' worth each frame, see fill). */
+  private furnish(inst: WmoInstance, asset: WmoAsset): void {
+    inst.waiting = []
     // Doodads of set 0 (always) and of the set the placement picks.
     const sets = new Set([0, inst.placement.doodadSet])
-    const local = new Matrix4()
     for (const s of sets) {
       const set = asset.wmo.doodadSets[s]
       if (!set) continue
       const list = asset.wmo.doodads
       for (let i = set.start; i < Math.min(set.start + set.count, list.models.length); i++) {
-        const path = list.paths[list.models[i]!]
-        if (!path) continue
-        const key = `w${inst.placement.uniqueId}:${i}`
-        this.doodads.add(key, path, local.fromArray(list.matrices, i * 16).premultiply(placement))
-        inst.doodads.push(key)
-        if (this.hidden.has(inst.placement.uniqueId) || !this.doodadsShown) this.doodads.setHidden(key, true)
+        if (list.paths[list.models[i]!]) inst.waiting.push(i)
       }
     }
+    if (inst.waiting.length) this.filling.add(inst)
   }
 }

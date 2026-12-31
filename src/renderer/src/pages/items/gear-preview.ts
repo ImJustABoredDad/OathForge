@@ -60,7 +60,7 @@ export function gearIcon(label: string, row: () => Row) {
       const template = row()
       content = await buildItemTooltip(template, await loadTooltipInfo({ template }))
     } catch (err) {
-      content = h('div', { class: 'wow-tooltip' }, errorMessage(err))
+      content = h('div', { class: 'game-tooltip' }, errorMessage(err))
     }
     if (request !== version || !el.isConnected) return
     tip = content

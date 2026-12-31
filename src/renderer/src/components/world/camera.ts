@@ -9,7 +9,7 @@ import { PerspectiveCamera, Vector3 } from 'three'
  *   Q / E        up / down (world up)
  *   ← → ↑ ↓      turn and look up/down (45°/s)
  *   Right mouse  hold and drag to look around (1/15° per pixel); L held looks without a button
- *   O / P        halve / double the speed; Shift+1–4: 15, 50, 200, 800 yards/s
+ *   Shift+wheel  faster / slower, a step of CAMERA_SPEEDS at a time
  *   Shift+R      turn around (180°)
  *   I            invert mouse look up/down
  *   Home         jump above the point under the cursor (50 yards up)
@@ -23,7 +23,24 @@ const SENSITIVITY = 15
 /** Noggit turns 0.75° per tick at 60 ticks/s with the arrow keys. */
 const ARROW_DEGREES_PER_SECOND = 45
 const PITCH_LIMIT = 80
-const SPEED_PRESETS: Record<string, number> = { Digit1: 15, Digit2: 50, Digit3: 200, Digit4: 800 }
+/** The camera speeds of the slider and Shift+wheel, yards per second. */
+export const CAMERA_SPEEDS = [5, 10, 15, 25, 35, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 2000]
+const SLOWEST = CAMERA_SPEEDS[0]!
+const FASTEST = CAMERA_SPEEDS.at(-1)!
+/** How far the wheel turns (pixels) before the speed goes a step on: touchpads send many small turns. */
+const WHEEL_STEP = 30
+
+/** The step of CAMERA_SPEEDS nearest to a speed (0 is the slowest). */
+export function speedLevel(speed: number): number {
+  const off = CAMERA_SPEEDS.map((s) => Math.abs(Math.log(s / speed)))
+  return off.indexOf(Math.min(...off))
+}
+
+/** The speed a step faster (1) or slower (-1), from any speed. */
+export function stepSpeed(speed: number, direction: 1 | -1): number {
+  const next = CAMERA_SPEEDS[speedLevel(speed) + direction]
+  return next ?? (direction > 0 ? FASTEST : SLOWEST)
+}
 
 export interface CameraState {
   position: Vector3
@@ -116,6 +133,8 @@ export class CameraControls {
   private mouseX = 0
   private mouseY = 0
   private space = false
+  /** Shift+wheel turned since the last step. */
+  private turned = 0
   private readonly listeners: [EventTarget, string, EventListener][] = []
 
   constructor(
@@ -130,6 +149,7 @@ export class CameraControls {
     this.on(canvas, 'pointerup', (e) => this.pointerUp(e as PointerEvent))
     this.on(canvas, 'pointercancel', () => (this.looking = false))
     this.on(canvas, 'pointermove', (e) => this.pointerMove(e as PointerEvent))
+    this.on(canvas, 'wheel', (e) => this.wheel(e as WheelEvent))
     this.on(canvas, 'contextmenu', (e) => e.preventDefault())
   }
 
@@ -186,18 +206,9 @@ export class CameraControls {
     }
     if (e.repeat) return
     const c = this.camera
-    if (e.shiftKey && SPEED_PRESETS[code]) {
-      c.speed = SPEED_PRESETS[code]!
-      this.events.changed()
-    } else if (e.shiftKey && code === 'KeyR') {
+    if (e.shiftKey && code === 'KeyR') {
       c.addYaw(180)
       this.events.moved()
-    } else if (code === 'KeyO' && !e.shiftKey && !e.altKey) {
-      c.speed *= 0.5
-      this.events.changed()
-    } else if (code === 'KeyP' && !e.shiftKey && !e.altKey) {
-      c.speed *= 2
-      this.events.changed()
     } else if (code === 'KeyI' && !e.shiftKey && !e.altKey) {
       c.mouseDirection *= -1
       this.events.changed()
@@ -219,6 +230,20 @@ export class CameraControls {
     if (e.code === 'Space') this.space = false
     if (e.code === 'KeyL') this.freelook = false
     this.keys.delete(e.code)
+  }
+
+  /** Shift+wheel: up is faster, down slower. */
+  private wheel(e: WheelEvent): void {
+    if (!e.shiftKey || e.ctrlKey || e.altKey) return
+    e.preventDefault()
+    // With Shift held, Chromium on Windows calls it a sideways turn.
+    const by = e.deltaY || e.deltaX
+    if (Math.sign(by) !== Math.sign(this.turned)) this.turned = 0
+    this.turned += by
+    if (Math.abs(this.turned) < WHEEL_STEP) return
+    this.turned = 0
+    this.camera.speed = stepSpeed(this.camera.speed, by < 0 ? 1 : -1)
+    this.events.changed()
   }
 
   private releaseAll(): void {

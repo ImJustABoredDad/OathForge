@@ -1,6 +1,5 @@
 import { DynamicDrawUsage, Group, InstancedMesh, Matrix4, Vector3 } from 'three'
-import { placementMatrix } from '@shared/placement'
-import { ZEROPOINT, type MapObject, type ModelRef, type WaypointPath } from '@shared/world'
+import type { MapObject, ModelRef, WaypointPath } from '@shared/world'
 import type { WaypointAction } from '@shared/world-edit'
 import { refKey, type DoodadLayer, type ModelAsset, type ModelAssets } from './models'
 import { matrixScale } from './math'
@@ -22,13 +21,15 @@ import { matrixScale } from './math'
  * was. A walker's place is a function of the clock, so it's the same whenever it's shown.
  */
 
-/** Moving creatures drawn at once, and how far from the camera they may be (yards): farther, they stand. */
+/** Moving creatures drawn at once (unless told otherwise: MoverLayer.limit), and how far from the camera they may be (yards): farther, they stand. */
 const MOVER_LIMIT = 60
 const MOVER_RANGE = 120
 /** Time per frame spent posing the models of moving creatures. */
 const ANIMATE_BUDGET_MS = 2
 /** How often the layer picks which creatures move (ms). */
 const RECONCILE_MS = 250
+/** Time per frame spent setting creatures moving that came near. */
+const ACTIVATE_BUDGET_MS = 2
 /** A creature that moved this far beyond the range goes back to the static layer. */
 const RELEASE_MARGIN = 40
 /** Random movement (RandomMovementGenerator): walks in a row, then a rest of 4–10 seconds. */
@@ -91,7 +92,12 @@ interface Emote {
 }
 
 /** The emotes a path's actions make its walker do. */
-function emotesOf(path: WaypointPath, leave: Float64Array, total: number, actions: Map<number, WaypointAction>): Emote[] {
+function emotesOf(
+  path: WaypointPath,
+  leave: Float64Array,
+  total: number,
+  actions: Map<number, WaypointAction>
+): Emote[] {
   const out: Emote[] = []
   for (let i = 0; i < leave.length; i++) {
     if (!path.actionChances[i]) continue
@@ -121,7 +127,8 @@ function timelineOf(
     // A leg is walked as the point it leads to says (the server moves to a point with its move_type).
     const next = (i + 1) % n
     runs[i] = path.moveTypes[next] === MOVE_TYPE_RUN ? 1 : 0
-    walk[i] = nodes[i]!.distanceTo(nodes[next]!) / Math.max(0.1, path.velocities?.[next] || (runs[i] ? runSpeed : walkSpeed))
+    walk[i] =
+      nodes[i]!.distanceTo(nodes[next]!) / Math.max(0.1, path.velocities?.[next] || (runs[i] ? runSpeed : walkSpeed))
   }
   const leave = new Float64Array(n)
   let t = 0
@@ -184,9 +191,14 @@ function facingOf(dx: number, dz: number): number {
   return Math.atan2(-dx, -dz)
 }
 
-/** The placement matrix of a creature at a render position, facing `heading` (radians, server). */
+/**
+ * The placement matrix of a creature at a render position, facing `heading` (radians, server): placementMatrix with only
+ * a turn about the up axis, written out because every moving creature needs it each frame.
+ */
 function matrixAt(pos: Vector3, heading: number, scale: number): number[] {
-  return placementMatrix([ZEROPOINT + pos.x, pos.y, ZEROPOINT + pos.z], [0, heading / RAD + 180, 0], scale)
+  const c = -Math.sin(heading) * scale
+  const s = Math.cos(heading) * scale
+  return [c, 0, -s, 0, -s, 0, -c, 0, 0, scale, 0, 0, pos.x, pos.y, pos.z, 1]
 }
 
 /** Creatures of one model playing one animation: one instanced mesh. */
@@ -278,12 +290,22 @@ function nextRandom(m: Mover): number {
 
 /** The animation a creature stands in: its emote state, else Stand. */
 const idle = (ref: ModelRef): number => ref.animation ?? ANIM_STAND
-const withAnimation = (ref: ModelRef, animation: number): ModelRef =>
-  animation === idle(ref) ? ref : { ...ref, animation }
+/** A model playing another animation: one reference per animation, so its key is made once. */
+function withAnimation(ref: ModelRef, animation: number): ModelRef {
+  if (animation === idle(ref)) return ref
+  let all = animated.get(ref)
+  if (!all) animated.set(ref, (all = new Map()))
+  let made = all.get(animation)
+  if (!made) all.set(animation, (made = { ...ref, animation }))
+  return made
+}
+const animated = new WeakMap<ModelRef, Map<number, ModelRef>>()
 
 export class MoverLayer {
   readonly root = new Group()
   private movables: MapObject[] = []
+  /** Where they were spawned (x, y, z each), side by side: a scan reads all of them. */
+  private spawnPoints = new Float32Array(0)
   private paths = new Map<number, WaypointPath>()
   /** The map's creatures by guid: a formation member walks its leader's path. */
   private spawns = new Map<number, MapObject>()
@@ -337,6 +359,8 @@ export class MoverLayer {
     this.scanFrom.set(Infinity, 0, 0)
     this.lastReconcile = -Infinity
     this.movables = list.filter((o) => o.model && this.moves(o))
+    this.spawnPoints = new Float32Array(this.movables.length * 3)
+    this.movables.forEach((o, i) => this.spawnPoints.set([o.matrix[12]!, o.matrix[13]!, o.matrix[14]!], i * 3))
     const movable = new Set(this.movables)
     for (const [key, m] of [...this.active]) {
       const path = this.pathOf(m.obj)
@@ -449,6 +473,18 @@ export class MoverLayer {
     this.lastReconcile = -Infinity
   }
 
+  /** How many move at once: the nearest ones. */
+  set limit(limit: number) {
+    if (limit === this._limit) return
+    // Fewer: they all stand, and the nearest set off again from where they are.
+    if (this.active.size > limit)
+      for (const key of [...this.active.keys()]) if (!this.pinned.has(key)) this.deactivate(key, true)
+    this._limit = limit
+    this.scanFrom.set(Infinity, 0, 0)
+    this.lastReconcile = -Infinity
+  }
+  private _limit = MOVER_LIMIT
+
   /** Takes a creature out of the layer (its tile unloaded). The static layer is left alone. */
   drop(key: string): void {
     this.deactivate(key, false)
@@ -471,13 +507,17 @@ export class MoverLayer {
       if (!mesh) continue
       const attribute = mesh.instanceMatrix
       const array = attribute.array as Float32Array
-      for (const m of group.movers) {
-        array.set(matrixAt(m.pos, m.heading, m.scale), m.index * 16)
-        this.carry(m, false)
-      }
+      for (const m of group.movers) array.set(matrixAt(m.pos, m.heading, m.scale), m.index * 16)
       mesh.count = group.movers.length
+      if (!group.movers.length) continue
+      attribute.clearUpdateRanges()
+      attribute.addUpdateRange(0, group.movers.length * 16)
       attribute.needsUpdate = true
     }
+    // Helms and shoulders are moved together: a model many carry is gone through once.
+    this.statics.together(() => {
+      for (const m of this.active.values()) if (m.state === 'live') this.carry(m, false)
+    })
     // Posing the models is the costly part: within a budget per frame, the rest wait their turn.
     const deadline = performance.now() + ANIMATE_BUDGET_MS
     for (const group of this.groups.values()) {
@@ -503,25 +543,38 @@ export class MoverLayer {
     this.lastCamera.copy(camera)
     if (this.scanFrom.distanceToSquared(camera) < 16 && this.active.size > 0) return
     this.scanFrom.copy(camera)
-    const range = Math.min(viewDistance, MOVER_RANGE)
+    // More of them at once: from as much more ground.
+    const range = Math.min(viewDistance, MOVER_RANGE * Math.max(1, Math.sqrt(this._limit / MOVER_LIMIT)))
     for (const [key, m] of this.active) {
       if (this.pinned.has(key)) continue
       if (m.pos.distanceTo(camera) > range + RELEASE_MARGIN) this.deactivate(key, true)
     }
     const candidates: { obj: MapObject; d: number }[] = []
-    for (const obj of this.movables) {
+    const at = this.spawnPoints
+    for (let i = 0; i < this.movables.length; i++) {
+      // The distance first: a map has thousands of these, and only a few are near.
+      const dx = at[i * 3]! - camera.x
+      const dy = at[i * 3 + 1]! - camera.y
+      const dz = at[i * 3 + 2]! - camera.z
+      const d = dx * dx + dy * dy + dz * dz
+      if (d >= range * range && !this.pinned.size) continue
+      const obj = this.movables[i]!
       const key = creatureKey(obj)
+      const pinned = this.pinned.has(key)
+      if (d >= range * range && !pinned) continue
       if (key === this.frozen || this.active.has(key) || this.failed.has(key) || !this.statics.has(key)) continue
-      if (this.pinned.has(key)) {
-        candidates.push({ obj, d: -1 })
-        continue
-      }
-      const d = Math.hypot(obj.matrix[12]! - camera.x, obj.matrix[13]! - camera.y, obj.matrix[14]! - camera.z)
-      if (d < range) candidates.push({ obj, d })
+      candidates.push({ obj, d: pinned ? -1 : d })
     }
     candidates.sort((a, b) => a.d - b.d)
+    const deadline = performance.now() + ACTIVATE_BUDGET_MS
     for (const { obj, d } of candidates) {
-      if (this.active.size >= MOVER_LIMIT && d >= 0) break
+      if (this.active.size >= this._limit && d >= 0) break
+      if (performance.now() > deadline) {
+        // The rest on the next frame.
+        this.scanFrom.set(Infinity, 0, 0)
+        this.lastReconcile = -Infinity
+        break
+      }
       this.activate(obj)
     }
   }
@@ -671,7 +724,8 @@ export class MoverLayer {
     let phase = 0
     if (path) {
       const id = `${path.id}|${walker.walkSpeed}|${walker.runSpeed}`
-      if (!this.timelines.has(id)) this.timelines.set(id, timelineOf(path, walker.walkSpeed, walker.runSpeed, this.actions))
+      if (!this.timelines.has(id))
+        this.timelines.set(id, timelineOf(path, walker.walkSpeed, walker.runSpeed, this.actions))
       timeline = this.timelines.get(id) ?? null
       if (timeline) {
         const at = path.pointIds.indexOf(walker.startPoint)

@@ -11,13 +11,21 @@ import type {
   WaypointAction
 } from '@shared/world-edit'
 import type { ModelService } from '../client/models'
+import { breather } from '../breather'
 import { Tooltips } from '../client/tooltips'
 import type { Reaction } from '@shared/model'
 import type { WorldDatabase } from '../database/pool'
 import { hasQuery, sql } from '../database/queries'
 import type { StatementName } from '../database/query-files'
 import type { DbcFile } from '../dbc/reader'
+import { noteProblem } from '../problems'
 import { gameEventStates } from './game-events'
+
+/** No rows for a query the map can do without. A table this server doesn't have is fine, anything else is logged. */
+function withoutTable(name: StatementName, err: unknown): [RowDataPacket[]] {
+  if ((err as { code?: string }).code !== 'ER_NO_SUCH_TABLE') console.warn(`The map goes on without ${name}:`, err)
+  return [[]]
+}
 
 /**
  * The creatures, game objects and waypoint paths of a map, from the world database. Positions
@@ -179,7 +187,7 @@ export class MapObjectRepository {
     const [objectRows] = await pool.query<RowDataPacket[]>(sql('map.gameobject_spawns'), [mapId])
 
     const optional = async (name: StatementName, values: unknown[] = []): Promise<RowDataPacket[]> =>
-      (await pool.query<RowDataPacket[]>(sql(name), values).catch(() => [[]] as [RowDataPacket[]]))[0]
+      (await pool.query<RowDataPacket[]>(sql(name), values).catch((err) => withoutTable(name, err)))[0]
 
     // What creatures hold (creature_equip_template sets by creature) and who follows whom.
     const [equipRows, formationRows, mountRows] = await Promise.all([
@@ -202,10 +210,23 @@ export class MapObjectRepository {
       if (member !== leader) formations.set(member, { leader, dist: Number(row.dist), angle: Number(row.angle) })
     }
 
+    // Hundreds of guards hold the same: the client's tables are asked once for each set.
+    const weapons = new Map<string, ReturnType<ModelService['weaponRefs']>>()
+    const weaponsOf = (set: RowDataPacket): ReturnType<ModelService['weaponRefs']> => {
+      const items = [set.ItemID1, set.ItemID2, set.ItemID3].map(Number)
+      const key = items.join()
+      let held = weapons.get(key)
+      if (!held) weapons.set(key, (held = this.models.weaponRefs(items)))
+      return held
+    }
+
     const creatures: MapObject[] = []
     const pathIds = new Set<number>()
     const walked = new Set<number>()
+    const rest = breather()
     for (const row of creatureRows) {
+      const pause = rest()
+      if (pause) await pause
       let model = this.creatureModel(displayOf(row))
       // The equipment set the spawn uses: its own id, a random one (-1), or none (0).
       const sets = equipSets.get(Number(row.id))
@@ -217,7 +238,7 @@ export class MapObjectRepository {
             ? sets[Number(row.guid) % sets.length]
             : sets.find((s) => Number(s.ID) === wanted)
       if (model && set) {
-        const held = this.models.weaponRefs([set.ItemID1, set.ItemID2, set.ItemID3].map(Number))
+        const held = weaponsOf(set)
         if (held.length)
           model = { ...model, ref: { ...model.ref, attachments: [...(model.ref.attachments ?? []), ...held] } }
       }
@@ -257,6 +278,8 @@ export class MapObjectRepository {
 
     const gameObjects: MapObject[] = []
     for (const row of objectRows) {
+      const pause = rest()
+      if (pause) await pause
       const display = this.objectModel(Number(row.displayId))
       // Game objects are turned (and maybe tilted) by their rotation quaternion; without one, by their orientation.
       const q = [row.rotation0, row.rotation1, row.rotation2, row.rotation3].map(Number) as [
@@ -307,19 +330,25 @@ export class MapObjectRepository {
         }
       >()
       for (const row of points) {
+        const pause = rest()
+        if (pause) await pause
         const id = Number(row.id)
         let list = byId.get(id)
-        if (!list) byId.set(id, (list = {
-            ids: [],
-            delays: [],
-            facings: [],
-            moveTypes: [],
-            actions: [],
-            chances: [],
-            velocities: [],
-            smooth: [],
-            values: []
-          }))
+        if (!list)
+          byId.set(
+            id,
+            (list = {
+              ids: [],
+              delays: [],
+              facings: [],
+              moveTypes: [],
+              actions: [],
+              chances: [],
+              velocities: [],
+              smooth: [],
+              values: []
+            })
+          )
         list.ids.push(Number(row.point))
         list.delays.push(Number(row.delay))
         list.facings.push(row.orientation === null ? NaN : Number(row.orientation))
@@ -451,9 +480,7 @@ export class MapObjectRepository {
             moveType: Number(p.move_type),
             action: Number(p.action ?? 0),
             actionChance: Number(p.action_chance ?? 100),
-            ...(p.velocity === undefined
-              ? {}
-              : { velocity: Number(p.velocity), smooth: !!Number(p.smoothTransition) })
+            ...(p.velocity === undefined ? {} : { velocity: Number(p.velocity), smooth: !!Number(p.smoothTransition) })
           }))
         }
       }
@@ -500,7 +527,7 @@ export class MapObjectRepository {
       const [addon] = await this.db
         .pool()
         .query<RowDataPacket[]>(sql('map.template_pose'), [entry])
-        .catch(() => [[]] as [RowDataPacket[]])
+        .catch((err) => withoutTable('map.template_pose', err))
       const model = this.posed(this.creatureModel(displayOf(row)), addon[0], this.emoteAnimations())
       return {
         kind,
@@ -569,7 +596,11 @@ export class MapObjectRepository {
     const conn = await this.db.pool().getConnection()
     try {
       const tables = await existingTables(conn)
-      const count = async (name: StatementName, params: unknown[], values?: Record<string, string>): Promise<number> => {
+      const count = async (
+        name: StatementName,
+        params: unknown[],
+        values?: Record<string, string>
+      ): Promise<number> => {
         const [rows] = await conn.query<RowDataPacket[]>(sql(name, values), params)
         return Number(rows[0]?.n) || 0
       }
@@ -776,7 +807,8 @@ export class MapObjectRepository {
         id = parent
       }
       return id
-    } catch {
+    } catch (err) {
+      noteProblem('AreaTable.dbc', err)
       return 0
     }
   }
@@ -809,7 +841,10 @@ export class MapObjectRepository {
    * A rider on its mount (a creature display): the mount is what stands and walks, the rider sits on its
    * attachment point 0 in the Mount animation. The model as it is when there is no mount or no model for it.
    */
-  private mounted(rider: { ref: ModelRef; scale: number } | null, displayId: number): { ref: ModelRef; scale: number } | null {
+  private mounted(
+    rider: { ref: ModelRef; scale: number } | null,
+    displayId: number
+  ): { ref: ModelRef; scale: number } | null {
     const mount = rider && this.creatureModel(displayId)
     if (!mount) return rider
     const seat = { point: 0, ref: { ...rider!.ref, animation: ANIM_MOUNT } }
@@ -840,20 +875,27 @@ function spawnMismatch(row: RowDataPacket | undefined, edit: SpawnEdit, map: num
   if (!row) return 'Spawn or template missing.'
   const expected = { id: edit.entry, map, phaseMask: edit.phaseMask, spawnMask: edit.spawnMask }
   for (const [field, value] of Object.entries(expected)) {
-    if (value !== undefined && Number(row[field]) !== value)
-      return `${field} expected ${value}, got ${row[field]}.`
+    if (value !== undefined && Number(row[field]) !== value) return `${field} expected ${value}, got ${row[field]}.`
   }
   // Older custom query sets may omit orientation. Compare angles across the 0/2pi boundary.
   if (edit.kind === 'creature' && edit.orientation !== undefined && 'orientation' in row) {
     const expectedYaw = normalizeAngle(edit.orientation)
     const delta = Number(row.orientation) - expectedYaw
-    if (row.orientation == null || !Number.isFinite(delta) || Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) > 1e-5)
+    if (
+      row.orientation == null ||
+      !Number.isFinite(delta) ||
+      Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) > 1e-5
+    )
       return `orientation expected ${expectedYaw}, got ${row.orientation}.`
   }
   for (const [i, value] of (edit.position ?? []).entries()) {
     const field = ['position_x', 'position_y', 'position_z'][i]!
     const stored = Number(row[field])
-    if (row[field] == null || !Number.isFinite(stored) || Math.abs(stored - value) > Math.max(0.001, Math.abs(value) * 1e-7))
+    if (
+      row[field] == null ||
+      !Number.isFinite(stored) ||
+      Math.abs(stored - value) > Math.max(0.001, Math.abs(value) * 1e-7)
+    )
       return `${field} expected ${value}, got ${row[field]}.`
   }
   return null

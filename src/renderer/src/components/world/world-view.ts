@@ -1,4 +1,8 @@
 import {
+  BatchedMesh,
+  DataTexture,
+  FloatType,
+  RGBAFormat,
   Euler,
   Box3,
   CanvasTexture,
@@ -43,8 +47,10 @@ import {
   type WmoPlacement,
   type WorldMapInfo
 } from '@shared/world'
-import type { Reaction } from '@shared/model'
+import type { M2Batch, Reaction } from '@shared/model'
+import { DEFAULT_GRAPHICS, DEFAULT_VIEW_DISTANCE, wholeGraphics, type GraphicsSettings } from '@shared/graphics'
 import { errorMessage, h } from '../../lib/dom'
+import { CALM_FRAME_MS, frameLoop, HIDDEN_FRAME_MS } from '../../lib/frame-loop'
 import { CameraControls, NoggitCamera } from './camera'
 import {
   applyFog,
@@ -56,13 +62,15 @@ import {
   LightField,
   type WorldUniforms
 } from './lighting'
-import { createModelMaterial, ModelTextures } from './materials'
+import { createModelMaterial, ModelTextures, type ModelMaterialOptions } from './materials'
 import { ModelTextureArrays } from './texture-arrays'
 import { GROUND_EFFECT_REACH, GroundEffectLayer } from './ground-effects'
 import { cellEffect } from './terrain-paint'
 import { DoodadLayer, ModelAssets, WmoLayer, type ModelAsset, type ViewCone } from './models'
 import { RequestQueue } from './queue'
-import { TerrainMesh, TerrainTextures, terrainHeight } from './terrain'
+import { worldData } from './world-data'
+import { createTerrainMaterial, TerrainMesh, TerrainTextures, terrainHeight } from './terrain'
+import { createParticleMaterial } from '../model-view/particles'
 import { createLiquidMeshes, LiquidMaterials, Sky } from './water'
 import { buildLiquidMesh } from '@shared/liquid'
 import { renderObjects } from '@shared/placement'
@@ -71,7 +79,7 @@ import { creatureKey, MoverLayer, type MoverProgress } from './movers'
 import { ServerGround } from './server-ground'
 import { NavmeshLayer } from './navmesh'
 
-/** Creatures are drawn out to this far (yards) at most: beyond it they are too small to make out. */
+/** Creatures are drawn out to this far (yards) at most, unless the graphics settings say otherwise. */
 const CREATURE_REACH = 300
 /** How far ground effects are drawn while edit mode's tool for them is picked (more than in the game: it works from above). */
 const TOOL_EFFECT_REACH = 140
@@ -87,6 +95,8 @@ export const OTHER_EFFECT_TINT: [number, number, number, number] = [110, 150, 20
  */
 const CREATURE_NEAR = 70
 const OBJECT_NEAR = 150
+/** Objects placed further than this from the line under the cursor can't be under it: no model is that wide (yards). */
+const PICK_BESIDE = 120
 /** How close (screen pixels) a click must be to an object to select it, at the least. */
 const PICK_RADIUS = 12
 /** Names are shown over the nearest creatures and objects within this range (yards), this many at most. */
@@ -114,10 +124,14 @@ const LOOK_DOWN_PITCH = 40
 const LOOK_DOWN_CLEARANCE = 40
 /** Time per frame spent posing animated models and running emitters (per layer). */
 const ANIMATE_BUDGET_MS = 3
+/** The shortest a frame takes (ms): more a second than this no screen shows. */
+const FASTEST_FRAME_MS = 1000 / 240
+/** Time per frame spent placing the models, creatures and objects of tiles that came in. */
+const FILL_BUDGET_MS = 2
 /** The sky model is drawn this far from the camera (inside the far plane). */
 const SKY_DOME_RADIUS = 1000
-/** WoW models are Z-up; the view is Y-up: (x, y, z) → (x, z, −y), as in placements. */
-const WOW_TO_VIEW = new Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1)
+/** The client’s models are Z-up; the view is Y-up: (x, y, z) → (x, z, −y), as in placements. */
+const CLIENT_TO_VIEW = new Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1)
 /** How close (screen pixels) the cursor must be to a waypoint to pick it. */
 const POINT_PICK_RADIUS = 10
 /** Waypoint lines and dots are drawn this far above their points (they are drawn over everything anyway). */
@@ -173,6 +187,8 @@ export interface ViewTool {
 
 export interface WorldViewOptions {
   viewDistance: number
+  /** How much is drawn, and how finely (the Graphics window). */
+  graphics: GraphicsSettings
   showCreatures: boolean
   showObjects: boolean
   showNames: boolean
@@ -240,6 +256,9 @@ interface TileState {
   layers: number[]
   /** Creatures and game objects placed with the tile. */
   objects: MapObject[]
+  /** How many of its models (data.doodads) and of `objects` were placed so far: they go in over a few frames. */
+  doodadsIn: number
+  objectsIn: number
   /** Terrain edited in edit mode and not yet saved: the tile stays loaded, or the edit would be lost. */
   pinned?: boolean
 }
@@ -444,8 +463,10 @@ export class WorldView {
   private readonly sky = new Sky(this.uniforms.uFogColor)
   private readonly terrainGroup = new Group()
   private readonly waterGroup = new Group()
-  private readonly tileQueue = new RequestQueue(3)
-  private readonly assetQueue = new RequestQueue(6)
+  private readonly tileQueue = new RequestQueue(6)
+  private readonly assetQueue = new RequestQueue(10)
+  /** The ground's textures: behind the models of the tiles nearby, a far tile would stay a hole for seconds. */
+  private readonly groundQueue = new RequestQueue(4)
   private readonly terrainTextures: TerrainTextures
   private readonly liquid = new LiquidMaterials(this.uniforms, this.assetQueue)
   private readonly modelTextures = new ModelTextures(this.assetQueue)
@@ -491,6 +512,9 @@ export class WorldView {
   private lastLabelPick = 0
   private pointer: { x: number; y: number } | null = null
   private pointerDirty = false
+  /** The view's size in CSS pixels (asking the page for it each frame makes it lay itself out). */
+  private width = 0
+  private height = 0
 
   private map: WorldMapInfo | null = null
   /** The server's maps, vmaps and mmaps for the open map (heights, collision, navigation) when they're found. */
@@ -509,7 +533,8 @@ export class WorldView {
   /** The Waypoints layer (every path), when it's on. */
   private allPaths: Group | null = null
   private options: WorldViewOptions = {
-    viewDistance: 2000,
+    viewDistance: DEFAULT_VIEW_DISTANCE,
+    graphics: DEFAULT_GRAPHICS,
     showCreatures: true,
     showObjects: true,
     showNames: true,
@@ -564,7 +589,7 @@ export class WorldView {
     // Colours are used as the client uses them: no sRGB conversion anywhere.
     this.renderer.outputColorSpace = LinearSRGBColorSpace
     this.renderer.setClearColor(this.uniforms.uFogColor.value)
-    this.terrainTextures = new TerrainTextures(this.renderer, this.assetQueue)
+    this.terrainTextures = new TerrainTextures(this.renderer, this.groundQueue)
     this.modelArrays = new ModelTextureArrays(this.renderer, this.assetQueue)
     this.assets = new ModelAssets(this.assetQueue, this.modelTextures, this.modelArrays, this.uniforms)
     this.doodads = new DoodadLayer(this.assets, this.view, () => this.invalidate())
@@ -674,6 +699,7 @@ export class WorldView {
       },
       pick: (x, y) => this.pick(x, y)
     })
+    this.applyGraphics()
     // A click (no drag) selects what's under the cursor; left drags do nothing (right drags look around)
     // unless the tool takes them. A double click also flies to it.
     let down: { x: number; y: number; button: number; tool: boolean } | null = null
@@ -727,7 +753,7 @@ export class WorldView {
     this.resize = new ResizeObserver(() => this.fitSize())
     this.resize.observe(this.el)
     this.warmUp()
-    this.renderer.setAnimationLoop((now) => this.frame(now))
+    this.stopFrames = frameLoop((now) => this.frame(now))
   }
 
   /**
@@ -736,32 +762,56 @@ export class WorldView {
    * needs it stalls a frame.
    */
   private warmUp(): void {
+    // Shader errors are only worth waiting for the driver while developing.
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV
     const scene = new Scene()
     const geometry = new BufferGeometry()
     geometry.setAttribute('position', new BufferAttribute(new Float32Array(9), 3))
     geometry.setAttribute('normal', new BufferAttribute(new Float32Array(9), 3))
     geometry.setAttribute('uv', new BufferAttribute(new Float32Array(6), 2))
     geometry.setAttribute('wmoPaint', new BufferAttribute(new Uint8Array(12), 4, true))
-    const materials: ShaderMaterial[] = []
+    const bones = new DataTexture(new Float32Array(16), 4, 1, RGBAFormat, FloatType)
+    const materials = this.warm
+    const drawn = (batch: M2Batch, options: ModelMaterialOptions, make: (m: ShaderMaterial) => Mesh): void => {
+      const material = createModelMaterial(batch, null, this.uniforms, options)
+      materials.push(material)
+      scene.add(make(material))
+    }
     for (const flags of [0, 0x4]) {
       for (const blend of [0, 2]) {
         const batch = { submesh: 0, texture: -1, blend, flags, opacity: 1, priority: 0, envMap: false }
-        for (const vertexColor of [false, true]) {
-          const material = createModelMaterial(batch, null, this.uniforms, { vertexColor })
-          materials.push(material)
-          scene.add(new Mesh(geometry, material), new InstancedMesh(geometry, material, 1))
-        }
+        drawn(batch, { vertexColor: true }, (m) => new Mesh(geometry, m))
+        drawn(batch, {}, (m) => {
+          const mesh = new BatchedMesh(1, 3, 3, m)
+          mesh.addGeometry(geometry) // the shader depends on which attributes there are
+          return mesh
+        })
+        for (const billboard of [false, true])
+          for (const skinned of [null, bones])
+            drawn(batch, { billboard, bones: skinned }, (m) => new InstancedMesh(geometry, m, 1))
       }
     }
     scene.add(new Mesh(geometry, this.liquid.forType(0)))
+    const terrain = createTerrainMaterial(this.uniforms)
+    materials.push(terrain)
+    scene.add(new Mesh(geometry, terrain))
+    const corners = new BufferGeometry()
+    for (const blend of [0, 2]) {
+      const material = createParticleMaterial(blend, null, {})
+      materials.push(material)
+      scene.add(new Mesh(corners, material))
+    }
     void this.renderer
       .compileAsync(scene, this.view)
-      .catch(() => {})
+      .catch(() => {}) // a shader that doesn't compile shows when something is drawn with it
       .finally(() => {
+        // The materials stay until the view goes: three.js lets go of a program with its last material.
+        for (const o of scene.children) if (o instanceof InstancedMesh || o instanceof BatchedMesh) o.dispose()
         geometry.dispose()
-        for (const m of materials) m.dispose()
+        bones.dispose()
       })
   }
+  private readonly warm: ShaderMaterial[] = []
 
   setOptions(options: Partial<WorldViewOptions>): void {
     const spawnsChanged =
@@ -772,7 +822,9 @@ export class WorldView {
       (options.timeOfDay !== undefined && options.timeOfDay !== this.options.timeOfDay) ||
       (options.lighting !== undefined && options.lighting !== this.options.lighting) ||
       (options.shadows !== undefined && options.shadows !== this.options.shadows)
-    this.options = { ...this.options, ...options }
+    const graphics = options.graphics && wholeGraphics(options.graphics)
+    this.options = { ...this.options, ...options, graphics: graphics ?? this.options.graphics }
+    if (graphics) this.applyGraphics()
     if (lightChanged) this.setTimeOfDay()
     if (spawnsChanged) this.refreshSpawned()
     this.creatures.root.visible = this.options.showCreatures
@@ -802,6 +854,21 @@ export class WorldView {
   }
 
   /** Opens a map; `start` is a saved camera [x, y, z, yaw, pitch], or null to start in the middle of it. */
+  private applyGraphics(): void {
+    const g = this.options.graphics
+    const ratio = (window.devicePixelRatio * g.resolution) / 100
+    if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio)
+    this.terrainTextures.setFilter(g.textureFilter)
+    // Models are seen from all sides: half of what the ground has does.
+    this.modelArrays.setFilter(Math.max(1, g.textureFilter / 2))
+    this.doodads.detail = this.gameObjects.detail = this.wmos.detail = g.modelDistance / 100
+    this.creatures.detail = g.creatureDistance / CREATURE_REACH
+    for (const layer of [this.doodads, this.creatures, this.gameObjects]) layer.effects = g.effects / 100
+    this.movers.limit = g.walkers
+    this.groundEffects.density = g.grassDensity / 100
+    this.detailFrom.x = Infinity
+  }
+
   openMap(info: WorldMapInfo, start: number[] | null): void {
     this.closeMap()
     this.map = info
@@ -885,7 +952,7 @@ export class WorldView {
     this.navmesh.dispose()
     this.gizmo.dispose()
     window.clearTimeout(this.settleTimer)
-    this.renderer.setAnimationLoop(null)
+    this.stopFrames()
     this.resize.disconnect()
     this.controls.dispose()
     this.closeMap()
@@ -895,8 +962,10 @@ export class WorldView {
     this.terrainTextures.dispose()
     this.liquid.dispose()
     this.sky.dispose()
+    for (const m of this.warm) m.dispose()
     this.renderer.dispose()
-    this.renderer.forceContextLoss()
+    // Takes a tenth of a second: once the page that opens instead has drawn.
+    window.setTimeout(() => this.renderer.forceContextLoss(), 300)
   }
 
   // ── Map ──────────────────────────────────────────────────────────
@@ -1029,6 +1098,15 @@ export class WorldView {
   }
 
   /**
+   * The objects of the tiles within so many yards of the camera, and the ones on no tile. Not all of them need be on
+   * screen (see placed), nor within the distance: a map has tens of thousands, so callers test that first.
+   */
+  private *placedNear(yards: number): Iterable<MapObject> {
+    for (const tile of this.tiles.values()) if (this.tileDistance(tile.x, tile.y) <= yards) yield* tile.objects
+    yield* this.looseObjects
+  }
+
+  /**
    * The creature or game object under the cursor: of the ones whose outline (bounding sphere,
    * on screen) holds the cursor, the one it's most inside, nearer ones first when that's close.
    */
@@ -1038,23 +1116,38 @@ export class WorldView {
     this.camera.apply(this.view)
     const p = new Vector3()
     const focal = rect.height / 2 / Math.tan((FOV * Math.PI) / 360)
-    const reach = Math.min(this.options.viewDistance, CREATURE_REACH * 2)
+    const { creatureDistance, modelDistance } = this.options.graphics
+    const reach = Math.min(this.options.viewDistance, creatureDistance * 2)
     let best: MapObject | null = null
     let bestScore = Infinity
     const cam = this.camera.position
     const far = (reach + 60) ** 2
-    for (const o of this.placed.values()) {
-      // Cheap test first: far from the camera (moving creatures stay near their spawn).
-      const dx = o.matrix[12]! - cam.x
-      const dz = o.matrix[14]! - cam.z
-      if (dx * dx + dz * dz > far) continue
-      if (!this.shown(o) || (this.pickFilter && !this.pickFilter(o))) continue
+    const ray = p.set(((clientX - rect.left) / rect.width) * 2 - 1, 1 - ((clientY - rect.top) / rect.height) * 2, 0.5)
+    ray.unproject(this.view).sub(cam).normalize()
+    const [rx, ry, rz] = [ray.x, ray.y, ray.z]
+    const candidates = new Set<MapObject>()
+    for (const o of this.placedNear(reach + 60)) {
+      // Cheap tests first: far from the camera, or from the line under the cursor.
+      const m = o.matrix
+      const dx = m[12]! - cam.x
+      const dz = m[14]! - cam.z
+      const flat = dx * dx + dz * dz
+      if (flat > far) continue
+      const dy = m[13]! - cam.y
+      const along = dx * rx + dy * ry + dz * rz
+      if (flat + dy * dy - along * along < PICK_BESIDE * PICK_BESIDE) candidates.add(o)
+    }
+    // The ones walking may be far from where they were spawned.
+    for (const [o] of this.movers.live()) candidates.add(o)
+    for (const o of candidates) {
+      if (this.placed.get(objectKey(o)) !== o || !this.shown(o) || (this.pickFilter && !this.pickFilter(o))) continue
       const b = this.boundsOf(o)
       const d = p.set(b.x, b.y, b.z).distanceTo(this.camera.position)
       if (d > reach || d < 0.5) continue
       // Only what's drawn (see the layers' reach).
-      const near = o.kind === 'creature' ? CREATURE_NEAR : OBJECT_NEAR
-      if (!o.wmo && d - b.r > near + b.r * 30) continue
+      const [near, detail] =
+        o.kind === 'creature' ? [CREATURE_NEAR, creatureDistance / CREATURE_REACH] : [OBJECT_NEAR, modelDistance / 100]
+      if (!o.wmo && d - b.r > (near + b.r * 30) * detail) continue
       p.project(this.view)
       if (p.z < -1 || p.z > 1) continue
       const x = rect.left + ((p.x + 1) / 2) * rect.width
@@ -1280,7 +1373,8 @@ export class WorldView {
       o.matrix = matrix
       this.bucket(o)
     }
-    this.refreshMovers()
+    // Once the drag rests: it goes through every creature of the map.
+    this.moversDue = performance.now() + 200
     this.updateRings()
     this.lastLabelPick = 0
     this.invalidate()
@@ -1445,6 +1539,7 @@ export class WorldView {
     const map = this.map
     if (!map) return
     const index = tileIndexAt(o.matrix[12]!, o.matrix[14]!)
+    this.finishFill(index)
     if (index >= 0 && map.tiles[index]) {
       let list = this.objectBuckets.get(index)
       if (!list) this.objectBuckets.set(index, (list = []))
@@ -1466,6 +1561,7 @@ export class WorldView {
     const map = this.map
     if (!map) return
     const index = tileIndexAt(o.matrix[12]!, o.matrix[14]!)
+    this.finishFill(index)
     if (index >= 0 && map.tiles[index]) {
       let list = this.objectBuckets.get(index)
       if (!list) this.objectBuckets.set(index, (list = []))
@@ -1485,6 +1581,7 @@ export class WorldView {
   /** Takes an object out of its tile's list (it stays drawn). */
   private unfile(o: MapObject): void {
     const index = tileIndexAt(o.matrix[12]!, o.matrix[14]!)
+    this.finishFill(index)
     const list = (index >= 0 && this.objectBuckets.get(index)) || this.looseObjects
     const i = list.indexOf(o)
     if (i >= 0) list.splice(i, 1)
@@ -1549,7 +1646,11 @@ export class WorldView {
     this.invalidate()
   }
 
+  /** When refreshMovers has to run (0: not). */
+  private moversDue = 0
+
   private refreshMovers(): void {
+    this.moversDue = 0
     this.movers.setCreatures(
       this.allObjects.filter((o) => o.kind === 'creature' && this.spawned(o)),
       this.pathsById
@@ -1619,7 +1720,6 @@ export class WorldView {
 
   /** Names over the nearest creatures and objects, and numbers along the selected path. */
   private updateLabels(now: number): void {
-    const rect = this.canvas.getBoundingClientRect()
     const labels: Label[] = []
     const p = new Vector3()
     if (this.options.showNames) {
@@ -1630,14 +1730,14 @@ export class WorldView {
         const reach = LABEL_RANGE * LABEL_RANGE
         // Creatures only: many game objects are invisible helpers with technical names. Standing
         // ones by their spawn point (cheap, no lookups), then the ones walking, where they are.
-        for (const o of this.placed.values()) {
+        for (const o of this.placedNear(LABEL_RANGE)) {
           if (o.kind !== 'creature' || !o.name) continue
           const m = o.matrix
           const dx = m[12]! - cam.x
           const dy = m[13]! - cam.y
           const dz = m[14]! - cam.z
           const d2 = dx * dx + dy * dy + dz * dz
-          if (d2 < reach && this.shown(o)) found.set(o, Math.sqrt(d2))
+          if (d2 < reach && this.placed.get(objectKey(o)) === o && this.shown(o)) found.set(o, Math.sqrt(d2))
         }
         for (const [o, at] of this.movers.live()) {
           if (!o.name || !this.shown(o)) continue
@@ -1689,7 +1789,7 @@ export class WorldView {
         labels.push(label)
       }
     }
-    this.labels.update(labels, this.view, rect.width, rect.height)
+    this.labels.update(labels, this.view, this.width, this.height)
   }
 
   private nameLabel(o: MapObject, kind: string): Label {
@@ -1716,7 +1816,7 @@ export class WorldView {
   private loadObjects(info: WorldMapInfo, propagate = false): Promise<void> {
     const request = ++this.objectRequest
     this.objectsLoading = true
-    return window.api.world
+    return worldData
       .objects(info.id)
       .then((data) => {
         if (this.map !== info || request !== this.objectRequest) return
@@ -1764,12 +1864,11 @@ export class WorldView {
     this.invalidate()
   }
 
-  /** Places a tile's creatures and objects (once it's on screen). */
+  /** Has a tile's creatures and objects (once it's on screen), and its models that wait, placed over the next frames. */
   private placeTileObjects(tile: TileState): void {
-    const list = this.objectBuckets.get(tile.y * 64 + tile.x)
-    if (!list) return
-    tile.objects = list
-    for (const o of list) this.placeObject(o)
+    tile.objects = this.objectBuckets.get(tile.y * 64 + tile.x) ?? []
+    tile.objectsIn = 0
+    this.filling.add(tile)
   }
 
   /** A creature or game object as its model (no model: nothing to draw, the path still shows). */
@@ -1851,6 +1950,11 @@ export class WorldView {
     return Math.hypot(dx, dz)
   }
 
+  /** Files asked for that haven't come in yet. */
+  private requests(): number {
+    return [this.tileQueue, this.groundQueue, this.assetQueue].reduce((n, q) => n + q.pending + q.busy, 0)
+  }
+
   private loadTile(x: number, y: number): void {
     const map = this.map!
     const tile: TileState = {
@@ -1863,12 +1967,14 @@ export class WorldView {
       water: [],
       textures: [],
       layers: [],
-      objects: []
+      objects: [],
+      doodadsIn: 0,
+      objectsIn: 0
     }
     this.tiles.set(y * 64 + x, tile)
     const priority = (): number => this.tileDistance(x, y)
     void this.tileQueue
-      .run(priority, () => window.api.world.tile(map.id, x, y))
+      .run(priority, () => worldData.tile(map.id, x, y))
       .then(async (data) => {
         if (tile.cancelled) return
         if (!data) {
@@ -1916,18 +2022,68 @@ export class WorldView {
       tile.water = createLiquidMeshes(data.liquid, at, (type) => this.liquid.forType(type))
       for (const m of tile.water) this.waterGroup.add(m)
     }
-    const list = data.doodads
-    for (let i = 0; i < list.models.length; i++) {
-      this.doodads.add(`d${list.ids[i]}`, list.paths[list.models[i]!]!, list.matrices.subarray(i * 16, i * 16 + 16))
-    }
     for (const w of data.wmos) this.wmos.add(w)
     this.placeTileObjects(tile)
+    this.detailFrom.x = Infinity
     if (this.snapToGround) this.trySnap()
     this.invalidate()
   }
 
+  /** Tiles on screen whose models are still being placed. */
+  private readonly filling = new Set<TileState>()
+
+  /** Places the models, creatures and objects of the tiles that came in, a few milliseconds' worth each frame. */
+  private fillTiles(): void {
+    if (!this.filling.size) return
+    const deadline = performance.now() + FILL_BUDGET_MS
+    for (const tile of this.filling) {
+      if (!this.fill(tile, deadline)) break
+    }
+    this.invalidate()
+  }
+
+  /** Places what waits of a tile, until `deadline`; false when there is more. */
+  private fill(tile: TileState, deadline = Infinity): boolean {
+    const list = tile.data!.doodads
+    let n = 0
+    while (tile.doodadsIn < list.ids.length) {
+      if (++n % 16 === 0 && performance.now() > deadline) return false
+      const i = tile.doodadsIn++
+      this.doodads.add(`d${list.ids[i]}`, list.paths[list.models[i]!]!, list.matrices.subarray(i * 16, i * 16 + 16))
+    }
+    while (tile.objectsIn < tile.objects.length) {
+      if (++n % 16 === 0 && performance.now() > deadline) return false
+      const o = tile.objects[tile.objectsIn++]!
+      if (this.placed.get(objectKey(o)) !== o) this.placeObject(o)
+    }
+    this.filling.delete(tile)
+    return true
+  }
+
+  /** Places what waits of a tile now: its lists are about to change. */
+  private finishFill(index: number): void {
+    const tile = this.tiles.get(index)
+    if (tile && this.filling.has(tile)) this.fill(tile)
+  }
+
+  private readonly detailFrom = new Vector3(Infinity, 0, 0)
+
+  /** Draws far tiles with fewer triangles (looked at again every few yards the camera moves). */
+  private updateDetail(): void {
+    const at = this.camera.position
+    if (this.detailFrom.distanceToSquared(at) < 20 * 20) return
+    this.detailFrom.copy(at)
+    const sharp = this.options.graphics.terrainDetail / 100
+    for (const tile of this.tiles.values()) {
+      if (!tile.terrain) continue
+      const above = Math.max(0, at.y - tile.terrain.tile.maxHeight)
+      if (tile.terrain.setDistance(Math.hypot(this.tileDistance(tile.x, tile.y), above) / sharp)) this.invalidate()
+    }
+  }
+
   private unloadTile(tile: TileState): void {
     tile.cancelled = true
+    this.filling.delete(tile)
     if (tile.terrain) {
       this._terrainVersion++
       this.groundEffects.refresh()
@@ -1942,7 +2098,8 @@ export class WorldView {
     for (const o of tile.objects) this.unplaceObject(o)
     tile.objects = []
     if (tile.terrain && tile.data) {
-      for (const id of tile.data.doodads.ids) this.doodads.remove(`d${id}`)
+      // Only the ones it placed: others may be there for the tile next to it.
+      for (let i = 0; i < tile.doodadsIn; i++) this.doodads.remove(`d${tile.data.doodads.ids[i]}`)
       for (const w of tile.data.wmos) this.wmos.remove(w.uniqueId)
     } else if (tile.state === 'ready' && tile.data) {
       // Loaded but never put on screen: only its texture layers are held.
@@ -2190,6 +2347,7 @@ export class WorldView {
 
   /** Asks for a new frame (something drawn changed). */
   redraw(): void {
+    this.movedAt = performance.now()
     this.invalidate()
   }
 
@@ -2234,6 +2392,7 @@ export class WorldView {
     const tile = this.tiles.get(y * 64 + x)
     const data = tile?.data
     if (!data || !tile.terrain) return
+    this.finishFill(y * 64 + x)
     const next = renderObjects(data.objects)
     const before = new Map<number, number>()
     data.doodads.ids.forEach((id, i) => before.set(id, i))
@@ -2252,8 +2411,7 @@ export class WorldView {
         return
       }
       if (data.doodads.paths[data.doodads.models[was]!]!.toLowerCase() !== path.toLowerCase()) {
-        this.doodads.remove(key)
-        this.doodads.add(key, path, matrix)
+        this.doodads.replace(key, path, matrix)
         return
       }
       const old = data.doodads.matrices.subarray(was * 16, was * 16 + 16)
@@ -2272,6 +2430,7 @@ export class WorldView {
     }
     for (const id of oldWmos.keys()) if (!newIds.has(id)) this.wmos.remove(id)
     data.doodads = next.doodads
+    tile.doodadsIn = next.doodads.ids.length
     data.wmos = next.wmos
     this.invalidate()
   }
@@ -2572,8 +2731,9 @@ export class WorldView {
         this.camera.position.y = ground + 120
         this.cameraMoved()
       }
-      const busy = this.tileQueue.pending + this.tileQueue.busy + this.assetQueue.pending + this.assetQueue.busy
-      quiet = busy === 0 && !this.builds.length ? quiet + 1 : 0
+      const busy = this.requests()
+      const placing = this.builds.length + this.filling.size + this.wmos.busy
+      quiet = busy + placing === 0 ? quiet + 1 : 0
     }
     const tile = this.tiles.get(index)
     if (!tile?.terrain || options.cancelled?.()) return null
@@ -2710,7 +2870,7 @@ export class WorldView {
   private readonly effectSpot = new Vector3()
 
   private applyGroundEffects(): void {
-    this.groundEffects.reach = this.toolEffects ? TOOL_EFFECT_REACH : GROUND_EFFECT_REACH
+    this.groundEffects.reach = this.toolEffects ? TOOL_EFFECT_REACH : this.options.graphics.grassDistance
     this.groundEffects.setShown((this.options.showGroundEffects || this.toolEffects) && this.options.showTerrain)
     this.invalidate()
   }
@@ -2798,13 +2958,20 @@ export class WorldView {
   }
 
   private cameraMoved(): void {
+    this.movedAt = performance.now()
     this.invalidate()
     window.clearTimeout(this.settleTimer)
     this.settleTimer = window.setTimeout(() => this.onSettled?.(), 1200)
   }
 
-  private frame(now: number): void {
-    if (this.disposed || !this.el.isConnected || !this.el.clientWidth) return
+  private readonly stopFrames: () => void
+  /** When the camera last moved, or an editing tool last changed something. */
+  private movedAt = -Infinity
+
+  /** One frame; returns how long to rest before the next (see frameLoop). */
+  private frame(now: number): number {
+    if (this.disposed || !this.el.isConnected || !this.el.clientWidth) return HIDDEN_FRAME_MS
+    const begun = performance.now()
     const dt = this.lastFrame ? (now - this.lastFrame) / 1000 : 0
     this.lastFrame = now
     this.controls.update(dt)
@@ -2812,20 +2979,27 @@ export class WorldView {
     this.camera.apply(this.view)
     this.stream(now)
     this.buildNext()
+    this.fillTiles()
+    this.updateDetail()
     this.view.getWorldDirection(this.cone.look)
     const tanV = Math.tan(((this.view.fov / 2) * Math.PI) / 180)
     this.cone.halfAngle = Math.atan(Math.hypot(tanV, tanV * this.view.aspect))
     // The minimap tool looks straight down at a whole tile: every model around the camera, not only those ahead.
     const modelReach = this.minimapRun ? Math.max(this.options.viewDistance, 800) : this.options.viewDistance
     this.doodads.update(this.camera.position, modelReach, this.minimapRun ? undefined : this.cone)
-    this.creatures.update(this.camera.position, Math.min(this.options.viewDistance, CREATURE_REACH), this.cone)
-    this.gameObjects.update(this.camera.position, this.options.viewDistance, this.cone)
+    this.creatures.update(
+      this.camera.position,
+      Math.min(this.options.viewDistance, this.options.graphics.creatureDistance),
+      this.cone,
+      1
+    )
+    this.gameObjects.update(this.camera.position, this.options.viewDistance, this.cone, 1)
     this.wmos.update(modelReach)
     const around = this.effectCentre()
     this.groundEffects.update(around)
     // Small as they are, all that grow are drawn.
     this.clutter.near = this.groundEffects.reach + around.distanceTo(this.camera.position)
-    this.clutter.update(this.camera.position, this.clutter.near, this.cone)
+    this.clutter.update(this.camera.position, this.clutter.near, this.cone, 1)
     this.updateLighting()
     this.navmesh.update(this.camera.position, this.options.showNavmesh)
     // Every layer animates (each within its own budget); a moving one redraws the view.
@@ -2835,6 +3009,7 @@ export class WorldView {
       this.gameObjects.animate(now, dt, ANIMATE_BUDGET_MS)
     ]
     let moving = moved.some(Boolean)
+    if (this.moversDue && performance.now() > this.moversDue) this.refreshMovers()
     if (this.movers.update(now, this.camera.position, this.options.viewDistance)) moving = true
     this.followSelected()
     if (this.pointerDirty) {
@@ -2869,7 +3044,18 @@ export class WorldView {
       this.fpsSince = now
     }
     this.emitStatus(false, now)
+    // As fast as it goes while the camera moves, a tool works or the map comes in; otherwise only the animations move.
+    const lively = begun - this.movedAt < 250 || this.builds.length > 0 || this.filling.size > 0
+    const { frameLimit } = this.options.graphics
+    const spent = performance.now()
+    if (!frameLimit) return Math.max(0, (lively ? FASTEST_FRAME_MS : CALM_FRAME_MS) - (spent - begun))
+    // Counted from when the last frame was due, not from when it came: each comes a little late.
+    const limit = 1000 / frameLimit
+    this.frameDue = Math.max(this.frameDue + (lively ? limit : Math.max(limit, CALM_FRAME_MS)), spent)
+    return this.frameDue - spent
   }
+  /** With a frame limit: when the next frame should come. */
+  private frameDue = 0
 
   /** Following: moves the camera by as much as the selected creature moved since the last frame. */
   private followSelected(): void {
@@ -2893,7 +3079,7 @@ export class WorldView {
     const dome = this.skyDome!
     const p = this.camera.position
     this.skyMatrix.makeTranslation(p.x, p.y, p.z).multiply(new Matrix4().makeScale(dome.scale, dome.scale, dome.scale))
-    dome.mesh.matrix.copy(this.skyMatrix).multiply(WOW_TO_VIEW)
+    dome.mesh.matrix.copy(this.skyMatrix).multiply(CLIENT_TO_VIEW)
     dome.mesh.matrixWorldNeedsUpdate = true
   }
 
@@ -2920,7 +3106,7 @@ export class WorldView {
       areaId,
       tilesLoaded: loaded,
       tilesWanted: this.tiles.size,
-      loading: this.tileQueue.pending + this.tileQueue.busy + this.assetQueue.pending + this.assetQueue.busy,
+      loading: this.requests(),
       models: doodads.models,
       drawn: doodads.drawn,
       animated: doodads.animated,
@@ -2939,6 +3125,8 @@ export class WorldView {
     const w = this.el.clientWidth
     const hgt = this.el.clientHeight
     if (!w || !hgt) return
+    this.width = w
+    this.height = hgt
     this.renderer.setSize(w, hgt, false)
     this.view.aspect = w / hgt
     this.view.updateProjectionMatrix()

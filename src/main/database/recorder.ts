@@ -266,7 +266,10 @@ class Recorder {
       column = pool
         .query<mysql.RowDataPacket[]>(sql('recorder.auto_increment_column'), [table])
         .then(([rows]) => String(rows[0]?.COLUMN_NAME ?? ''))
-        .catch(() => '')
+        .catch((err) => {
+          console.warn(`Could not find the key column of ${key} for the recorded SQL:`, err)
+          return ''
+        })
       this.autoColumns.set(key, column)
     }
     statement.ready = column.then((name) => {

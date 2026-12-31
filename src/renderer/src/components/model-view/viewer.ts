@@ -45,6 +45,7 @@ import type {
   TextureRef
 } from '@shared/model'
 import { h } from '../../lib/dom'
+import { CALM_FRAME_MS, frameLoop, HIDDEN_FRAME_MS } from '../../lib/frame-loop'
 import { makeAdditive } from './blending'
 import { addSecondLayer } from './layers'
 import { ParticleSystem } from './particles'
@@ -105,18 +106,18 @@ interface Instance {
   animatedBatches: AnimatedBatch[]
 }
 
-/** WoW models are Z-up and face +X; the view is Y-up and looks down -Z: (x, y, z) → (y, z, x). */
-const WOW_TO_VIEW = new Matrix4().set(0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1)
+/** The client’s models are Z-up and face +X; the view is Y-up and looks down -Z: (x, y, z) → (y, z, x). */
+const CLIENT_TO_VIEW = new Matrix4().set(0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1)
 /** Turns a standalone item 90° to the right around the vertical axis (the side facing the camera moves right). */
 const TURN_RIGHT = new Matrix4().set(0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1)
 
 /** A three.js view of a ModelScene: orbit with the mouse, plays an animation. */
 export class ModelViewer {
   readonly el: HTMLElement
-  private readonly renderer: WebGLRenderer
-  private readonly scene = new Scene()
-  private readonly camera = new PerspectiveCamera(35, 1, 0.01, 1000)
-  private readonly controls: OrbitControls
+  protected readonly renderer: WebGLRenderer
+  protected readonly scene = new Scene()
+  protected readonly camera = new PerspectiveCamera(35, 1, 0.01, 1000)
+  protected readonly controls: OrbitControls
   private readonly root = new Group()
   private instances: Instance[] = []
   private textures: DataTexture[] = []
@@ -139,6 +140,8 @@ export class ModelViewer {
     this.el = h('div', { class: 'model-view' }, canvas)
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true })
     this.renderer.setPixelRatio(window.devicePixelRatio)
+    // Shader errors are only worth waiting for the driver while developing.
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV
     this.renderer.setClearColor(new Color(0x000000), 0)
     this.controls = new OrbitControls(this.camera, canvas)
     this.controls.enableDamping = true
@@ -146,7 +149,7 @@ export class ModelViewer {
     this.controls.autoRotateSpeed = 1.5
 
     this.root.matrixAutoUpdate = false
-    this.root.matrix.copy(WOW_TO_VIEW)
+    this.root.matrix.copy(CLIENT_TO_VIEW)
     this.scene.add(this.root)
     this.scene.add(new AmbientLight(0xffffff, 1.4))
     const key = new DirectionalLight(0xffffff, 1.6)
@@ -157,7 +160,7 @@ export class ModelViewer {
 
     this.resize = new ResizeObserver(() => this.fitSize())
     this.resize.observe(this.el)
-    this.renderer.setAnimationLoop((now) => this.frame(now))
+    this.stopFrames = frameLoop((now) => this.frame(now))
   }
 
   /** Camera distance when a model is framed: 1 fills the view, higher starts further out. */
@@ -188,7 +191,7 @@ export class ModelViewer {
     scene.models.forEach((model, i) => this.addModel(model, textures[i]!))
     this.animationStart = this.shownAt = performance.now()
     this.pose(0, 0)
-    this.root.matrix.copy(scene.upright ? TURN_RIGHT.clone().multiply(this.uprightMatrix()) : WOW_TO_VIEW)
+    this.root.matrix.copy(scene.upright ? TURN_RIGHT.clone().multiply(this.uprightMatrix()) : CLIENT_TO_VIEW)
     this.root.matrixWorldNeedsUpdate = true
     this.scene.background = null
     if (!keepCamera) this.frameCamera()
@@ -220,12 +223,30 @@ export class ModelViewer {
     this.materials = []
   }
 
-  /** Draws the shown scene once and returns it as an image (thumbnails). */
+  /** Draws the shown scene once and returns it as an image. */
   snapshot(): string {
     this.fitSize()
     this.controls.update()
     this.renderer.render(this.scene, this.camera)
     return this.renderer.domElement.toDataURL('image/webp', 0.85)
+  }
+
+  /** The same for the lists' many pictures: the shaders and the image file are made in the background. */
+  async thumbnail(): Promise<string> {
+    this.fitSize()
+    this.controls.update()
+    await this.renderer.compileAsync(this.scene, this.camera)
+    this.renderer.render(this.scene, this.camera)
+    const picture = await new Promise<Blob | null>((resolve) =>
+      this.renderer.domElement.toBlob(resolve, 'image/webp', 0.85)
+    )
+    if (!picture) throw new Error('The picture could not be made.')
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result as string)
+      reader.onerror = () => reject(reader.error)
+      reader.readAsDataURL(picture)
+    })
   }
 
   /** Puts the camera inside the model (a sky dome) looking at the horizon and up, over a plain night blue. */
@@ -246,7 +267,7 @@ export class ModelViewer {
 
   dispose(): void {
     this.version++
-    this.renderer.setAnimationLoop(null)
+    this.stopFrames()
     this.resize.disconnect()
     this.clear()
     this.controls.dispose()
@@ -425,8 +446,12 @@ export class ModelViewer {
 
   // ── Frames ───────────────────────────────────────────────────────
 
-  private frame(now: number): void {
-    if (!this.el.isConnected || !this.el.clientWidth) return
+  private readonly stopFrames: () => void
+
+  /** One frame; returns how long to rest before the next (see frameLoop). */
+  private frame(now: number): number {
+    if (!this.el.isConnected || !this.el.clientWidth) return HIDDEN_FRAME_MS
+    const begun = performance.now()
     const dt = this.lastFrame ? Math.min(0.1, (now - this.lastFrame) / 1000) : 0
     this.lastFrame = now
     // Billboards turn with the camera, so their models are posed every frame too.
@@ -436,7 +461,12 @@ export class ModelViewer {
     this.animateEffects(now, dt)
     this.controls.update()
     this.renderer.render(this.scene, this.camera)
+    this.drawn()
+    return Math.max(0, CALM_FRAME_MS - (performance.now() - begun))
   }
+
+  /** After every frame: for a view that lays something over the model. */
+  protected drawn(): void {}
 
   /** Particles, and batches whose color, transparency or texture coordinates animate. */
   private animateEffects(now: number, dt: number): void {
@@ -607,14 +637,14 @@ export class ModelViewer {
       }
     }
     const size = [0, 1, 2].map((k) => max[k]! - min[k]!)
-    if (!(size[0]! > size[2]! && size[0]! > size[1]!)) return WOW_TO_VIEW
+    if (!(size[0]! > size[2]! && size[0]! > size[1]!)) return CLIENT_TO_VIEW
     // Weapon heads (blade, axe head, staff top) always point along +X from the grip, even when
     // the shaft below the grip is longer (staves, polearms). (x, y, z) → (y, x, -z) puts +X up.
     return new Matrix4().set(0, 1, 0, 0, 1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1)
   }
 
-  private frameCamera(): void {
-    this.camera.fov = 35
+  /** The box around what is drawn (particles not included), in view space. */
+  protected drawnBox(): Box3 {
     // Only the vertices that are drawn: character models also hold hidden capes, robes…
     const box = new Box3()
     const point = new Vector3()
@@ -629,6 +659,13 @@ export class ModelViewer {
         }
       }
     }
+    return box
+  }
+
+  protected frameCamera(): void {
+    this.camera.fov = 35
+    const box = this.drawnBox()
+    const point = new Vector3()
     // Particle effects: where each emitter is and how far its particles go (most stay well inside).
     for (const inst of this.instances) {
       if (!inst.particles) continue

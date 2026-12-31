@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DbcCheckResult } from '@shared/ipc'
+import { craftedItem } from '@shared/spell/tables'
 import { DbcFile } from './reader'
 import { engineVersion } from '../engine'
 
@@ -149,12 +150,35 @@ export class ClientData {
   spells(): NamedMap {
     return this.cached('spells', () => {
       const icons = this.spellIconPaths()
-      return this.read('Spell.dbc', (dbc, r) => ({
-        label: dbc.localized(r, 136),
-        detail: dbc.localized(r, 153) || undefined,
-        icon: icons.get(dbc.uint(r, 133))
-      }))
+      const items = this.itemIconPaths()
+      return this.read('Spell.dbc', (dbc, r) => {
+        const icon = dbc.uint(r, 133)
+        const made = items.get(craftedItem(dbc.uint(r, 4), dbc.uint(r, 71), dbc.uint(r, 107)))
+        return {
+          label: dbc.localized(r, 136),
+          detail: dbc.localized(r, 153) || undefined,
+          icon: made ?? icons.get(icon)
+        }
+      })
     })
+  }
+
+  /** Item id → its icon's texture path (no extension), from Item.dbc; empty when the files aren't there. */
+  private itemIconPaths(): Map<number, string> {
+    const paths = new Map<number, string>()
+    try {
+      const icons = new Map<number, string>()
+      const displays = this.open('ItemDisplayInfo.dbc')
+      for (let r = 0; r < displays.records; r++) icons.set(displays.uint(r, 0), displays.string(r, 5))
+      const items = this.open('Item.dbc')
+      for (let r = 0; r < items.records; r++) {
+        const icon = icons.get(items.uint(r, 5))
+        if (icon) paths.set(items.uint(r, 0), `Interface\\Icons\\${icon}`)
+      }
+    } catch {
+      // Without them the crafting spells keep the icon Spell.dbc gives them.
+    }
+    return paths
   }
 
   /** SpellIcon id → texture path; empty when SpellIcon.dbc isn't there. */

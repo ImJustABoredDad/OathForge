@@ -16,11 +16,11 @@ import type {
 } from '@shared/model'
 
 /**
- * Reads WotLK M2 models (version 264) and their .skin files: geometry, textures, render
+ * Reads 3.x M2 models (version 264) and their .skin files: geometry, textures, render
  * batches, bones with their animation tracks, attachment points, particle emitters and the
  * animated colors, transparency and texture coordinates. Ribbons, lights and cameras are not read.
  *
- * Also reads the Burning Crusade's (260–263), which some custom patches still carry: the views
+ * Also reads 2.x's (260–263), which some custom patches still carry: the views
  * are inside the model (no .skin), every track has one timeline for all sequences, and some
  * records and header fields differ. Their particle emitters are left out.
  *
@@ -65,7 +65,7 @@ const SEQUENCE_IN_MODEL = 0x20
 const SEQUENCE_ALIAS = 0x40
 
 /** Where the header's arrays are and how big the records that differ are, by format. */
-const WOTLK = {
+const LAYOUT_3X = {
   bones: 44,
   vertices: 60,
   colors: 72,
@@ -87,8 +87,8 @@ const WOTLK = {
   attachmentSize: 40,
   trackSize: TRACK_SIZE
 }
-/** Burning Crusade: two more header arrays (playable animations, flipbooks) and the views in place. */
-const TBC: typeof WOTLK = {
+/** 2.x: two more header arrays (playable animations, flipbooks) and the views in place. */
+const LAYOUT_2X: typeof LAYOUT_3X = {
   bones: 52,
   vertices: 68,
   colors: 84,
@@ -136,16 +136,16 @@ export class M2File {
   readonly model: M2Model
   private readonly sequenceFlags: number[] = []
   private readonly aliases: number[] = []
-  /** A Burning Crusade model (see the top of the file). */
+  /** A 2.x model (see the top of the file). */
   private readonly old: boolean
-  private readonly layout: typeof WOTLK
+  private readonly layout: typeof LAYOUT_3X
   private readonly emitterSize: number
   /** Old models: each sequence's part of the shared timeline. */
   private readonly spans: [number, number][] = []
 
   constructor(
     private data: Buffer,
-    /** The .skin file; not needed (null) by a Burning Crusade model. */
+    /** The .skin file; not needed (null) by a 2.x model. */
     skin: Buffer | null,
     readonly path: string,
     animationNames: Map<number, string>,
@@ -159,9 +159,9 @@ export class M2File {
     if (version < 260 || version > 274)
       throw new Error(`${path}: M2 version ${version} is not supported (3.3.5 uses 264).`)
     this.old = version < 264
-    // Cataclysm added 16 bytes to every particle emitter.
+    // 4.x added 16 bytes to every particle emitter.
     this.emitterSize = version >= 272 ? EMITTER_SIZE + 16 : EMITTER_SIZE
-    const layout = (this.layout = this.old ? TBC : WOTLK)
+    const layout = (this.layout = this.old ? LAYOUT_2X : LAYOUT_3X)
 
     const vertices = arr(data, layout.vertices)
     const n = vertices.count
@@ -480,7 +480,7 @@ export class M2File {
   }
 
   /**
-   * Where a track's keys for a sequence are (-1: a global track's), or null when it has none. WotLK
+   * Where a track's keys for a sequence are (-1: a global track's), or null when it has none. 3.x
    * has a list per sequence; older models one list, of which the sequence's time span is the part.
    */
   private keys(at: number, sequence: number, buffer: Buffer | null, stride: number): Keys | null {

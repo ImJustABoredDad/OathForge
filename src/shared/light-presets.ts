@@ -1,5 +1,5 @@
 /**
- * The Lights tool's presets: Blizzard's own zone lighting, whose sun, sky, fog and water colours were tuned together
+ * The Lights tool's presets: the client's own zone lighting, whose sun, sky, fog and water colours were tuned together
  * over the whole day. Each is a Light.dbc record, read from the client's files when the tool opens; one the client
  * hasn't got is left out.
  */

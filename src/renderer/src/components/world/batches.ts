@@ -1,4 +1,4 @@
-import { BatchedMesh, Group, Matrix4, type BufferGeometry, type DataArrayTexture } from 'three'
+import { BatchedMesh, Group, Matrix4, type BufferGeometry, type DataArrayTexture, type ShaderMaterial } from 'three'
 import type { M2Batch } from '@shared/model'
 import type { WorldUniforms } from './lighting'
 import { applyLook } from './animate'
@@ -25,25 +25,36 @@ export interface BatchPart {
 
 interface Batch {
   mesh: BatchedMesh
-  /** Vertices of geometries deleted since the last compaction. */
-  wasted: number
+  key: string
+  /** Geometries in it, and the vertices and indices of the ones deleted since the last compaction. */
+  geometries: number
+  wastedVertices: number
+  wastedIndices: number
 }
 
-/** First sizes of a BatchedMesh (it doubles when full). */
+/** Where a part's geometry is. */
+interface Place {
+  batch: Batch
+  id: number
+}
+
+/** First number of copies in a BatchedMesh (it doubles when full: only their matrices are sent to the GPU again). */
 const START_INSTANCES = 1024
-const START_VERTICES = 1 << 16
-
-/** A BatchedMesh's capacity (three keeps it in fields of its own). */
-function sizes(mesh: BatchedMesh): { vertices: number; indices: number } {
-  const m = mesh as unknown as { _maxVertexCount: number; _maxIndexCount: number }
-  return { vertices: m._maxVertexCount, indices: m._maxIndexCount }
-}
+/**
+ * Room for vertices in the first BatchedMesh of a material and in the ones after it, unless one model needs more. When
+ * it's full another is made: a larger one would have to be sent to the GPU as a whole, which stalled for frames when a
+ * city came in.
+ */
+const FIRST_VERTICES = 1 << 13
+const VERTICES = 1 << 15
 
 export class StaticBatches {
   readonly root = new Group()
-  private readonly batches = new Map<string, Batch>()
-  /** Per part list (an asset's parts), its geometry in each batch, and how many copies use them. */
-  private readonly geometries = new Map<BatchPart[], { ids: number[]; refs: number }>()
+  /** The meshes for each material key. */
+  private readonly batches = new Map<string, Batch[]>()
+  private readonly materials = new Map<string, ShaderMaterial>()
+  /** Per part list (an asset's parts), where the geometry of each is, and how many copies use them. */
+  private readonly geometries = new Map<BatchPart[], { places: Place[]; refs: number }>()
   private readonly temp = new Matrix4()
 
   constructor(private readonly uniforms: WorldUniforms) {
@@ -55,15 +66,14 @@ export class StaticBatches {
   add(parts: BatchPart[], matrix: ArrayLike<number>): number[] {
     let geometries = this.geometries.get(parts)
     if (!geometries) {
-      geometries = { ids: parts.map((p) => this.addGeometry(p)), refs: 0 }
+      geometries = { places: parts.map((p) => this.addGeometry(p)), refs: 0 }
       this.geometries.set(parts, geometries)
     }
     geometries.refs++
     this.temp.fromArray(matrix)
-    return parts.map((part, i) => {
-      const { mesh } = this.batch(part)
+    return geometries.places.map(({ batch: { mesh }, id: geometry }) => {
       if (mesh.instanceCount >= mesh.maxInstanceCount) mesh.setInstanceCount(mesh.maxInstanceCount * 2)
-      const id = mesh.addInstance(geometries.ids[i]!)
+      const id = mesh.addInstance(geometry)
       mesh.setMatrixAt(id, this.temp)
       mesh.setVisibleAt(id, false)
       return id
@@ -71,78 +81,91 @@ export class StaticBatches {
   }
 
   show(parts: BatchPart[], ids: number[], visible: boolean): void {
-    parts.forEach((part, i) => this.batches.get(part.key)!.mesh.setVisibleAt(ids[i]!, visible))
+    this.geometries.get(parts)!.places.forEach((p, i) => p.batch.mesh.setVisibleAt(ids[i]!, visible))
   }
 
   move(parts: BatchPart[], ids: number[], matrix: ArrayLike<number>): void {
     this.temp.fromArray(matrix)
-    parts.forEach((part, i) => this.batches.get(part.key)!.mesh.setMatrixAt(ids[i]!, this.temp))
+    this.geometries.get(parts)!.places.forEach((p, i) => p.batch.mesh.setMatrixAt(ids[i]!, this.temp))
   }
 
   /** Takes a copy out; the model's geometry goes with its last copy. */
   remove(parts: BatchPart[], ids: number[]): void {
-    parts.forEach((part, i) => this.batches.get(part.key)!.mesh.deleteInstance(ids[i]!))
     const geometries = this.geometries.get(parts)
-    if (!geometries || --geometries.refs > 0) return
+    if (!geometries) return
+    geometries.places.forEach((p, i) => p.batch.mesh.deleteInstance(ids[i]!))
+    if (--geometries.refs > 0) return
     this.geometries.delete(parts)
     parts.forEach((part, i) => {
-      const batch = this.batches.get(part.key)!
-      batch.mesh.deleteGeometry(geometries.ids[i]!)
-      batch.wasted += part.geometry.attributes.position!.count
-      // Compact once half of it is gone.
-      if (batch.wasted > batch.mesh.unusedVertexCount + START_VERTICES && batch.wasted * 2 > this.used(batch)) {
-        batch.mesh.optimize()
-        batch.wasted = 0
-      }
+      const { batch, id } = geometries.places[i]!
+      batch.mesh.deleteGeometry(id)
+      batch.wastedVertices += part.geometry.attributes.position!.count
+      batch.wastedIndices += part.geometry.index!.count
+      if (--batch.geometries > 0) return
+      // Empty: it goes, unless it's the only one for its material.
+      const all = this.batches.get(batch.key)!
+      if (all.length > 1) {
+        all.splice(all.indexOf(batch), 1)
+        this.root.remove(batch.mesh)
+        batch.mesh.dispose()
+      } else this.compact(batch)
     })
   }
 
   dispose(): void {
-    for (const b of this.batches.values()) {
-      b.mesh.dispose()
-      ;(b.mesh.material as { dispose(): void }).dispose()
-    }
+    for (const all of this.batches.values()) for (const b of all) b.mesh.dispose()
+    for (const m of this.materials.values()) m.dispose()
     this.batches.clear()
+    this.materials.clear()
     this.geometries.clear()
     this.root.clear()
   }
 
-  private used(batch: Batch): number {
-    return sizes(batch.mesh).vertices - batch.mesh.unusedVertexCount
+  /** Closes the gaps the deleted geometries left. */
+  private compact(batch: Batch): void {
+    batch.mesh.optimize()
+    batch.wastedVertices = batch.wastedIndices = 0
   }
 
-  private batch(part: BatchPart): Batch {
-    let batch = this.batches.get(part.key)
-    if (!batch) {
-      const material = createModelMaterial(part.batch, part.page, this.uniforms)
-      applyLook(material, part.look)
-      const mesh = new BatchedMesh(START_INSTANCES, START_VERTICES, START_VERTICES * 2, material)
-      // The layer picks what's drawn; sorting and per-copy culling would walk every copy each frame.
-      mesh.perObjectFrustumCulled = false
-      mesh.sortObjects = false
-      mesh.frustumCulled = false
-      mesh.matrixAutoUpdate = false
-      batch = { mesh, wasted: 0 }
-      this.batches.set(part.key, batch)
-      this.root.add(mesh)
+  /** A batch for a part with room for its geometry. */
+  private batchFor(part: BatchPart, vertices: number, indices: number): Batch {
+    let all = this.batches.get(part.key)
+    if (!all) this.batches.set(part.key, (all = []))
+    for (const b of all) if (b.mesh.unusedVertexCount >= vertices && b.mesh.unusedIndexCount >= indices) return b
+    // One that is half gaps has room once they are closed.
+    for (const b of all) {
+      if (b.wastedVertices * 2 < FIRST_VERTICES) continue
+      if (b.mesh.unusedVertexCount + b.wastedVertices < vertices) continue
+      if (b.mesh.unusedIndexCount + b.wastedIndices < indices) continue
+      this.compact(b)
+      return b
     }
+    let material = this.materials.get(part.key)
+    if (!material) {
+      material = createModelMaterial(part.batch, part.page, this.uniforms)
+      applyLook(material, part.look)
+      this.materials.set(part.key, material)
+    }
+    const room = Math.max(all.length ? VERTICES : FIRST_VERTICES, vertices)
+    const mesh = new BatchedMesh(START_INSTANCES, room, Math.max(room * 2, indices), material)
+    // The layer picks what's drawn; sorting and per-copy culling would walk every copy each frame.
+    mesh.perObjectFrustumCulled = false
+    mesh.sortObjects = false
+    mesh.frustumCulled = false
+    mesh.matrixAutoUpdate = false
+    // three sorts the freed ids each time it gives one out: thousands of them for every copy placed while flying.
+    // Which one it gives doesn't matter.
+    const free = (mesh as unknown as { _availableInstanceIds: number[] })._availableInstanceIds
+    free.sort = () => free
+    const batch: Batch = { mesh, key: part.key, geometries: 0, wastedVertices: 0, wastedIndices: 0 }
+    all.push(batch)
+    this.root.add(mesh)
     return batch
   }
 
-  private addGeometry(part: BatchPart): number {
-    const { mesh } = this.batch(part)
-    const vertices = part.geometry.attributes.position!.count
-    const indices = part.geometry.index!.count
-    if (mesh.unusedVertexCount < vertices || mesh.unusedIndexCount < indices) {
-      const max = sizes(mesh)
-      const usedVertices = max.vertices - mesh.unusedVertexCount
-      const usedIndices = max.indices - mesh.unusedIndexCount
-      let v = max.vertices
-      let i = max.indices
-      while (v - usedVertices < vertices) v *= 2
-      while (i - usedIndices < indices) i *= 2
-      mesh.setGeometrySize(v, i)
-    }
-    return mesh.addGeometry(part.geometry)
+  private addGeometry(part: BatchPart): Place {
+    const batch = this.batchFor(part, part.geometry.attributes.position!.count, part.geometry.index!.count)
+    batch.geometries++
+    return { batch, id: batch.mesh.addGeometry(part.geometry) }
   }
 }

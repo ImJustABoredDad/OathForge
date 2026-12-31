@@ -160,9 +160,15 @@ export const RECORD_APIS = {
 
 export type RecordApiName = keyof typeof RECORD_APIS
 
+/** The record editors with a list(). */
+export type ListApiName = {
+  [K in RecordApiName]: 'list' extends (typeof RECORD_APIS)[K]['methods'][number] ? K : never
+}[RecordApiName]
+
 export const recordChannel = (prefix: string, method: string): string => `${prefix}:${method}`
 
 export const IpcChannel = {
+  listText: 'list:text',
   settingsGet: 'settings:get',
   settingsUpdate: 'settings:update',
   mysqlTest: 'mysql:test',
@@ -200,6 +206,8 @@ export const IpcChannel = {
   worldMaps: 'world:maps',
   worldMap: 'world:map',
   worldTile: 'world:tile',
+  /** The 3D view's own port to the world's files (shared/world-data.ts). */
+  worldDataPort: 'world:data-port',
   worldModel: 'world:model',
   worldWmo: 'world:wmo',
   worldTexture: 'world:texture',
@@ -262,6 +270,9 @@ export const IpcChannel = {
   pluginLibrary: 'plugin:library',
   pluginInstall: 'plugin:install',
   pluginOffers: 'plugin:offers',
+  pluginTakeLinked: 'plugin:take-linked',
+  /** Main → main window: the website's Install button was pressed (ask plugins.linked() for which). */
+  pluginLinked: 'plugin:linked',
   pluginCoreQueryProblem: 'plugin:core-query-problem',
   pluginUpdate: 'plugin:update',
   pluginUninstall: 'plugin:uninstall',
@@ -318,6 +329,11 @@ export interface ClientCheckResult {
 
 /** What the preload script exposes to the renderer as `window.api`. */
 export interface Api {
+  /**
+   * What <name>.list(kind) gives, as JSON. The app reads its long lists this way: tens of thousands of rows passed as
+   * objects are copied one by one on the window's thread, which stops it for up to a fifth of a second.
+   */
+  listText(name: ListApiName | 'displays', kind?: string): Promise<string>
   settings: {
     get(): Promise<Settings>
     /** Replaces one section, writes settings.json and returns the saved settings. */
@@ -333,8 +349,8 @@ export interface Api {
   client: {
     check(path: string): Promise<ClientCheckResult>
     /**
-     * Starts Wow.exe from the saved client folder, or the program set in its place; first, when set,
-     * closes the WoW already running from it and deletes its Cache folder. Error message, or null.
+     * Starts the client from its saved folder, or the program set in its place; first, when set,
+     * closes the client already running from it and deletes its Cache folder. Error message, or null.
      */
     launch(): Promise<string | null>
     /** A creature display with its look and the given equipment (item entries: main hand, off hand, ranged). */
@@ -384,7 +400,7 @@ export interface Api {
     groundEffects(): Promise<GroundEffect[]>
     /** The client's sky models: LightSkybox.dbc's (records with the same model and flags once) and those in Environments\\Stars it doesn't list. */
     skyModels(): Promise<SkyModel[]>
-    /** The Lights tool's presets: Blizzard's own zone lights (shared/light-presets.ts) as the client ships them; ones it hasn't got are left out. */
+    /** The Lights tool's presets: the client's own zone lights (shared/light-presets.ts); ones it hasn't got are left out. */
     lightPresets(): Promise<LightPreset[]>
     /** uniqueIds for new placed models or WMOs of an opened map: above every one in its ADTs and every one handed out before (0: only reads the map's, so later calls are quick). */
     newUniqueIds(mapId: number, count: number): Promise<number[]>
@@ -412,8 +428,12 @@ export interface Api {
     objects(mapId: number): Promise<MapObjects>
     /** One creature or game object with its waypoints, for the info panel (reads only). */
     objectDetails(kind: 'creature' | 'gameobject', guid: number): Promise<ObjectDetails | null>
-    /** The zones and areas on an opened map's terrain, with a spot in each (reads every ADT once; cached). */
-    areas(mapId: number): Promise<MapAreas>
+    /**
+     * The zones and areas on an opened map's terrain, with a spot in each (reads every ADT once and keeps what it
+     * found until the client's files change). `background`: give way to everything else the map reads; asking again
+     * without it speeds a read in progress up.
+     */
+    areas(mapId: number, background?: boolean): Promise<MapAreas>
     /** A creature or game object template's name and model, to spawn it (reads only). */
     spawnTemplate(kind: 'creature' | 'gameobject', entry: number): Promise<SpawnTemplate | null>
     /** A page of templates for the entity tray, by entry (reads only). */
@@ -734,6 +754,10 @@ export interface Api {
     refusal(id: string): Promise<string | null>
     /** The subscription plugins that are on but no longer may be. */
     lapsed(): Promise<PluginRefusal[]>
+    /** The plugin the website's Install button asked for, or null. Told once. */
+    linked(): Promise<string | null>
+    /** Calls back when that button was pressed while the app runs. */
+    onLinked(callback: () => void): () => void
     /** Opens the developer tools of the window that asks. */
     devTools(): Promise<void>
     /** Calls back when a file in a plugin's folder changes (with the plugin's id). */

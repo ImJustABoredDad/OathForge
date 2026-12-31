@@ -42,6 +42,7 @@ import {
   withWdlBlocks,
   wmoBounds
 } from './new-map'
+import { noteProblem } from '../problems'
 import { patchTerrain } from './adt-write'
 import type {
   LiquidFrames,
@@ -61,7 +62,10 @@ import { ClientFilesUnavailable } from '../client/client-files'
 import type { ClientFilesLike } from '../engine'
 import type { ModelService } from '../client/models'
 import { readWdt, withWdtFlags, WDT_BIG_ALPHA, WDT_VERTEX_COLORS, WDT_WMO_ONLY } from './wdt'
+import { breather } from '../breather'
+import type { AreaIds, Haste } from './area-ids'
 import type { WorldWorkers } from './workers'
+import type { WorldJob } from './loader'
 
 /** Where the client keeps the models of the ground effects. */
 const DETAIL_FOLDER = 'World\\NoDXT\\Detail\\'
@@ -104,11 +108,22 @@ const FALLBACK_LIGHT: LightParamsData = {
 
 /** Writes each file whole to a temporary name and moves it into place: a failed write leaves the old file as it was. */
 function writeAll(files: { path: string; data: Buffer }[]): void {
+  for (const file of files) writeWhole(file)
+}
+
+function writeWhole(file: { path: string; data: Buffer }): void {
+  mkdirSync(dirname(file.path), { recursive: true })
+  const temporary = `${file.path}.saving`
+  writeFileSync(temporary, file.data)
+  renameSync(temporary, file.path)
+}
+
+/** writeAll for what can be hundreds of files: the rest of the app gets its turn in between. */
+async function writeMany(files: { path: string; data: Buffer }[]): Promise<void> {
+  const rest = breather()
   for (const file of files) {
-    mkdirSync(dirname(file.path), { recursive: true })
-    const temporary = `${file.path}.saving`
-    writeFileSync(temporary, file.data)
-    renameSync(temporary, file.path)
+    await rest()
+    writeWhole(file)
   }
 }
 
@@ -129,7 +144,7 @@ const SKY_SLOTS = [0, 2]
 
 export class WorldService {
   private open = new Map<number, { directory: string; bigAlpha: boolean; tiles: Uint8Array }>()
-  private areaCache = new Map<string, Promise<MapAreas>>()
+  private areaCache = new Map<string, { mark: string; haste: Haste; found: Promise<MapAreas> }>()
   /** Per map: the next placement uniqueId to hand out (above every one in its ADTs and every one handed out). */
   private uniqueIds = new Map<string, Promise<{ next: number }>>()
 
@@ -142,7 +157,8 @@ export class WorldService {
     /** The DBC export folder: the new-map wizard writes Map.dbc here, and maps listed only there are shown too. */
     private readonly dbcExportFolder: () => string = () => '',
     /** Takes a deleted map's exported files away (the app sends them to the Recycle Bin). */
-    private readonly discard: (path: string) => Promise<void> = async (path) => rmSync(path, { recursive: true })
+    private readonly discard: (path: string) => Promise<void> = async (path) => rmSync(path, { recursive: true }),
+    private readonly areaIds: AreaIds
   ) {}
 
   /** The exported Map.dbc (the new-map wizard's), kept while the file stays the same. */
@@ -175,7 +191,8 @@ export class WorldService {
       if (this.exportedMaps?.path !== path || this.exportedMaps.time !== time)
         this.exportedMaps = { path, time, dbc: DbcFile.open(path) }
       return this.exportedMaps.dbc
-    } catch {
+    } catch (err) {
+      noteProblem(path, err)
       return null
     }
   }
@@ -185,7 +202,8 @@ export class WorldService {
     const folder = this.workFolder()
     try {
       return !!folder && readdirSync(join(folder, 'World', 'Maps', directory)).length > 0
-    } catch {
+    } catch (err) {
+      noteProblem(`The exported files of ${directory}`, err)
       return false
     }
   }
@@ -277,40 +295,36 @@ export class WorldService {
 
   /**
    * The zones and areas on a map's terrain (opened with map() first): every ADT's chunk area ids
-   * are read (in the workers, a batch of tiles per job), and each area gets the chunk nearest
-   * its middle as the spot to fly to. Kept per map until the client or DBC folder changes.
+   * are read (kept between runs: area-ids.ts), and each area gets the chunk nearest its middle as the spot to
+   * fly to. Kept per map until the client, the DBC folder or an edited tile changes. `background`: nobody waits
+   * for them yet, so everything else goes first; asked for again without it, they hurry.
    */
-  areas(mapId: number): Promise<MapAreas> {
+  areas(mapId: number, background = false): Promise<MapAreas> {
     const map = this.open.get(mapId)
     if (!map) return Promise.reject(new Error(`Map ${mapId} is not open.`))
     const key = `${mapId}|${map.directory}|${this.models.dbcPathKey()}`
-    let found = this.areaCache.get(key)
-    if (!found) {
-      found = this.scanAreas(map.directory, map.tiles).catch((err) => {
-        this.areaCache.delete(key)
-        throw err
-      })
-      this.areaCache.set(key, found)
+    const mark = this.areaIds.mark(map.directory)
+    const known = this.areaCache.get(key)
+    if (known?.mark === mark) {
+      if (!background && !known.haste.urgent) {
+        known.haste.urgent = true
+        this.workers.hurry()
+      }
+      return known.found
     }
+    const haste: Haste = { urgent: !background }
+    const found = this.scanAreas(map.directory, map.tiles, haste).catch((err) => {
+      if (this.areaCache.get(key)?.found === found) this.areaCache.delete(key)
+      throw err
+    })
+    this.areaCache.set(key, { mark, haste, found })
     return found
   }
 
-  private async scanAreas(directory: string, tileFlags: Uint8Array): Promise<MapAreas> {
+  private async scanAreas(directory: string, tileFlags: Uint8Array, haste: Haste): Promise<MapAreas> {
     const tiles: number[] = []
     for (let i = 0; i < 4096; i++) if (tileFlags[i]) tiles.push(i)
-    const batches: number[][] = []
-    for (let i = 0; i < tiles.length; i += AREA_BATCH) batches.push(tiles.slice(i, i + AREA_BATCH))
-    const results = await Promise.all(
-      batches.map(
-        (batch) =>
-          this.workers.run({
-            kind: 'areas',
-            directory,
-            tiles: batch,
-            workFolder: this.workFolder()
-          }) as Promise<Uint32Array>
-      )
-    )
+    const idsOf = await this.areaIds.read(directory, tiles, haste)
 
     // AreaTable.dbc: id → parent (0 for a zone) and name.
     const parent = new Map<number, number>()
@@ -347,27 +361,25 @@ export class WorldService {
       (tile % 64) * TILE_SIZE + ((c % 16) + 0.5) * CHUNK_SIZE - ZEROPOINT
     const chunkZ = (tile: number, c: number): number =>
       Math.floor(tile / 64) * TILE_SIZE + (Math.floor(c / 16) + 0.5) * CHUNK_SIZE - ZEROPOINT
-    batches.forEach((batch, b) => {
-      const ids = results[b]!
-      batch.forEach((tile, t) => {
-        for (let c = 0; c < 256; c++) {
-          const id = ids[t * 256 + c]!
-          if (!id) continue
-          let ancestors = chainOf.get(id)
-          if (!ancestors) chainOf.set(id, (ancestors = chain(id)))
-          const x = chunkX(tile, c)
-          const z = chunkZ(tile, c)
-          for (const a of ancestors) {
-            let entry = acc.get(a)
-            if (!entry) acc.set(a, (entry = { sx: 0, sz: 0, n: 0, chunks: [] }))
-            entry.sx += x
-            entry.sz += z
-            entry.n++
-            entry.chunks.push(tile * 256 + c)
-          }
+    for (const tile of tiles) {
+      const ids = idsOf.get(tile)!
+      for (let c = 0; c < 256; c++) {
+        const id = ids[c]!
+        if (!id) continue
+        let ancestors = chainOf.get(id)
+        if (!ancestors) chainOf.set(id, (ancestors = chain(id)))
+        const x = chunkX(tile, c)
+        const z = chunkZ(tile, c)
+        for (const a of ancestors) {
+          let entry = acc.get(a)
+          if (!entry) acc.set(a, (entry = { sx: 0, sz: 0, n: 0, chunks: [] }))
+          entry.sx += x
+          entry.sz += z
+          entry.n++
+          entry.chunks.push(tile * 256 + c)
         }
-      })
-    })
+      }
+    }
 
     const areaOf = (id: number): MapArea => {
       const entry = acc.get(id)!
@@ -405,17 +417,32 @@ export class WorldService {
     return { zones: [...zones.values()].sort(byName), zoneOf }
   }
 
+  private writing: Promise<unknown> = Promise.resolve()
+  /**
+   * One save at a time: they pause to let the rest of the app have its turn (breather.ts), and what they read (the
+   * WDT, Map.dbc, the minimap's list) must still be so when they write.
+   */
+  private alone<T>(save: () => Promise<T>): Promise<T> {
+    const done = this.writing.then(save)
+    this.writing = done.catch(() => undefined) // its caller has the error
+    return done
+  }
+
   async tile(mapId: number, x: number, y: number): Promise<TerrainTile | null> {
+    return (await this.workers.run(this.tileJob(mapId, x, y))) as TerrainTile | null
+  }
+
+  tileJob(mapId: number, x: number, y: number): WorldJob {
     const map = this.open.get(mapId)
     if (!map) throw new Error(`Map ${mapId} is not open.`)
-    return (await this.workers.run({
+    return {
       kind: 'tile',
       directory: map.directory,
       x,
       y,
       bigAlpha: map.bigAlpha,
       workFolder: this.workFolder()
-    })) as TerrainTile | null
+    }
   }
 
   /**
@@ -424,7 +451,11 @@ export class WorldService {
    * World\Maps\<map>\<map>_x_y.adt. The client's own files are never written to. Each file is written whole to a
    * temporary name and moved into place, so a failed save leaves the earlier copy as it was.
    */
-  saveTerrain(mapId: number, tiles: TerrainEdit[]): TerrainSaveResult {
+  saveTerrain(mapId: number, tiles: TerrainEdit[]): Promise<TerrainSaveResult> {
+    return this.alone(() => this.writeTerrain(mapId, tiles))
+  }
+
+  private async writeTerrain(mapId: number, tiles: TerrainEdit[]): Promise<TerrainSaveResult> {
     const map = this.open.get(mapId)
     if (!map) throw new Error(`Map ${mapId} is not open.`)
     const folder = this.workFolder()
@@ -432,7 +463,9 @@ export class WorldService {
     const written: { path: string; data: Buffer; shown: string }[] = []
     /** The far-terrain heights (WDL) of the tiles whose ground moved. */
     const wdlBlocks = new Map<number, Buffer>()
+    const rest = breather()
     for (const edit of tiles) {
+      await rest()
       if (!map.tiles[edit.y * 64 + edit.x]) throw new Error(`Tile ${edit.x}_${edit.y} is not part of this map.`)
       const name = `${map.directory}_${edit.x}_${edit.y}.adt`
       const path = join(folder, 'World', 'Maps', map.directory, name)
@@ -474,35 +507,33 @@ export class WorldService {
           shown: `World\\Maps\\${map.directory}\\${wdlName}`
         })
     }
-    written.push(...this.missingSpecular(written))
+    written.push(...(await this.missingSpecular(written)))
     // Everything is patched before anything is written: a bad tile stops the save with nothing changed.
-    writeAll(written)
+    await writeMany(written)
     return { folder, files: written.map((f) => f.shown) }
   }
 
   // ── New maps and tiles ───────────────────────────────────────────
 
   /** What the new-map wizard starts from: the next free id, the directories in use and where the files go. */
-  newMapInfo(): NewMapInfo {
+  async newMapInfo(): Promise<NewMapInfo> {
+    const textures = await this.terrainTextures()
+    const preferred = textures.find((t) => /\\ElwynnGrassBase\.blp$/i.test(t))
+    return { ...this.newMapPlaces(), defaultTexture: preferred ?? textures[0] ?? '' }
+  }
+
+  private newMapPlaces(): Omit<NewMapInfo, 'defaultTexture'> {
     const rows = this.mapRows()
     const directories = new Set([...rows.values()].map((r) => r.directory.toLowerCase()))
     const folder = this.workFolder()
     const dbcFolder = this.dbcExportFolder()
     const source = this.models.dbcPathKey()
-    let textures: string[] = []
-    try {
-      textures = this.terrainTextures()
-    } catch {
-      textures = []
-    }
-    const preferred = textures.find((t) => /\\ElwynnGrassBase\.blp$/i.test(t))
     return {
       nextId: Math.max(0, ...rows.keys()) + 1,
       directories: [...directories],
       mapsFolder: folder,
       dbcFolder,
-      dbcIsSource: !!source && !!dbcFolder && samePath(source, dbcFolder),
-      defaultTexture: preferred ?? textures[0] ?? ''
+      dbcIsSource: !!source && !!dbcFolder && samePath(source, dbcFolder)
     }
   }
 
@@ -512,12 +543,16 @@ export class WorldService {
    * plus the row). Nothing is written until every file is built. The map can be opened at once: the Map page lists
    * the exported Map.dbc's maps too.
    */
-  createMap(options: NewMapOptions): NewMapResult {
+  createMap(options: NewMapOptions): Promise<NewMapResult> {
+    return this.alone(() => this.buildMap(options))
+  }
+
+  private async buildMap(options: NewMapOptions): Promise<NewMapResult> {
     const folder = this.workFolder()
     if (!folder) throw new Error('There is no Maps export folder.')
     const dbcFolder = this.dbcExportFolder()
     if (!dbcFolder) throw new Error('There is no DBC export folder.')
-    const info = this.newMapInfo()
+    const info = this.newMapPlaces()
     if (info.dbcIsSource && !options.writeDbcFolder)
       throw new Error(`The DBC export folder is the DBC folder (${dbcFolder}): confirm writing Map.dbc there.`)
     const id = options.id
@@ -560,7 +595,9 @@ export class WorldService {
     const tiles = this.checkTiles(options.tiles)
     this.checkTexture(options.texture)
 
+    const rest = breather()
     for (const t of tiles) {
+      await rest()
       const file = `${directory}_${t % 64}_${Math.floor(t / 64)}.adt`
       const data = buildFlatAdt(t % 64, Math.floor(t / 64), { height: options.height, texture: options.texture })
       files.push({ path: join(dir, file), data, shown: `World\\Maps\\${directory}\\${file}` })
@@ -575,11 +612,12 @@ export class WorldService {
       data: buildWdl(tiles, options.height),
       shown: `World\\Maps\\${directory}\\${directory}.wdl`
     })
-    files.push(...this.missingSpecular(files))
+    files.push(...(await this.missingSpecular(files)))
     const dbcPath = join(dbcFolder, 'Map.dbc')
-    const mapDbc = this.mapDbcWith({ ...options, id, directory, name })
-    writeAll(files)
-    writeAll([{ path: dbcPath, data: mapDbc }])
+    this.mapDbcWith({ ...options, id, directory, name }) // what is wrong with it shows before anything is written
+    await writeMany(files)
+    // Made now: a map may have been renamed or deleted meanwhile.
+    writeAll([{ path: dbcPath, data: this.mapDbcWith({ ...options, id, directory, name }) }])
     if (info.dbcIsSource) this.models.forgetDbc('Map.dbc')
     return { id, files: [...files.map((f) => f.shown), 'DBFilesClient\\Map.dbc'], folder, dbcPath }
   }
@@ -658,7 +696,11 @@ export class WorldService {
    * Edit mode's Add tiles: flat ADTs where an opened map has none, with copies of its WDT (the tiles marked) and WDL
    * (flat heights added) in the Maps export folder. Tiles the map has are left alone.
    */
-  addTiles(mapId: number, tileList: number[], height: number, texture: string): NewMapResult {
+  addTiles(mapId: number, tileList: number[], height: number, texture: string): Promise<NewMapResult> {
+    return this.alone(() => this.buildTiles(mapId, tileList, height, texture))
+  }
+
+  private async buildTiles(mapId: number, tileList: number[], height: number, texture: string): Promise<NewMapResult> {
     const map = this.open.get(mapId)
     if (!map) throw new Error(`Map ${mapId} is not open.`)
     const folder = this.workFolder()
@@ -671,7 +713,9 @@ export class WorldService {
     this.checkTexture(texture)
     const dir = join(folder, 'World', 'Maps', map.directory)
     const files: { path: string; data: Buffer; shown: string }[] = []
+    const rest = breather()
     for (const t of tiles) {
+      await rest()
       const file = `${map.directory}_${t % 64}_${Math.floor(t / 64)}.adt`
       // A file the WDT doesn't list but the folder has (left from earlier work) is not written over.
       if (existsSync(join(dir, file)))
@@ -697,8 +741,8 @@ export class WorldService {
       data: buildWdl(tiles, height, oldWdl),
       shown: `World\\Maps\\${map.directory}\\${wdlName}`
     })
-    files.push(...this.missingSpecular(files))
-    writeAll(files)
+    files.push(...(await this.missingSpecular(files)))
+    await writeMany(files)
     for (const t of tiles) map.tiles[t] = 1
     for (const key of [...this.areaCache.keys()]) if (key.startsWith(`${mapId}|`)) this.areaCache.delete(key)
     return { id: mapId, files: files.map((f) => f.shown), folder }
@@ -718,7 +762,8 @@ export class WorldService {
     let names: string[] = []
     try {
       names = dir ? readdirSync(dir) : []
-    } catch {
+    } catch (err) {
+      noteProblem(dir, err)
       names = []
     }
     const pattern = new RegExp(`^${map.directory}_(\\d+)_(\\d+)\\.adt$`, 'i')
@@ -735,7 +780,11 @@ export class WorldService {
    * else the client's) with the tiles pointing at them. A picture of the tile made before by this tool and no longer
    * listed is removed.
    */
-  saveMinimap(mapId: number, tiles: MinimapTile[]): TerrainSaveResult {
+  saveMinimap(mapId: number, tiles: MinimapTile[]): Promise<TerrainSaveResult> {
+    return this.alone(() => this.writeMinimap(mapId, tiles))
+  }
+
+  private async writeMinimap(mapId: number, tiles: MinimapTile[]): Promise<TerrainSaveResult> {
     const map = this.open.get(mapId)
     if (!map) throw new Error(`Map ${mapId} is not open.`)
     const folder = this.workFolder()
@@ -746,7 +795,9 @@ export class WorldService {
     const trs = parseTrs(source ? source.toString('latin1') : '')
     const written: { path: string; data: Buffer; shown: string }[] = []
     const replaced = new Set<string>()
+    const rest = breather()
     for (const tile of tiles) {
+      await rest()
       if (
         !Number.isInteger(tile.x) ||
         !Number.isInteger(tile.y) ||
@@ -771,7 +822,7 @@ export class WorldService {
       data: Buffer.from(trs.text(), 'latin1'),
       shown: 'Textures\\Minimap\\md5translate.trs'
     })
-    writeAll(written)
+    await writeMany(written)
     // Pictures this tool wrote earlier that nothing points at any more (the client's own are never in this folder).
     const used = trs.values()
     for (const old of replaced) {
@@ -795,9 +846,13 @@ export class WorldService {
    * The specular companions (<texture>_s.blp) the textures of these ADTs lack: the client shows ground painted with
    * such a texture bright green when specular lighting is on (blp-specular.ts). Ones made earlier are kept.
    */
-  private missingSpecular(files: { path: string; data: Buffer }[]): { path: string; data: Buffer; shown: string }[] {
+  private async missingSpecular(
+    files: { path: string; data: Buffer }[]
+  ): Promise<{ path: string; data: Buffer; shown: string }[]> {
     const textures = new Map<string, string>()
+    const rest = breather()
     for (const file of files) {
+      await rest()
       if (!/\.adt$/i.test(file.path)) continue
       const mtex = readChunks(file.data).find((c) => c.id === 'MTEX')
       if (!mtex) continue
@@ -889,15 +944,13 @@ export class WorldService {
    * The terrain textures the client has (World\\Tileset\\…, without the specular and height companions), as paths from
    * the archives' file lists: what edit mode's texture brush can paint. Empty when the archives have no listfile.
    */
-  terrainTextures(): string[] {
-    try {
-      return (this.files.list?.('Tileset\\') ?? [])
-        .filter((name) => /\.blp$/i.test(name) && !/_[sh]\.blp$/i.test(name))
-        .sort((x, y) => x.localeCompare(y, undefined, { sensitivity: 'base' }))
-    } catch (err) {
-      if (err instanceof ClientFilesUnavailable) return []
-      throw err
-    }
+  terrainTextures(): Promise<string[]> {
+    return this.listed('Tileset\\', 'textures')
+  }
+
+  /** Names from the archives' file lists: going through them takes a tenth of a second or more, so a worker does. */
+  private listed(prefix: string, only?: 'textures' | 'models'): Promise<string[]> {
+    return this.workers.run({ kind: 'list', prefix, only }) as Promise<string[]>
   }
 
   /**
@@ -905,13 +958,8 @@ export class WorldService {
    * rows of the original file have no models at all and many are copies of another, so the empty ones are left out and
    * the ones that scatter the same are one entry. Models the client hasn't got are left out too.
    */
-  groundEffects(): GroundEffect[] {
-    let files: string[] = []
-    try {
-      files = this.files.list?.(DETAIL_FOLDER) ?? []
-    } catch (err) {
-      if (!(err instanceof ClientFilesUnavailable)) throw err
-    }
+  async groundEffects(): Promise<GroundEffect[]> {
+    const files = await this.listed(DETAIL_FOLDER)
     const have = new Set(files.map((f) => f.toLowerCase()))
     const models = new Map<number, string>()
     const doodads = this.models.dbc('GroundEffectDoodad.dbc')
@@ -1045,15 +1093,8 @@ export class WorldService {
    * The models and WMOs the client has under World\\ (from the archives' file lists; the WMOs' group files left
    * out), for edit mode's object tool. Empty when the archives have no listfile.
    */
-  modelFiles(): string[] {
-    try {
-      return (this.files.list?.('World\\') ?? [])
-        .filter((name) => /\.m2$/i.test(name) || (/\.wmo$/i.test(name) && !/_\d{3}\.wmo$/i.test(name)))
-        .sort((x, y) => x.localeCompare(y, undefined, { sensitivity: 'base' }))
-    } catch (err) {
-      if (err instanceof ClientFilesUnavailable) return []
-      throw err
-    }
+  modelFiles(): Promise<string[]> {
+    return this.listed('World\\', 'models')
   }
 
   /** A map's WDT: the copy in the Maps export folder (edit mode turned a flag on) when there is one, else the client's. */
@@ -1068,7 +1109,8 @@ export class WorldService {
   private skyboxPath(id: number): string | null {
     try {
       return this.skyModel(id)?.path ?? null
-    } catch {
+    } catch (err) {
+      noteProblem(`Skybox ${id}`, err)
       return null
     }
   }
@@ -1087,7 +1129,8 @@ export class WorldService {
    * lights use most), and the client's own in Environments\\Stars that have no record. Models the client hasn't got
    * are left out.
    */
-  skyModels(): SkyModel[] {
+  async skyModels(): Promise<SkyModel[]> {
+    const files = await this.listed(SKY_FOLDER)
     const uses = new Map<number, number>()
     const params = this.lightTable('LightParams.dbc').dbc
     for (let r = 0; r < params.records; r++) uses.set(params.uint(r, 2), (uses.get(params.uint(r, 2)) ?? 0) + 1)
@@ -1102,7 +1145,7 @@ export class WorldService {
       const same = found.get(key)
       if (!same || (uses.get(sky.id) ?? 0) > (uses.get(same.id) ?? 0)) found.set(key, sky)
     }
-    for (const path of this.files.list?.(SKY_FOLDER) ?? [])
+    for (const path of files)
       if (/\.m2$/i.test(path) && !listed.has(path.toLowerCase()))
         found.set(path.toLowerCase(), { id: 0, path, flags: 0 })
     const name = (s: SkyModel): string => s.path.split('\\').pop()!
@@ -1177,7 +1220,8 @@ export class WorldService {
         global = (row !== undefined ? use(light.uint(row, 7)) : null) ?? 0
       }
       return { lightParams, globalLight: global, lights: local }
-    } catch {
+    } catch (err) {
+      noteProblem('Light.dbc', err)
       return { lightParams, globalLight: 0, lights: [] }
     }
   }

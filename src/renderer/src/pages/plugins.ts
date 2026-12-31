@@ -20,12 +20,14 @@ import {
   faWindowRestore
 } from '@fortawesome/free-solid-svg-icons'
 import { openModal } from '../components/modal'
+import { mayTurnOn } from '../components/old-plugins'
 import { askToUninstallPlugin, askToUpdatePlugin, subscribersOnly } from '../components/plugin-store'
 import { pageHeader } from '../components/page-header'
 import { createTabs } from '../components/tabs'
 import { toast } from '../components/toast'
 import { errorMessage, h } from '../lib/dom'
 import { fa } from '../lib/icons'
+import type { PageArgs } from '../lib/navigation'
 import {
   checkPlugin,
   loadPlugins,
@@ -43,6 +45,7 @@ import { pluginLibrary } from './plugin-library'
 
 const STATUS_TEXT: Record<PluginState['status'], string> = {
   off: 'Off',
+  held: 'Waiting for You',
   loading: 'Starting…',
   active: 'Running',
   error: 'Failed'
@@ -69,7 +72,7 @@ const TAB_KEY = 'oathforge.pluginsTab'
  * core plugins). Installed Plugins: the plugins folder. The last two show each plugin with its check (will it load, and
  * what it adds), turned on and off (with a warning the first times) and reloaded.
  */
-export function renderPlugins(root: HTMLElement): PageInstance {
+export function renderPlugins(root: HTMLElement, args?: PageArgs): PageInstance {
   const status = h('span', { class: 'muted' })
 
   const button: ButtonMaker = (icon, label, onClick, kind = '') => {
@@ -202,7 +205,7 @@ export function renderPlugins(root: HTMLElement): PageInstance {
     if (known !== (known = versions())) void library.load()
     draw()
   })
-  show(TABS.find((t) => t.id === localStorage.getItem(TAB_KEY))?.id ?? 'library')
+  show(TABS.find((t) => t.id === (args?.tab ?? localStorage.getItem(TAB_KEY)))?.id ?? 'library')
   void loadPlugins().then(checkAll)
   void library.load()
   return { dispose: stop }
@@ -213,7 +216,7 @@ async function turnOn(id: string, name: string): Promise<boolean> {
   try {
     const refused = await window.api.plugins.refusal(id)
     if (refused) throw new SubscribersOnly(refused)
-    if (!(await confirmEnable(name))) return false
+    if (!(await confirmEnable(name)) || !(await mayTurnOn(id))) return false
     await setPluginEnabled(id, true)
     return true
   } catch (err) {

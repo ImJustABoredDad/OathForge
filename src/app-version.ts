@@ -16,6 +16,27 @@ export function neededSeries(minimum: string, current = APP_VERSION): string | n
   return major > ownMajor || (major === ownMajor && minor > ownMinor) ? seriesOf(minimum) : null
 }
 
+/** The series ("0.5") a plugin was made for when that is older than the app's, or null. */
+export function olderSeries(minimum: string, current = APP_VERSION): string | null {
+  return neededSeries(current, minimum) ? seriesOf(minimum) : null
+}
+
+/** What stands in `plugins.runOld` for a version of an old plugin the user lets run in this release series of the app. */
+export const oldPluginKey = (id: string, version: string): string => `${id}@${version}@${seriesOf(APP_VERSION)}`
+
+/** Whether a plugin that is on doesn't run yet: it is made for an older app, and the user hasn't said it may. */
+export function isHeld(
+  id: string,
+  manifest: { version: string; minAppVersion: string },
+  settings: { plugins: { runOld: string[] }; pluginUpdates: { askOld: boolean } }
+): boolean {
+  return (
+    settings.pluginUpdates.askOld &&
+    olderSeries(manifest.minAppVersion) !== null &&
+    !settings.plugins.runOld.includes(oldPluginKey(id, manifest.version))
+  )
+}
+
 export function checkAppVersion(minimum: unknown, current = APP_VERSION): string {
   const release = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
   if (typeof minimum !== 'string' || !release.test(minimum)) {

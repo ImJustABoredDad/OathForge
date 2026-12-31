@@ -96,6 +96,7 @@ export class DbcDatabase {
       status.exists = schemas.length > 0
       if (status.exists) tables = await this.rowCounts(status)
     } catch (err) {
+      console.warn('DBC database:', err)
       status.mysqlError = errorText(err)
     }
 
@@ -123,7 +124,8 @@ export class DbcDatabase {
     let names: string[]
     try {
       names = (await readdir(this.sourcePath)).filter((n) => /\.dbc$/i.test(n))
-    } catch {
+    } catch (err) {
+      console.warn('DBC folder:', err)
       status.sourceProblem = `The DBC folder ${this.sourcePath} can't be opened.`
       return result
     }
@@ -412,6 +414,7 @@ export class DbcDatabase {
       status.different = diffs.length - status.missing
       status.diffs = diffs
     } catch (err) {
+      console.warn('Item.dbc comparison:', err)
       status.problem = errorText(err)
     }
     return status

@@ -3,6 +3,7 @@ import { CHUNK_SIZE, TILE_SIZE, ZEROPOINT, type AdtDoodad, type AdtObjects, type
 import { doodadModelPath, fileOf, renderOf } from '@shared/placement'
 import { errorMessage, h } from '../../lib/dom'
 import type { WorldView } from '../world/world-view'
+import { worldData } from '../world/world-data'
 
 /**
  * Edit mode's object tool: the models (MDDF) and WMOs (MODF) placed in the terrain's ADT files. Click one to select
@@ -150,6 +151,8 @@ export class ObjectEditor {
   /** The search of selectSame going on (another number: it was stopped). */
   private search = 0
   private searching = false
+  /** What to do once the search has found every copy (whenFound). */
+  private afterSearch: { label: string; act: () => void } | null = null
   /** The tiles each model is on, by modelKey, from the tiles' files (`read`: which were read), of one map. */
   private where: { mapId: number; read: Set<number>; tiles: Map<string, Set<number>> } | null = null
   /** The loaded placements by refKey (made again when tiles came or went). */
@@ -226,6 +229,7 @@ export class ObjectEditor {
   private letGo(): void {
     this.search++
     this.searching = false
+    this.afterSearch = null
     if (this.each) this.view.holdTiles([])
     this.each = false
   }
@@ -275,6 +279,7 @@ export class ObjectEditor {
       this.assign(refs)
     }
     const search = ++this.search
+    this.afterSearch = null
     const stopped = (): boolean => search !== this.search || this.view.mapId !== mapId
     this.searching = true
     this.each = true
@@ -282,20 +287,22 @@ export class ObjectEditor {
     if (this.where?.mapId !== mapId) this.where = { mapId, read: new Set(), tiles: new Map() }
     const where = this.where
     const loaded = (i: number): boolean => !!this.view.terrainOf(i % 64, Math.floor(i / 64))
-    const unread = this.view.mapTiles().filter((i) => !where.read.has(i) && !loaded(i))
-    const total = unread.length
+    const broken = new Set<number>()
+    const missing = (): number[] =>
+      this.view.mapTiles().filter((i) => !where.read.has(i) && !loaded(i) && !broken.has(i))
+    let unread = missing()
+    let total = unread.length
     let done = 0
-    let failed = 0
     const progress = (): void =>
       this.options.setStatus(
-        `Searching the map for ${name}: ${Math.floor((done / total) * 100)}% (Esc stops). ${this._selection.length.toLocaleString()} selected so far.`,
+        `Searching the map for ${name}: ${Math.floor((done / total) * 100)}% (Esc stops). ${this._selection.length.toLocaleString()} selected so far${this.next()}.`,
         'busy'
       )
     if (total) progress()
     const read = async (): Promise<void> => {
       for (let i = unread.pop(); i !== undefined && !stopped(); i = unread.pop()) {
         try {
-          const tile = await window.api.world.tile(mapId, i % 64, Math.floor(i / 64))
+          const tile = await worldData.tile(mapId, i % 64, Math.floor(i / 64))
           for (const r of tile ? [...tile.objects.doodads, ...tile.objects.wmos] : []) {
             const k = modelKey(r.path)
             const on = where.tiles.get(k)
@@ -305,43 +312,75 @@ export class ObjectEditor {
           where.read.add(i)
         } catch (err) {
           errorMessage(err) // logs it; the count is told at the end
-          failed++
+          broken.add(i)
         }
         done++
         if (!stopped()) progress()
       }
     }
-    await Promise.all(Array.from({ length: SEARCH_AT_ONCE }, read))
-    if (stopped()) return
+    // Again for what was on screen when it began and left it before it was read (the camera moved on).
+    for (; unread.length; unread = missing(), total += unread.length) {
+      await Promise.all(Array.from({ length: SEARCH_AT_ONCE }, read))
+      if (stopped()) return
+    }
+    // Tiles that came on screen meanwhile have copies too: without this they would leave with the camera.
+    select()
     // The loaded tiles count as they are now, the others as their files are.
     const hold = new Set(tilesOf)
     for (const i of where.tiles.get(key) ?? []) if (where.read.has(i) && !loaded(i)) hold.add(i)
     this.view.holdTiles(hold)
     for (let left = this.view.heldLoading; left; left = this.view.heldLoading) {
-      this.options.setStatus(`Loading ${left} more tile${left === 1 ? '' : 's'} with ${name} (Esc stops)…`, 'busy')
+      this.options.setStatus(
+        `Loading ${left} more tile${left === 1 ? '' : 's'} with ${name} (Esc stops)${this.next()}…`,
+        'busy'
+      )
       await new Promise((r) => setTimeout(r, 100))
       if (stopped()) return
     }
     select()
     this.searching = false
-    for (const i of hold) if (!loaded(i)) failed++
+    const failed = broken.size + [...hold].filter((i) => !loaded(i)).length
+    const after = this.takeAfterSearch()
     const count = this._selection.length.toLocaleString()
     const on = `${tilesOf.size} tile${tilesOf.size === 1 ? '' : 's'}`
     this.options.setStatus(
       failed
-        ? `${count} ${name} selected on ${on}, but ${failed} tile${failed === 1 ? '' : 's'} couldn’t be read: there may be more.`
+        ? `${count} ${name} selected on ${on}, but ${failed} tile${failed === 1 ? '' : 's'} couldn’t be read: there may be more.${after ? ` ${after.label} again to go on with these.` : ''}`
         : `${count} ${name} selected: every one on the map (${on}).`,
       failed ? 'error' : 'ok'
     )
+    if (after && !failed) after.act()
+  }
+
+  private takeAfterSearch(): { label: string; act: () => void } | null {
+    const after = this.afterSearch
+    this.afterSearch = null
+    return after
+  }
+
+  /** The end of the search's status: what comes after it. */
+  private next(): string {
+    return this.afterSearch ? `; ${this.afterSearch.label} comes when all are found` : ''
+  }
+
+  /**
+   * Does something to the selection, once it is whole: while selectSame still searches the map it waits for the end
+   * (Esc or a click in the view calls it off). `label` is what the button says.
+   */
+  whenFound(label: string, act: () => void): void {
+    if (!this.searching) return act()
+    this.afterSearch = { label, act }
+    this.options.setStatus(`Still searching the map (Esc stops)${this.next()}…`, 'busy')
   }
 
   /** Stops selectSame's search; what it found so far stays selected. */
   private stopSearch(): boolean {
     if (!this.searching) return false
+    const after = this.takeAfterSearch()
     this.search++
     this.searching = false
     this.options.setStatus(
-      `Search stopped: ${this._selection.length.toLocaleString()} selected, not every one on the map.`,
+      `Search stopped: ${this._selection.length.toLocaleString()} selected, not every one on the map.${after ? ` ${after.label} was called off.` : ''}`,
       'ok'
     )
     return true
@@ -472,12 +511,13 @@ export class ObjectEditor {
    */
   key(e: KeyboardEvent): boolean {
     const plain = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
-    if (plain && (e.key === 'Delete' || e.key === 'Backspace')) return (this.remove(), true)
+    if (plain && (e.key === 'Delete' || e.key === 'Backspace'))
+      return (this.whenFound('Delete', () => this.remove()), true)
     if (plain && e.key === 'Escape') return (this.stopSearch() || this.select(null), true)
     if (plain && e.code === 'KeyT') return (this.setGizmoMode('translate'), true)
     if (plain && e.code === 'KeyR') return (this.setGizmoMode('rotate'), true)
     if (plain && e.code === 'KeyG') return (this.setGizmoMode('scale'), true)
-    if (plain && e.code === 'KeyH') return (this.hideSelected(), true)
+    if (plain && e.code === 'KeyH') return (this.whenFound('Hide', () => this.hideSelected()), true)
     if (e.shiftKey && !e.ctrlKey && !e.altKey && e.code === 'KeyH') return (this.showAll(), true)
     if (e.ctrlKey && !e.altKey && e.code === 'KeyC') return (this.copy(), true)
     if (e.ctrlKey && !e.altKey && e.code === 'KeyV') {

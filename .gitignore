@@ -9,8 +9,9 @@ node_modules/
 # My own build script (builds into a folder outside the project)
 CustomBuild.bat
 
-# Made next to the app while it runs: exports and installed plugins
+# Made next to the app while it runs: exports, backups and installed plugins
 /Exports/
+/Backups/
 /Plugins/
 
 # Logs, type-check caches, local environment files

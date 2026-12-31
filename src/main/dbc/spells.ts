@@ -6,9 +6,9 @@ import { sql } from '../database/queries'
 import { readNumber } from '../database/repository'
 import { SingleTableRepository } from '../database/single-table'
 import type { SettingsStore } from '../settings/store'
+import { askToImport, notImported } from './not-imported'
 
 /** MySQL errors that mean the DBC database or its spell table isn't there. */
-const MISSING = new Set(['ER_NO_SUCH_TABLE', 'ER_BAD_DB_ERROR'])
 
 const num = (v: unknown): number => Number(v ?? 0)
 
@@ -54,7 +54,11 @@ export class SpellRepository extends SingleTableRepository<SpellListItem> {
 
   override async list(): Promise<SpellListItem[]> {
     try {
-      const [rows] = await this.db.pool().query<RowDataPacket[]>(sql('spell.list'))
+      const [[rows], [crafted]] = await Promise.all([
+        this.db.pool().query<RowDataPacket[]>(sql('spell.list')),
+        this.db.pool().query<RowDataPacket[]>(sql('spell.crafted_items'))
+      ])
+      const itemOf = new Map(crafted.map((r) => [num(r.id), num(r.item)]))
       return rows.map((r) => ({
         entry: num(r.id),
         name: String(r.spell_name_enus ?? ''),
@@ -62,7 +66,8 @@ export class SpellRepository extends SingleTableRepository<SpellListItem> {
         effects: [num(r.effect_1), num(r.effect_2), num(r.effect_3)],
         auras: [num(r.effect_apply_aura_name_1), num(r.effect_apply_aura_name_2), num(r.effect_apply_aura_name_3)],
         family: num(r.spell_class_set),
-        icon: num(r.spell_icon_id)
+        icon: num(r.spell_icon_id),
+        item: itemOf.get(num(r.id)) ?? 0
       }))
     } catch (err) {
       throw this.friendly(err)
@@ -98,7 +103,7 @@ export class SpellRepository extends SingleTableRepository<SpellListItem> {
         return (await pool.query<RowDataPacket[]>(sql(name)))[0]
       } catch (err) {
         // A table that isn't imported just leaves its list empty: the field is still a number.
-        if (MISSING.has((err as { code?: string }).code ?? '')) return []
+        if (notImported(err)) return []
         throw err
       }
     }
@@ -159,11 +164,7 @@ export class SpellRepository extends SingleTableRepository<SpellListItem> {
   }
 
   private friendly(err: unknown): unknown {
-    const code = (err as { code?: string }).code
-    if (code && MISSING.has(code)) {
-      const db = this.settings.section('mysql').dbcDatabase
-      return new Error(`There is no spell table in the ${db} database. Import Spell.dbc on the DBC page first.`)
-    }
-    return err
+    const db = this.settings.section('mysql').dbcDatabase
+    return askToImport(err, `There is no spell table in the ${db} database. Import Spell.dbc on the DBC page first.`)
   }
 }

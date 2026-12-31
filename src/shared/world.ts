@@ -264,10 +264,10 @@ export interface TerrainTile {
   /** Per vertex: detail texture coordinates (×8 per chunk) and alpha atlas coordinates (0–1). */
   uvs: Float32Array
   /**
-   * Per vertex: the chunk's 4 layers as layers of the terrain texture array (255 = no layer). Made by the view from
-   * `chunkLayers`; the reader leaves the indices into `textures` here.
+   * Per vertex: the chunk's 4 layers as layers of the terrain texture array (65535 = no layer). Made by the view from
+   * `chunkLayers`; the reader leaves the indices into `textures` here (255 = none).
    */
-  layers: Uint8Array
+  layers: Uint16Array
   /** MCLY per chunk, 4 layers each (index chunk * 4 + layer): index into `textures` (255 = no layer). */
   chunkLayers: Uint8Array
   /** The layers' MCLY flags (animation, overbright…) and effect ids, same indices. */

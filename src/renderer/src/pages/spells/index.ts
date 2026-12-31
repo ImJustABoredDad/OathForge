@@ -1,12 +1,12 @@
 import { faTriangleExclamation, faWandMagicSparkles } from '@fortawesome/free-solid-svg-icons'
 import { asNumber, asText } from '@shared/schema'
 import { AURA_TYPES, SPELL_EFFECTS } from '@shared/spell/enums'
-import { spell, type SpellListItem, type SpellRecord } from '@shared/spell/tables'
+import { craftedItem, spell, type SpellListItem, type SpellRecord } from '@shared/spell/tables'
 import { plural } from '@shared/text'
 import { dbcExport } from '../../components/dbc-export'
 import { amountSort, entrySort, nameSort } from '../../components/record/record-list'
 import { renderRecordPage } from '../../components/record/record-page'
-import { resetSpellIcons, spellIcons } from '../../components/spell-icon'
+import { resetSpellIcons, spellIconImage, spellIcons } from '../../components/spell-icon'
 import { loadSpellLists, resetSpellLists } from '../../components/spell-lists'
 import { indexOf } from '../../data/indexes'
 import { h } from '../../lib/dom'
@@ -61,6 +61,7 @@ export async function renderSpells(root: HTMLElement, args?: PageArgs): Promise<
       placeholder: 'Filter by name, rank or ID…',
       sorts: [entrySort('ID'), nameSort('Name'), amountSort('family', 'Family', (s) => s.family)],
       matches: (s, q) => s.name.toLowerCase().includes(q) || s.rank.toLowerCase().includes(q),
+      icon: (s) => spellIconImage(s.icon, 28, s.item, true),
       row: (s) => ({
         name: s.name || '(no name)',
         sub: s.rank || null,
@@ -98,7 +99,12 @@ export async function renderSpells(root: HTMLElement, args?: PageArgs): Promise<
       effects: [1, 2, 3].map((i) => asNumber(r.template[`effect_${i}`])),
       auras: [1, 2, 3].map((i) => asNumber(r.template[`effect_apply_aura_name_${i}`])),
       family: asNumber(r.template.spell_class_set),
-      icon: asNumber(r.template.spell_icon_id)
+      icon: asNumber(r.template.spell_icon_id),
+      item: craftedItem(
+        asNumber(r.template.attributes),
+        asNumber(r.template.effect_1),
+        asNumber(r.template.effect_item_type_1)
+      )
     }),
     duplicateNote: (r) => `Copies spell ${r.template.id} to a new ID, with its text, effects and every translation.`,
     prepareDelete: async (id, name) => {

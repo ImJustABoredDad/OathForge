@@ -29,7 +29,7 @@ const base: EngineBase = {
 export async function installEngineModules(
   modules: EngineModuleRef[],
   report: (plugin: string, message: string) => void = (plugin, message) => console.error(`[engine ${plugin}]`, message),
-  /** Where the modules' log() goes. The main process gives the plugins' log files; a worker thread has none. */
+  /** Where the modules' log() goes: the plugins' log files (a world worker sends its lines to the main process). */
   log: (plugin: string, values: unknown[]) => void = (plugin, values) => console.log(`[engine ${plugin}]`, ...values)
 ): Promise<() => void> {
   const cleanups: (() => void)[] = []
@@ -71,7 +71,16 @@ export async function installEngineModules(
     } catch (err) {
       report(ref.plugin, errorText(err))
     }
-    cleanups.push(() => mine.reverse().forEach((off) => off()))
+    cleanups.push(() => {
+      for (const off of mine.reverse()) {
+        try {
+          off()
+        } catch (err) {
+          // One that fails must not keep the others in place.
+          report(ref.plugin, `letting go failed: ${errorText(err)}`)
+        }
+      }
+    })
   }
   return () => cleanups.reverse().forEach((off) => off())
 }

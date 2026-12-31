@@ -18,6 +18,7 @@ import { errorMessage, h } from '../lib/dom'
 import { fa } from '../lib/icons'
 import { PAGE_GROUPS, type PageDef, type PageGroup } from '../pages'
 import { fillSlot } from '../plugins/registry'
+import { inMenuOrder, keepMenuOrder, loadMenuOrder, makeSortable } from './menu-order'
 
 export interface Sidebar {
   setActive(id: string): void
@@ -38,7 +39,8 @@ const GROUP_ICONS: Record<PageGroup, IconDefinition> = {
  * Fills `root` with the brand and the account (components/account.ts), then a row of icons, one per
  * group (Tools, Client, Database, Plugins), and the scrolling middle: the pages without a group and those of the one
  * group that is shown. Clicking a group's icon only shows its pages; opening a page shows the group it is in. A plugin's
- * page in one of the app's own groups is badged. Pinned under it: plugins' 'sidebar.bottom' slot, then one row of icons: Launch WoW, the bottom-pinned pages, Report a Bug and the fold button. `pages` is asked again on every refresh().
+ * page in one of the app's own groups is badged. Pinned under it: plugins' 'sidebar.bottom' slot, then one row of icons: Launch Client, the bottom-pinned pages, Report a Bug and the fold button. `pages` is asked again on every refresh().
+ * The groups, and the pages in each, can be dragged into another order (menu-order.ts).
  */
 export function createSidebar(root: HTMLElement, pages: () => PageDef[], onSelect: (id: string) => void): Sidebar {
   const buttons = new Map<string, HTMLButtonElement>()
@@ -133,9 +135,25 @@ export function createSidebar(root: HTMLElement, pages: () => PageDef[], onSelec
     const all = pages()
     buttons.clear()
     sections.clear()
-    const middle = h('div', { class: 'sidebar-scroll' }, ...all.filter((p) => !p.bottom && !p.group).map(button))
-    for (const group of PAGE_GROUPS) {
-      const members = all.filter((p) => !p.bottom && p.group === group)
+    /** The pages of a group (or of none) in the user's order. */
+    const membersOf = (group?: PageGroup): PageDef[] =>
+      inMenuOrder(
+        'pages',
+        all.filter((p) => !p.bottom && p.group === group),
+        (p) => p.id
+      )
+    const sortable = (members: PageDef[]): void =>
+      makeSortable(
+        new Map(members.map((p) => [p.id, buttons.get(p.id)!])),
+        () => false,
+        (order) => keepMenuOrder('pages', order),
+        draw
+      )
+    const loose = membersOf()
+    const middle = h('div', { class: 'sidebar-scroll' }, ...loose.map(button))
+    sortable(loose)
+    for (const group of inMenuOrder('groups', [...PAGE_GROUPS], (g) => g)) {
+      const members = membersOf(group)
       if (!members.length) continue
       const tab = h('button', { class: 'sidebar-btn', type: 'button' }, fa(GROUP_ICONS[group]), h('span', {}, group))
       tab.addEventListener('click', () => {
@@ -146,7 +164,14 @@ export function createSidebar(root: HTMLElement, pages: () => PageDef[], onSelec
       const parts = [h('div', { class: 'sidebar-group' }, group), ...members.map(button)]
       sections.set(group, { tab, parts, ids: members.map((p) => p.id) })
       middle.append(...parts)
+      sortable(members)
     }
+    makeSortable(
+      new Map([...sections].map(([group, { tab }]) => [group, tab])),
+      () => !narrow,
+      (order) => keepMenuOrder('groups', order),
+      draw
+    )
     root.replaceChildren(
       h(
         'div',
@@ -174,6 +199,9 @@ export function createSidebar(root: HTMLElement, pages: () => PageDef[], onSelec
   }
 
   draw()
+  loadMenuOrder(draw).catch((err) => console.error('Menu order:', errorMessage(err)))
+  // The name shown beside an icon would stay there while the icon is dragged.
+  root.addEventListener('dragstart', () => (tip.hidden = true))
   return {
     setActive(id) {
       active = id
@@ -188,9 +216,12 @@ export function createSidebar(root: HTMLElement, pages: () => PageDef[], onSelec
 function launchButton(): HTMLButtonElement {
   const btn = h(
     'button',
-    { class: 'sidebar-btn', title: 'Start WoW (Wow.exe in the client folder, or the program set in Settings)' },
+    {
+      class: 'sidebar-btn',
+      title: 'Start the game client (the program in the client folder, or the one set in Settings)'
+    },
     fa(faPlay),
-    h('span', {}, 'Launch WoW')
+    h('span', {}, 'Launch Client')
   )
   btn.addEventListener('click', async () => {
     btn.disabled = true
@@ -209,7 +240,7 @@ function launchButton(): HTMLButtonElement {
 
 function showError(message: string): void {
   openModal({
-    title: 'Could not launch WoW',
+    title: 'Could not launch the client',
     icon: faTriangleExclamation,
     body: h('p', {}, message),
     buttons: [{ label: 'OK', kind: 'primary', onClick: () => {} }]

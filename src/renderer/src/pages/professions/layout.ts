@@ -103,7 +103,12 @@ function fillRecipe(
   )
   const sub = h('span', { class: 'recipe-sub muted' })
   cell.replaceChildren(
-    h('div', { class: 'recipe-cell' }, spellIconImage(shown.icon, 32), h('span', { class: 'recipe-text' }, title, sub))
+    h(
+      'div',
+      { class: 'recipe-cell' },
+      spellIconImage(shown.icon, 32, shown.crafting ? shown.item : 0),
+      h('span', { class: 'recipe-text' }, title, sub)
+    )
   )
 
   const ids = [shown.item, ...shown.reagents.map((r) => r.item)].filter((id) => id > 0)

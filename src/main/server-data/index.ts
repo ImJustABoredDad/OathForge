@@ -18,6 +18,8 @@ import { VMaps } from './vmap'
  * folders next to the DBC folder (its parent is the Data folder the server reads); with
  * `clientData.customServerData` on, each comes from its own setting (mapsPath, vmapsPath,
  * mmapsPath), and an empty one falls back to the default place. Only reads.
+ *
+ * Runs in a thread (worker.ts); the main process asks through ServerDataThread (thread.ts).
  */
 
 /** How far below a point TrinityCore looks for a building's floor (Map::GetHeight's default). */
@@ -26,7 +28,10 @@ const SEARCH_DEPTH = 50
 type Kind = keyof ServerDataFolders
 const KINDS: Kind[] = ['maps', 'vmaps', 'mmaps']
 
-type Settings = Pick<ClientDataSettings, 'dbcPath' | 'customServerData' | 'mapsPath' | 'vmapsPath' | 'mmapsPath'>
+export type ServerDataSettings = Pick<
+  ClientDataSettings,
+  'dbcPath' | 'customServerData' | 'mapsPath' | 'vmapsPath' | 'mmapsPath'
+>
 
 export class ServerData {
   private current: {
@@ -37,7 +42,7 @@ export class ServerData {
     meshes: Map<number, NavMesh | null>
   } | null = null
 
-  constructor(private readonly settings: () => Settings) {}
+  constructor(private readonly settings: () => ServerDataSettings) {}
 
   /** The folder of each kind, and the folders set in Settings that don't exist. */
   private locate(): { folders: ServerDataFolders; custom: boolean; problem: string | null } {

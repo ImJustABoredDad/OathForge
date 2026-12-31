@@ -230,6 +230,12 @@
   display: none;
 }
 
+/* The creature and object layers are for outside edit mode, the ground's for in it. */
+.map-body.edit-mode .spawn-layer,
+.map-body:not(.edit-mode) .ground-layer {
+  display: none;
+}
+
 .map-layerbar-fold {
   opacity: 1;
 }
@@ -702,4 +708,63 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* ── Camera speed (a button in the layer bar, speed-slider.ts) ──── */
+
+.map-speed {
+  position: relative;
+}
+
+.map-layer.map-speed-btn {
+  opacity: 1;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  /* Room for the fastest, so the bar doesn't move. */
+  width: 66px;
+  font-size: 12px;
+}
+
+.map-speed-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.map-speed-drop {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.map-speed-slider {
+  display: block;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 16px;
+  height: 120px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* A narrow window: the bar leaves room for edit mode's buttons on the left (the status bar has the speed too). */
+@media (max-width: 1400px) {
+  .map-speed-value {
+    display: none;
+  }
+
+  .map-layer.map-speed-btn {
+    width: 32px;
+  }
+
+  .map-layer.map-time-btn {
+    padding: 0 4px;
+  }
+
+  .map-layerbar .map-distance {
+    width: 84px;
+  }
 }

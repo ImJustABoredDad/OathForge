@@ -171,7 +171,9 @@ function createRankSpell(skill: number, nextId: number, defaultCopy: number, don
           row.spell_subtext_enus = state.rank.trim()
           await window.api.spells.save(record)
           invalidateLookups('spell')
-          void indexOf('spells').load(true).catch(() => {})
+          void indexOf('spells')
+            .load(true)
+            .catch(() => {})
           toast(`Created rank spell ${state.id}. Export Spell.dbc to apply it.`, 'success')
           done()
         }

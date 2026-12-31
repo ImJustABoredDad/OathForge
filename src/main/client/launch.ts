@@ -10,7 +10,7 @@ const execFileAsync = promisify(execFile)
 
 /**
  * Starts Wow.exe from the client folder, or the program set in its place (launchExe), in that
- * program's own folder (sidebar → Launch WoW).
+ * program's own folder (sidebar → Launch Client).
  * - closeRunningOnLaunch: first closes the Wow.exe processes started from this client folder and
  *   the set program's (a launcher starts Wow.exe itself), so there's only ever one client open.
  * - clearCacheOnLaunch: then deletes the client's Cache folder (WDB files with creature, item and
@@ -42,7 +42,7 @@ export async function launchClient({
     try {
       rmSync(join(folder, 'Cache'), { recursive: true, force: true })
     } catch (err) {
-      return `Could not delete the Cache folder (is WoW still running?): ${errorText(err)}`
+      return `Could not delete the Cache folder (is the client still running?): ${errorText(err)}`
     }
   }
 
@@ -63,21 +63,21 @@ async function closeClients(exes: string[]): Promise<string | null> {
   try {
     pids = await runningClients(exes)
   } catch (err) {
-    return `Could not look for a running WoW: ${errorText(err)}`
+    return `Could not look for a running client: ${errorText(err)}`
   }
   for (const pid of pids) {
     try {
       process.kill(pid)
     } catch (err) {
-      // Already gone is fine; anything else (e.g. WoW running as administrator) is not.
+      // Already gone is fine; anything else (e.g. the client running as administrator) is not.
       if ((err as NodeJS.ErrnoException).code !== 'ESRCH')
-        return `Could not close the running WoW (process ${pid}): ${errorText(err)}`
+        return `Could not close the running client (process ${pid}): ${errorText(err)}`
     }
   }
   // Wait for them to exit, so their files (the Cache folder) are released before going on.
   const deadline = Date.now() + 5000
   while (pids.some(isRunning)) {
-    if (Date.now() > deadline) return 'The running WoW did not close within 5 seconds.'
+    if (Date.now() > deadline) return 'The running client did not close within 5 seconds.'
     await new Promise((r) => setTimeout(r, 100))
   }
   return null

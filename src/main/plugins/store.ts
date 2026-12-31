@@ -1,19 +1,17 @@
 import { app } from 'electron'
-import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { parseCatalog, type CatalogPlugin, type LibraryPlugin, type PluginOffer, type PluginRefusal } from '@shared/plugin-store'
 import { CORE_PLUGIN_META } from '@shared/core-plugins'
 import { errorText } from '@shared/text'
 import { isNewerVersion } from '@shared/updates'
 import { neededSeries } from '../../app-version'
 import { Refused, type AccountService } from '../account/service'
+import { unzip } from '../unzip'
 import type { PluginHost } from './host'
 
-const run = promisify(execFile)
 const PATH = '/api/plugins'
 /** How long the website's list is used before it is asked again. */
 const LIST_AGE = 10 * 60_000
@@ -89,6 +87,7 @@ export class PluginStore {
         this.remember(id, true)
         return errorText(err)
       }
+      if (status !== 404) console.warn(`Could not check whether the plugin ${id} may be used:`, err)
       // No answer: a subscriber keeps working without internet.
       if (status !== 404 && this.known.has(id) && !this.account.get()?.subscribed)
         return 'This is a subscriber-only plugin, and the Oath Forge website could not be reached to check your subscription.'
@@ -102,7 +101,8 @@ export class PluginStore {
   async lapsed(): Promise<PluginRefusal[]> {
     const enabled = this.host.list().filter((info) => info.enabled)
     if (!enabled.length) return []
-    await this.catalog(false).catch(() => {}) // One may have become a subscription plugin since.
+    // One may have become a subscription plugin since. Without internet the ones known before are checked.
+    await this.catalog(false).catch((err) => console.warn('The list of plugins could not be read:', err))
     const on = enabled.filter((info) => this.known.has(info.id))
     const answers = await Promise.all(on.map(async ({ id }) => ({ id, reason: await this.refusal(id) })))
     return answers.filter((answer): answer is PluginRefusal => answer.reason !== null)
@@ -141,9 +141,7 @@ export class PluginStore {
       await mkdir(folder, { recursive: true })
       const file = join(folder, 'plugin.zip')
       await writeFile(file, zip)
-      // Windows' own tar, which also reads ZIP files (and refuses paths that lead out of the folder).
-      const tar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
-      await run(tar, ['-xf', file, '-C', folder], { windowsHide: true })
+      await unzip(file, folder)
       await place(join(folder, id), plugin.version)
     } finally {
       this.downloading.delete(id)

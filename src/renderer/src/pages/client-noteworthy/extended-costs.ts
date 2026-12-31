@@ -202,7 +202,7 @@ function pricePreview(): RecordPreview<ExtendedCostRecord> {
       'div',
       { class: 'preview-tooltip' },
       h('div', { class: 'preview-caption muted' }, 'As the vendor window shows the price'),
-      h('div', { class: 'wow-tooltip' }, price, notes)
+      h('div', { class: 'game-tooltip' }, price, notes)
     )
   )
   let version = 0

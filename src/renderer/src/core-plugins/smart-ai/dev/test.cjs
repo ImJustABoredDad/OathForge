@@ -17,27 +17,46 @@ const load = (name) => import(pathToFileURL(path.join(__dirname, '..', name)).hr
   assert.equal(meta.eventInfo(4).key, 'AGGRO')
   assert.equal(meta.actionInfo(11).key, 'CAST')
   assert.equal(meta.targetInfo(7).key, 'ACTION_INVOKER')
-  assert.deepEqual(meta.actionInfo(11).params.map((p) => p.name), ['spell', 'castFlags', 'triggerFlags', 'targetsLimit'])
+  assert.deepEqual(
+    meta.actionInfo(11).params.map((p) => p.name),
+    ['spell', 'castFlags', 'triggerFlags', 'targetsLimit']
+  )
   assert.equal(meta.eventInfo(4).invoker, true)
   assert.equal(meta.eventInfo(0).invoker, false)
   assert.ok(meta.eventInfo(36).status === '' && meta.eventInfo(12).status === 'unused')
-  assert.ok(meta.eventsFor(1).every((e) => e.scripts.includes(1)), 'a game object script gets only the events a game object can use')
+  assert.ok(
+    meta.eventsFor(1).every((e) => e.scripts.includes(1)),
+    'a game object script gets only the events a game object can use'
+  )
   assert.ok(!meta.eventsFor(1).some((e) => e.key === 'AGGRO'))
   assert.ok(meta.eventsFor(0).some((e) => e.key === 'AGGRO'))
-  assert.ok(SMART.actions.filter((a) => !a.status).every((a) => a.params !== null), 'every usable action has its parameters')
+  assert.ok(
+    SMART.actions.filter((a) => !a.status).every((a) => a.params !== null),
+    'every usable action has its parameters'
+  )
   assert.ok(SMART.events.filter((a) => !a.status).every((a) => a.params !== null))
   assert.ok(SMART.targets.filter((a) => !a.status).every((a) => a.params !== null))
 
   // ── Parameters and sentences ───────────────────────────────────────────
-  assert.deepEqual(meta.paramsOf('event', meta.eventInfo(0)).map((p) => p.label), ['Initial min', 'Initial max', 'Repeat min', 'Repeat max'])
+  assert.deepEqual(
+    meta.paramsOf('event', meta.eventInfo(0)).map((p) => p.label),
+    ['Initial min', 'Initial max', 'Repeat min', 'Repeat max']
+  )
   const cast = meta.paramsOf('action', meta.actionInfo(11))
   assert.equal(cast[0].kind, 'spell')
   assert.equal(cast[1].list.flags, true)
   assert.equal(meta.paramsOf('action', meta.actionInfo(1))[2].bool, true)
   assert.equal(meta.paramsOf('action', meta.actionInfo(56))[0].kind, 'item')
   assert.equal(meta.paramsOf('action', meta.actionInfo(50))[0].kind, 'gameobject')
-  assert.equal(meta.paramsOf('event', meta.eventInfo(22))[0].kind, null, 'receive emote is a text emote, not Emotes.dbc')
-  assert.equal(meta.sentence('action', 11, [8921, 2, 0, 0], (k, id) => (k === 'spell' && id === 8921 ? 'Moonfire' : null)), 'Cast Moonfire (8921)')
+  assert.equal(
+    meta.paramsOf('event', meta.eventInfo(22))[0].kind,
+    null,
+    'receive emote is a text emote, not Emotes.dbc'
+  )
+  assert.equal(
+    meta.sentence('action', 11, [8921, 2, 0, 0], (k, id) => (k === 'spell' && id === 8921 ? 'Moonfire' : null)),
+    'Cast Moonfire (8921)'
+  )
   assert.equal(meta.sentence('action', 1, [3, 0, 1], null), 'Say line 3 to the target')
   assert.equal(meta.sentence('action', 8, [2], null), 'Set react state Aggressive')
   assert.equal(meta.sentence('event', 4, [], null), 'Enters combat')
@@ -56,12 +75,27 @@ const load = (name) => import(pathToFileURL(path.join(__dirname, '..', name)).hr
   assert.equal(model.autoComment('Hogger', row(0)), 'Hogger - Aggro - Talk')
 
   const chain = [row(0, { link: 1 }), row(1, { event_type: 61, link: 2 }), row(2, { event_type: 61 }), row(3)]
-  assert.deepEqual(model.ordered(chain).map((o) => [o.row.id, o.depth]), [[0, 0], [1, 1], [2, 2], [3, 0]])
+  assert.deepEqual(
+    model.ordered(chain).map((o) => [o.row.id, o.depth]),
+    [
+      [0, 0],
+      [1, 1],
+      [2, 2],
+      [3, 0]
+    ]
+  )
   const gone = model.withoutRow(chain, 1)
   assert.equal(gone.find((r) => r.id === 0).link, 2, 'the chain stays whole when a middle event goes')
   const spaced = [row(4, { link: 9 }), row(9, { event_type: 61 }), row(20)]
   const renum = model.renumber(spaced)
-  assert.deepEqual(renum.map((r) => [r.id, r.link]), [[0, 1], [1, 0], [2, 0]])
+  assert.deepEqual(
+    renum.map((r) => [r.id, r.link]),
+    [
+      [0, 1],
+      [1, 0],
+      [2, 0]
+    ]
+  )
   const dup = model.duplicateRow(chain, 0)
   assert.equal(dup.id, 4)
   assert.equal(dup.link, 0)
@@ -70,11 +104,15 @@ const load = (name) => import(pathToFileURL(path.join(__dirname, '..', name)).hr
   assert.match(sql, /^DELETE FROM `smart_scripts` WHERE `source_type` = 0 AND `entryorguid` = -55;/)
   assert.match(sql, /'It''s a \\\\ test'/)
   assert.equal((sql.match(/\(/g) || []).length >= 2, true)
-  assert.equal(model.toSql(script, []), 'DELETE FROM `smart_scripts` WHERE `source_type` = 0 AND `entryorguid` = 1234;\n')
+  assert.equal(
+    model.toSql(script, []),
+    'DELETE FROM `smart_scripts` WHERE `source_type` = 0 AND `entryorguid` = 1234;\n'
+  )
 
   // ── Checks ─────────────────────────────────────────────────────────────
   const issuesOf = (sc, rows, ctx) => model.checkScript(sc, rows, ctx).issues
-  const has = (issues, level, pattern, id) => issues.some((i) => i.level === level && pattern.test(i.message) && (id === undefined || i.id === id))
+  const has = (issues, level, pattern, id) =>
+    issues.some((i) => i.level === level && pattern.test(i.message) && (id === undefined || i.id === id))
   const good = (id, extra = {}) => row(id, { action_type: 1, action_param1: 0, target_type: 1, ...extra })
   const smartOwner = { found: true, entry: 1234, name: 'Hogger', aiName: 'SmartAI', scriptName: '' }
 
@@ -87,7 +125,16 @@ const load = (name) => import(pathToFileURL(path.join(__dirname, '..', name)).hr
   assert.ok(has(i, 'error', /doesn't exist/, 0), 'link to a missing event')
   i = issuesOf(script, [good(0, { link: 0 })].concat(good(1, { link: 1 })), {})
   assert.ok(has(i, 'error', /links to itself/, 1))
-  i = issuesOf(script, [good(0, { link: 1 }), good(1, { event_type: 61, link: 0 }), good(2, { event_type: 61, link: 3 }), good(3, { event_type: 61, link: 2 })], {})
+  i = issuesOf(
+    script,
+    [
+      good(0, { link: 1 }),
+      good(1, { event_type: 61, link: 0 }),
+      good(2, { event_type: 61, link: 3 }),
+      good(3, { event_type: 61, link: 2 })
+    ],
+    {}
+  )
   assert.ok(has(i, 'error', /loop \(events 2 → 3\)/, 2), 'a loop is said once')
   assert.equal(i.filter((x) => /loop/.test(x.message)).length, 1)
   i = issuesOf(script, [good(0), good(0)], {})
@@ -102,7 +149,11 @@ const load = (name) => import(pathToFileURL(path.join(__dirname, '..', name)).hr
   assert.ok(has(i, 'error', /unused or unavailable/))
 
   // timers and pairs
-  i = issuesOf(script, [good(0, { event_type: 0, event_param1: 5000, event_param2: 1000, event_param3: 100, event_param4: 100 })], {})
+  i = issuesOf(
+    script,
+    [good(0, { event_type: 0, event_param1: 5000, event_param2: 1000, event_param3: 100, event_param4: 100 })],
+    {}
+  )
   assert.ok(has(i, 'error', /Initial max \(1000\) is less than initial min/))
   i = issuesOf(script, [good(0, { event_type: 0, event_param1: 1, event_param2: 2 })], {})
   assert.ok(has(i, 'warning', /No repeat time/), 'a repeating event with no repeat time')
@@ -140,7 +191,9 @@ const load = (name) => import(pathToFileURL(path.join(__dirname, '..', name)).hr
   assert.ok(has(i, 'error', /no creature_text for group 4/))
   i = issuesOf(script, [good(0, { action_type: 1, action_param1: 4, target_type: 11 })], { hasText: () => false })
   assert.ok(!has(i, 'error', /creature_text/), 'the server ignores the text check for creature-range targets')
-  i = issuesOf({ type: 9, entry: 123400 }, [good(0, { event_type: 0, action_type: 1, action_param1: 4 })], { hasText: () => false })
+  i = issuesOf({ type: 9, entry: 123400 }, [good(0, { event_type: 0, action_type: 1, action_param1: 4 })], {
+    hasText: () => false
+  })
   assert.ok(!has(i, 'error', /creature_text/), 'and for timed action lists')
 
   // targets and invokers
@@ -166,7 +219,9 @@ const load = (name) => import(pathToFileURL(path.join(__dirname, '..', name)).hr
   assert.ok(has(i, 'error', /doesn't exist: the server skips the whole script/))
   i = issuesOf(script, [good(0)], { owner: { ...smartOwner, aiName: '' } })
   assert.ok(has(i, 'error', /not SmartAI/))
-  i = issuesOf({ type: 1, entry: 9 }, [good(0, { event_type: 63 })], { owner: { found: true, entry: 9, name: 'Door', aiName: 'SmartAI', scriptName: '' } })
+  i = issuesOf({ type: 1, entry: 9 }, [good(0, { event_type: 63 })], {
+    owner: { found: true, entry: 9, name: 'Door', aiName: 'SmartAI', scriptName: '' }
+  })
   assert.ok(has(i, 'error', /not SmartGameObjectAI/))
   i = issuesOf(script, [good(0)], { owner: { ...smartOwner, scriptName: 'npc_hogger' } })
   assert.ok(has(i, 'warning', /C\+\+ script/))
@@ -179,7 +234,11 @@ const load = (name) => import(pathToFileURL(path.join(__dirname, '..', name)).hr
 
   // timed action lists
   i = issuesOf({ type: 9, entry: 123400 }, [good(0, { event_type: 0, event_param1: 500, event_param2: 500 })], {})
-  assert.deepEqual(i.filter((x) => x.level !== 'info'), [], 'a timer row in a timed action list is clean')
+  assert.deepEqual(
+    i.filter((x) => x.level !== 'info'),
+    [],
+    'a timer row in a timed action list is clean'
+  )
 
   // ── AzerothCore ────────────────────────────────────────────────────────
   meta.useServer('azerothcore')
@@ -187,19 +246,30 @@ const load = (name) => import(pathToFileURL(path.join(__dirname, '..', name)).hr
   assert.equal(meta.SMART.actions.length, 179)
   assert.equal(meta.SMART.targets.length, 37)
   for (const kind of ['events', 'actions', 'targets'])
-    assert.ok(meta.SMART[kind].filter((a) => !a.status).every((a) => a.params !== null), 'every usable AzerothCore entry has its parameters')
+    assert.ok(
+      meta.SMART[kind].filter((a) => !a.status).every((a) => a.params !== null),
+      'every usable AzerothCore entry has its parameters'
+    )
   assert.equal(model.columns().length, 31)
   assert.ok(model.columns().includes('event_param6'))
-  assert.deepEqual(meta.paramsOf('event', meta.eventInfo(0)).map((p) => p.label), ['Initial min', 'Initial max', 'Repeat min', 'Repeat max'])
-  assert.deepEqual(meta.paramsOf('event', meta.eventInfo(9)).map((p) => p.label), [
-    'Initial min', 'Initial max', 'Repeat min', 'Repeat max', 'Range min', 'Range max'
-  ])
+  assert.deepEqual(
+    meta.paramsOf('event', meta.eventInfo(0)).map((p) => p.label),
+    ['Initial min', 'Initial max', 'Repeat min', 'Repeat max']
+  )
+  assert.deepEqual(
+    meta.paramsOf('event', meta.eventInfo(9)).map((p) => p.label),
+    ['Initial min', 'Initial max', 'Repeat min', 'Repeat max', 'Range min', 'Range max']
+  )
   assert.equal(meta.sentence('event', 9, [0, 0, 1000, 1000, 5, 30], null), 'Target between 5 and 30 yards')
   assert.equal(meta.sentence('action', 232, [123400, 1, 0], null), 'Start waypoints 123400')
   assert.equal(meta.sentence('target', 203, [30, 2, 1], null), 'Healers')
   assert.match(model.toSql(script, [row(0, { event_type: 9, event_param6: 30 })]), /`event_param6`/)
   assert.deepEqual(issuesOf(script, [good(0)], { owner: smartOwner }), [])
-  i = issuesOf(script, [good(0, { event_type: 9, event_param5: 30, event_param6: 5, event_param3: 1, event_param4: 1 })], {})
+  i = issuesOf(
+    script,
+    [good(0, { event_type: 9, event_param5: 30, event_param6: 5, event_param3: 1, event_param4: 1 })],
+    {}
+  )
   assert.ok(has(i, 'error', /Range max \(5\) is less than range min/))
   i = issuesOf(script, [good(0, { action_type: 53 })], {})
   assert.ok(has(i, 'error', /waypoint path must be set/))

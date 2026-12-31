@@ -21,7 +21,13 @@ export class NpcTextRepository extends SingleTableRepository<NpcTextListItem> {
   }
 
   constructor(db: WorldDatabase) {
-    super(db, npcText, { listColumns: ['ID'], newRow: {}, nameColumn: 'text0_0', noun: 'NPC text', owner: 'noteworthy' })
+    super(db, npcText, {
+      listColumns: ['ID'],
+      newRow: {},
+      nameColumn: 'text0_0',
+      noun: 'NPC text',
+      owner: 'noteworthy'
+    })
   }
 
   /** Every row: id, its first text (or broadcast text) cut short, and how many gossip menus show it. */

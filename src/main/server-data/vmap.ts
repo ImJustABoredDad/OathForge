@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { TILE_YARDS } from './grid-map'
+import { noteProblem } from '../problems'
 
 /**
  * The server's `vmaps` folder: the buildings (WMOs) and big objects the server collides with.
@@ -434,10 +435,14 @@ class MapTree {
     let data: Buffer
     try {
       data = readFileSync(file)
-    } catch {
+    } catch (err) {
+      noteProblem(file, err)
       return null
     }
-    if (data.length < 17 || data.toString('latin1', 0, 8) !== MAGIC) return null
+    if (data.length < 17 || data.toString('latin1', 0, 8) !== MAGIC) {
+      console.warn(`${file} is not a vmap of this server version (${MAGIC}).`)
+      return null
+    }
     const tiled = data[8] !== 0
     if (data.toString('latin1', 9, 13) !== 'NODE') return null
     const bih = new Bih(data, 13)
@@ -464,10 +469,12 @@ class MapTree {
     let data: Buffer
     try {
       data = readFileSync(file)
-    } catch {
+    } catch (err) {
+      noteProblem(file, err)
       return
     }
-    if (data.length < 12 || data.toString('latin1', 0, 8) !== MAGIC) return
+    if (data.length < 12 || data.toString('latin1', 0, 8) !== MAGIC)
+      return console.warn(`${file} is not a vmap of this server version (${MAGIC}).`)
     const count = data.readUInt32LE(8)
     let p = 12
     for (let i = 0; i < count; i++) {
@@ -576,7 +583,8 @@ export class VMaps {
         if (!existsSync(path)) continue
         try {
           model = parseModel(readFileSync(path))
-        } catch {
+        } catch (err) {
+          console.warn(`${path} can't be read:`, err)
           model = null
         }
         break

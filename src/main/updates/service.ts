@@ -1,12 +1,12 @@
 import { app, net } from 'electron'
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { copyFile, mkdir, open, readdir, readFile, statfs, writeFile, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { promisify } from 'node:util'
 import { promises as originalFs } from 'node:original-fs'
+import { isAppLink } from '@shared/app-link'
 import { errorText } from '@shared/text'
 import {
   isNewerVersion,
@@ -21,9 +21,8 @@ import {
 import { APP_VERSION } from '../../app-version'
 import { defaultQueryFiles } from '../database/query-files'
 import { appFolder, canWrite, dataFolder } from '../folders'
+import { unzip } from '../unzip'
 import type { UpdatePlan } from './apply'
-
-const run = promisify(execFile)
 
 /** How long the website may take to say what the newest version is. */
 const CHECK_TIMEOUT = 8000
@@ -142,9 +141,7 @@ export class UpdateService {
     progress({ phase: 'unpack', done: release.size, total: release.size })
     const unpacked = join(this.folder, 'new')
     await mkdir(unpacked)
-    // Windows' own tar, which also reads ZIP files (and refuses paths that lead out of the folder).
-    const tar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
-    await run(tar, ['-xf', zip, '-C', unpacked], { signal, windowsHide: true })
+    await unzip(zip, unpacked, signal)
     await originalFs.rm(zip)
 
     const exe = basename(process.execPath)
@@ -166,7 +163,7 @@ export class UpdateService {
       undone: join(this.folder, 'undone'),
       result: join(this.folder, 'result.json'),
       exe,
-      args: process.argv.slice(1),
+      args: process.argv.slice(1).filter((arg) => !isAppLink(arg)), // a link was followed already
       pid: process.pid,
       unchangedQueries: await unchangedQueries()
     }
@@ -205,6 +202,7 @@ async function downloadPart(
       return
     } catch (err) {
       if (signal.aborted || tries >= PART_TRIES) throw err
+      console.warn(`Update: ${part.key} failed, trying again:`, err)
       await new Promise((next) => setTimeout(next, 1500 * tries))
     }
   }

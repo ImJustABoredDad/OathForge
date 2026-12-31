@@ -127,7 +127,11 @@ export class QueryCatalog {
   }
 
   private fileOf(owner: string, id: string): string | null {
-    return this.rootsOf(owner).map((dir) => join(dir, `${id}.sql`)).find((f) => existsSync(f)) ?? null
+    return (
+      this.rootsOf(owner)
+        .map((dir) => join(dir, `${id}.sql`))
+        .find((f) => existsSync(f)) ?? null
+    )
   }
 
   /** The set `owner` runs: the selected game version's, when it has one for it, else TrinityCore 3.3.5's. */
@@ -268,7 +272,9 @@ export class QueryCatalog {
     if (this.watcher || !existsSync(this.folder)) return
     try {
       this.watcher = watch(this.folder, { recursive: true }, () => this.loaded.clear())
-    } catch {
+      this.watcher.on('error', (err) => console.warn('Query sets folder:', err))
+    } catch (err) {
+      console.warn('Could not watch the query sets folder:', err)
       this.watcher = null
     }
   }
@@ -304,4 +310,3 @@ export function parseQuerySet(text: string): Map<string, string> {
 export function querySetTitle(text: string): string | null {
   return /^\s*--\s*set:\s*(.+?)\s*$/m.exec(text)?.[1] ?? null
 }
-

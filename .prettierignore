@@ -6,3 +6,6 @@ src/main/plugins/template/
 Plugins/
 build/
 Exports/
+# Written by dev/generate.cjs
+src/renderer/src/core-plugins/smart-ai/smart-data.js
+src/renderer/src/core-plugins/smart-ai/smart-data-ac.js

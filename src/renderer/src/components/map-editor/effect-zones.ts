@@ -1,5 +1,5 @@
 /**
- * Where Blizzard grows each ground effect: counted over every tile of the 3.3.5 client's four continents (the zone
+ * Where the original maps grow each ground effect: counted over every tile of the 3.3.5 client's four continents (the zone
  * of each cell an effect grows in). The number is the lowest id of the rows that scatter the same (GroundEffect.id);
  * a zone counts from a twentieth of what grows of it. A third of the effects are on none of these maps: their
  * models' family says where they were made for (FAMILIES).

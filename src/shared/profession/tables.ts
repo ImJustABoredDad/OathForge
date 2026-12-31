@@ -228,6 +228,8 @@ export interface RecipeInfo extends RecipeSpell {
   description: string
   /** SpellIcon.dbc id. */
   icon: number
+  /** A crafting spell: the game shows the icon of the item it makes. */
+  crafting: boolean
 }
 
 export const MAX_REAGENTS = 8
@@ -275,6 +277,8 @@ export interface ProfessionListItem {
   recipes: number
   /** skillraceclassinfo rows. */
   rules: number
+  /** SpellIcon.dbc id (0: none). */
+  icon: number
 }
 
 /** One SkillTiers.dbc row: the value each rank reaches, for the tier list. */

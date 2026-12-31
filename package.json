@@ -1,8 +1,8 @@
 {
   "name": "oath-forge-trinitycore",
   "productName": "Oath Forge",
-  "version": "0.5.8",
-  "description": "Editor for a TrinityCore or AzerothCore 3.3.5 server",
+  "version": "0.6.0",
+  "description": "MMORPG framework editor for TrinityCore and AzerothCore 3.3.5, for educational and private use",
   "main": "out/main/index.js",
   "private": true,
   "scripts": {
@@ -15,7 +15,7 @@
   "dependencies": {
     "@fortawesome/fontawesome-svg-core": "^7.3.1",
     "@fortawesome/free-solid-svg-icons": "^7.3.1",
-    "mysql2": "^3.24.6",
+    "mysql2": "^3.27.0",
     "three": "^0.187.0"
   },
   "devDependencies": {

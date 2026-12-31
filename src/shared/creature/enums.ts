@@ -10,9 +10,9 @@ const list = optionList
 // ── creature_template ─────────────────────────────────────────────
 
 export const EXPANSION = list([
-  [0, 'Classic'],
-  [1, 'The Burning Crusade'],
-  [2, 'Wrath of the Lich King']
+  [0, '1.x'],
+  [1, '2.x'],
+  [2, '3.x']
 ])
 
 export const RANK = list([

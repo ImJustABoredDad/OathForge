@@ -8,11 +8,10 @@ import {
   faTrash
 } from '@fortawesome/free-solid-svg-icons'
 import type { LibraryPlugin, PluginCategory } from '@shared/plugin-store'
-import { askToUninstallPlugin, askToUpdatePlugin, subscribersOnly } from '../components/plugin-store'
-import { toast } from '../components/toast'
+import { askToUninstallPlugin, askToUpdatePlugin, installPlugin } from '../components/plugin-store'
 import { errorMessage, h } from '../lib/dom'
 import { fa } from '../lib/icons'
-import { loadPlugins, pluginStates } from '../plugins/loader'
+import { pluginStates } from '../plugins/loader'
 import type { ButtonMaker } from './plugins'
 
 const CATEGORIES: { id: PluginCategory; title: string; about: string }[] = [
@@ -78,11 +77,7 @@ export function pluginLibrary(
     installing.add(plugin.id)
     draw()
     try {
-      const refused = await window.api.plugins.refusal(plugin.id)
-      if (refused) return await subscribersOnly(refused)
-      await window.api.plugins.install(plugin.id)
-      await loadPlugins()
-      toast(`${plugin.name} is installed. Turn it on to use it.`, 'success')
+      await installPlugin(plugin)
     } finally {
       installing.delete(plugin.id)
       await load()

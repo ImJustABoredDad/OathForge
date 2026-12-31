@@ -57,6 +57,23 @@ function foldersOf(path: string): [string, string] {
   return [parts[0] ?? '', parts[1] ?? '']
 }
 
+/** The object tool's mouse and keys, listed in its panel and with every other shortcut (key-list.ts). */
+export const OBJECT_KEYS: [string, string][] = [
+  ['Drag in', 'Drop a model from the list on the right'],
+  ['Shift+click', 'Place the picked model'],
+  ['Click', 'Select'],
+  ['Drag', 'Move the selected over the ground'],
+  ['Ctrl+click', 'Add to the selection, or take out of it'],
+  ['Ctrl+drag', 'Select everything in a box'],
+  ['Double click', 'Select every one like it on the whole map'],
+  ['T / R / G', 'Move / turn / size with the gizmo'],
+  ['H', 'Hide the selected (Shift+H: show all)'],
+  ['Ctrl+C / V', 'Copy / paste at the cursor'],
+  ['Del', 'Delete the selected (Backspace too)'],
+  ['Esc', 'Clear the selection'],
+  ['Turn buttons', 'Turn 15° (Shift: 90°, Ctrl: 1°)']
+]
+
 /** A model's or WMO's picture into a slot (drawn by the shared thumbnail viewer, one at a time). */
 export function modelThumb(
   path: string,
@@ -186,11 +203,7 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
       const keyed = found.map((p) => {
         const name = shortName(p).toLowerCase()
         const key =
-          view.sort === 'folder'
-            ? p.toLowerCase()
-            : view.sort === 'type'
-              ? `${/\.wmo$/i.test(p) ? 1 : 0}${name}`
-              : name
+          view.sort === 'folder' ? p.toLowerCase() : view.sort === 'type' ? `${/\.wmo$/i.test(p) ? 1 : 0}${name}` : name
         return [key, p] as const
       })
       keyed.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
@@ -348,8 +361,7 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
     h('div', { class: 'object-axis' }, h('span', { class: `object-axis-name axis-${colour}` }, label), ...rest)
   /** A turn field with buttons to step it (15°; Shift 90°, Ctrl 1°) and to set it upright again. */
   const spin = (label: string, colour: 'x' | 'y' | 'z', index: 0 | 1 | 2, input: HTMLInputElement): HTMLElement => {
-    const by = (sign: number) => (e: MouseEvent) =>
-      objects.turnBy(index, sign * (e.shiftKey ? 90 : e.ctrlKey ? 1 : 15))
+    const by = (sign: number) => (e: MouseEvent) => objects.turnBy(index, sign * (e.shiftKey ? 90 : e.ctrlKey ? 1 : 15))
     return axis(
       label,
       colour,
@@ -377,26 +389,44 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
   const turnMode = mode('Turn', 'R', faRotate, 'rotate')
   const sizeMode = mode('Size', 'G', faUpRightAndDownLeftFromCenter, 'scale')
 
-  const action = (label: string, tip: string, symbol: typeof faPlus, act: () => void, extra = ''): HTMLButtonElement => {
+  const action = (
+    label: string,
+    tip: string,
+    symbol: typeof faPlus,
+    act: () => void,
+    extra = ''
+  ): HTMLButtonElement => {
     const b = h('button', { class: `btn object-action ${extra}`.trim(), type: 'button', title: tip }, fa(symbol), label)
     b.addEventListener('click', act)
     return b as HTMLButtonElement
   }
-  const drop = action('Ground', 'Put each on the ground under it', faArrowDown, () => objects.dropToGround())
+  const drop = action('Ground', 'Put each on the ground under it', faArrowDown, () =>
+    objects.whenFound('Ground', () => objects.dropToGround())
+  )
   const copy = action('Copy', 'Copy it (Ctrl+C); Ctrl+V puts a copy under the cursor', faCopy, () => objects.copy())
-  const hide = action('Hide', 'Hide them in the view (H); nothing is saved', faEyeSlash, () => objects.hideSelected())
+  const hide = action('Hide', 'Hide them in the view (H); nothing is saved', faEyeSlash, () =>
+    objects.whenFound('Hide', () => objects.hideSelected())
+  )
   const replace = action('Swap', '', faRightLeft, () => {
     const path = objects.placeModel
     if (!path) return
-    const n = objects.replaceModel(path)
-    editor.setStatus(
-      n
-        ? `${n} now use${n === 1 ? 's' : ''} ${shortName(path)}.`
-        : 'None of the selection is that kind (models swap to a model, WMOs to a WMO).',
-      n ? 'ok' : 'error'
-    )
+    objects.whenFound('Swap', () => {
+      const n = objects.replaceModel(path)
+      editor.setStatus(
+        n
+          ? `${n.toLocaleString()} now use${n === 1 ? 's' : ''} ${shortName(path)}.`
+          : 'None of the selection is that kind (models swap to a model, WMOs to a WMO).',
+        n ? 'ok' : 'error'
+      )
+    })
   })
-  const remove = action('Delete', 'Delete it (Delete)', faTrashCan, () => objects.remove(), 'danger')
+  const remove = action(
+    'Delete',
+    'Delete it (Delete)',
+    faTrashCan,
+    () => objects.whenFound('Delete', () => objects.remove()),
+    'danger'
+  )
 
   const sizeSlider = h('input', {
     type: 'range',
@@ -408,7 +438,10 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
   }) as HTMLInputElement
   // One undo step for a whole slide: the size is applied when the slider is let go.
   sizeSlider.addEventListener('input', () => (scale.value = sizeSlider.value))
-  sizeSlider.addEventListener('change', () => objects.edit({ scale: Number(sizeSlider.value) }))
+  sizeSlider.addEventListener('change', () => {
+    const size = Number(sizeSlider.value)
+    objects.whenFound('Size', () => objects.edit({ scale: size }))
+  })
   const scaleRow = section('Size', h('div', { class: 'object-size' }, sizeSlider, scale))
   const setRow = section(
     'Sets',
@@ -500,15 +533,6 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
   onChange(doodadSet, (v) => v >= 0 && objects.edit({ doodadSet: v }))
   onChange(nameSet, (v) => v >= 0 && objects.edit({ nameSet: v }))
 
-  const keys: [string, string][] = [
-    ['Drag in', 'Drop a model from the list on the right'],
-    ['Shift+click', 'Place the picked model'],
-    ['Click', 'Select (Ctrl+click: add, Ctrl+drag: box)'],
-    ['Double-click', 'Select every one like it on the whole map'],
-    ['T R G', 'Move, turn, size with the gizmo'],
-    ['Del, H', 'Delete, hide (Shift+H: show all)'],
-    ['Ctrl+C / V', 'Copy and paste']
-  ]
   const el = h(
     'div',
     { class: 'terrain-group' },
@@ -548,7 +572,7 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
       'details',
       { class: 'object-fold' },
       h('summary', {}, 'Mouse and keys'),
-      h('dl', { class: 'terrain-keys' }, ...keys.flatMap(([k, t]) => [h('dt', {}, k), h('dd', {}, t)]))
+      h('dl', { class: 'terrain-keys' }, ...OBJECT_KEYS.flatMap(([k, t]) => [h('dt', {}, k), h('dd', {}, t)]))
     ),
     h('div', { class: 'terrain-actions object-actions' }, showAll, clearTile),
     hidden
@@ -592,7 +616,8 @@ export function createObjectBox(editor: TerrainEditor, slider: Slider): ObjectBo
     }
     const { record, tile, copies, count } = found
     const wmo = 'extentsMin' in record
-    title.textContent = count > 1 ? `${shortName(record.path)} and ${(count - 1).toLocaleString()} more` : shortName(record.path)
+    title.textContent =
+      count > 1 ? `${shortName(record.path)} and ${(count - 1).toLocaleString()} more` : shortName(record.path)
     title.title = record.path
     about.textContent = `${wmo ? 'WMO' : 'Model'} ${record.uniqueId} · tile ${tile.x}_${tile.y}${copies > 1 ? ` (in ${copies} tiles)` : ''}`
     const [rx, ry, rz] = renderOf(record.position)

@@ -16,6 +16,7 @@ import {
 import type { LiquidFrames, LiquidMesh, MapLighting } from '@shared/world'
 import { LIGHTING_GLSL, type WorldUniforms } from './lighting'
 import type { RequestQueue } from './queue'
+import { worldData } from './world-data'
 
 /**
  * Liquids (MH2O and WMO liquids) and the sky. Each liquid type has its own material: its
@@ -140,7 +141,10 @@ export class LiquidMaterials {
         },
         transparent: true,
         depthWrite: false,
-        side: DoubleSide
+        side: DoubleSide,
+        // A surface is one sheet: without this three.js draws it twice (back, then front) and sets up its shader
+        // again each time, every frame.
+        forceSinglePass: true
       })
       this.materials.set(type, material)
       this.configure(type, material)
@@ -173,7 +177,7 @@ export class LiquidMaterials {
       entry = this.queue
         .run(
           () => 0,
-          () => window.api.world.liquid(pattern)
+          () => worldData.liquid(pattern)
         )
         .then((data) => (data ? upload(data) : null))
         .catch(() => null)
@@ -207,37 +211,29 @@ export function createLiquidMeshes(
   matrix: Matrix4,
   material: (type: number) => ShaderMaterial
 ): Mesh[] {
-  // Triangles grouped by the liquid type of their first vertex (a triangle never mixes types).
-  const byType = new Map<number, number[]>()
+  // Triangles by the liquid type of their first vertex (a triangle never mixes types): how many of each.
+  const byType = new Map<number, number>()
   for (let t = 0; t < liquid.indices.length; t += 3) {
     const type = liquid.types[liquid.indices[t]!]!
-    let list = byType.get(type)
-    if (!list) byType.set(type, (list = []))
-    list.push(t)
+    byType.set(type, (byType.get(type) ?? 0) + 1)
   }
   const meshes: Mesh[] = []
-  for (const [type, triangles] of byType) {
-    const remap = new Map<number, number>()
-    const positions: number[] = []
-    const depths: number[] = []
-    const vertex = (v: number): number => {
-      let n = remap.get(v)
-      if (n === undefined) {
-        n = remap.size
-        remap.set(v, n)
-        positions.push(liquid.positions[v * 3]!, liquid.positions[v * 3 + 1]!, liquid.positions[v * 3 + 2]!)
-        depths.push(liquid.depths[v]!)
-      }
-      return n
-    }
-    const indices: number[] = []
-    for (const t of triangles) {
-      indices.push(vertex(liquid.indices[t]!), vertex(liquid.indices[t + 1]!), vertex(liquid.indices[t + 2]!))
+  // One mesh per type. They share the vertices and each has its own triangles.
+  const positions = new Float32Array(liquid.positions)
+  const depths = new Float32Array(liquid.depths)
+  for (const [type, count] of byType) {
+    const indices = new Uint32Array(count * 3)
+    let n = 0
+    for (let t = 0; t < liquid.indices.length; t += 3) {
+      if (liquid.types[liquid.indices[t]!] !== type) continue
+      indices[n++] = liquid.indices[t]!
+      indices[n++] = liquid.indices[t + 1]!
+      indices[n++] = liquid.indices[t + 2]!
     }
     const geometry = new BufferGeometry()
-    geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3))
-    geometry.setAttribute('depth', new BufferAttribute(new Float32Array(depths), 1))
-    geometry.setIndex(new BufferAttribute(new Uint32Array(indices), 1))
+    geometry.setAttribute('position', new BufferAttribute(positions, 3))
+    geometry.setAttribute('depth', new BufferAttribute(depths, 1))
+    geometry.setIndex(new BufferAttribute(indices, 1))
     geometry.computeBoundingSphere()
     const mesh = new Mesh(geometry, material(type))
     mesh.matrixAutoUpdate = false

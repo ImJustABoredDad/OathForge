@@ -19,6 +19,7 @@ import type { ClientFilesLike } from '../engine'
 import { M2File } from './m2'
 import { readWmo } from './wmo'
 import { errorText } from '@shared/text'
+import { noteProblem } from '../problems'
 
 /**
  * Builds what the 3D view shows: a creature display (with its character look and
@@ -316,7 +317,8 @@ export class ModelService {
         if (attachments.length) ref.attachments = attachments
       }
       return { ref, scale: cdi.dbc.float(r, 4) || 1 }
-    } catch {
+    } catch (err) {
+      noteProblem(`Creature display ${displayId}`, err)
       return null
     }
   }
@@ -331,7 +333,8 @@ export class ModelService {
       if (!path) return null
       const wmo = /\.wmo$/i.test(path)
       return { ref: { path: wmo ? path : m2Path(path) }, wmo }
-    } catch {
+    } catch (err) {
+      noteProblem(`Game object display ${displayId}`, err)
       return null
     }
   }
@@ -453,7 +456,8 @@ export class ModelService {
             if (t.type === 0 && t.file) dt[i] = { path: t.file }
           })
           models.push({ model: file.model, textures: dt, geosets: null, scale: 1, placement: d.matrix })
-        } catch {
+        } catch (err) {
+          noteProblem(`${d.model} in ${path}`, err)
           failed++
         }
       }
@@ -907,7 +911,7 @@ export class ModelService {
     if (!data) throw new Error(`${path} was not found in the client's archives.`)
     const base = path.replace(/\.m2$/i, '')
     const skin = this.files.read(`${base}00.skin`)
-    // A Burning Crusade model (version below 264) has its views inside, and no .skin.
+    // A 2.x model (version below 264) has its views inside, and no .skin.
     if (!skin && data.readUInt32LE(4) >= 264) throw new Error(`${base}00.skin was not found in the client's archives.`)
     const names = this.animationNames()
     const file = new M2File(data, skin, path, names, (id, variation) =>

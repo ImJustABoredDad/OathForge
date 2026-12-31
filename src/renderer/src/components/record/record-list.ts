@@ -73,6 +73,8 @@ export interface RecordListConfig<L extends ListItem> {
   facets?: (item: L) => Facets
   /** A picture of the item's 3D model at the left of its row, drawn as the row scrolls into view (the list then uses a taller row); null: nothing to draw. */
   thumbnail?: (item: L) => { kind: ThumbKind; id: number } | null
+  /** A small icon in front of the row's name, made each time the row is drawn (so it must come from a cache). */
+  icon?: (item: L) => HTMLElement
   row: (item: L) => RowView
 }
 
@@ -361,6 +363,7 @@ export function createRecordList<L extends ListItem>(
       { class: `list-row${item.entry === active ? ' active' : ''}`, tabindex: '-1', style: `height:${ROW_HEIGHT}px` },
       thumbSlot(item),
       h('span', { class: 'list-entry' }, String(item.entry)),
+      config.icon?.(item) ?? null,
       h(
         'span',
         { class: 'list-main' },
@@ -393,7 +396,7 @@ export function createRecordList<L extends ListItem>(
     viewport.scrollTop = 0
     rebuild()
   }
-  const delayedSearch = debounce(applySearch, 120)
+  const delayedSearch = debounce(applySearch, 60)
   selection?.toggle.addEventListener('click', applySearch)
   input.addEventListener('input', () => {
     if (selection?.enabled()) applySearch()

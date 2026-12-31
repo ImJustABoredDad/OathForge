@@ -30,6 +30,7 @@ import {
   type GameVersionSettings,
   type PluginQuerySettings,
   type PluginSettingValues,
+  type PluginUpdateSettings,
   type UsageSettings
 } from '@shared/settings'
 import type { PluginOffer } from '@shared/plugin-store'
@@ -52,6 +53,7 @@ import { toast } from '../components/toast'
 import { sameFolder } from '@shared/text'
 import { folderInput } from '../components/folder-input'
 import { applyAppearance } from '../lib/theme'
+import { resetMenuOrder } from '../layout/menu-order'
 import { plural } from '@shared/text'
 import { infoTip } from '../components/info-tip'
 import {
@@ -62,6 +64,8 @@ import {
   pluginsWithSettings,
   saveAll
 } from '../plugins/plugin-settings'
+import { loadPlugins } from '../plugins/loader'
+import { updatePluginsByThemselves } from '../components/old-plugins'
 
 type StatusKind = '' | 'ok' | 'error' | 'busy'
 
@@ -91,6 +95,8 @@ interface Editable {
   gameVersion: GameVersionSettings
   /** Whether used tools are counted. */
   usage: UsageSettings
+  /** Whether plugins update by themselves, and whether old ones ask before they run. */
+  pluginUpdates: PluginUpdateSettings
 }
 
 export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
@@ -103,7 +109,8 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     pluginSettings: settings.pluginSettings,
     pluginQueries: settings.pluginQueries,
     gameVersion: settings.gameVersion,
-    usage: settings.usage
+    usage: settings.usage,
+    pluginUpdates: settings.pluginUpdates
   }
   let draft: Editable = structuredClone(saved)
 
@@ -179,6 +186,9 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     () => void window.api.logs.openFolder().catch((err) => toast(errorMessage(err), 'error'))
   )
 
+  const resetMenu = h('button', { class: 'btn' }, fa(faRotateLeft), 'Reset Menu Order')
+  resetMenu.addEventListener('click', () => void resetMenuOrder())
+
   // ── Client data panel ────────────────────────────────────────────
   const dbcFolder = folderInput({
     id: 'dbc-path',
@@ -217,7 +227,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
   const clientFolder = folderInput({
     id: 'client-path',
     placeholder: 'e.g. D:\\TrinityCore\\Client',
-    dialogTitle: 'WoW client folder (with Wow.exe)',
+    dialogTitle: 'Client folder (with its program and Data folder)',
     current: () => draft.clientData.clientPath,
     changed: (path) => {
       draft.clientData.clientPath = path
@@ -229,8 +239,8 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
   const clientNote = h('span', { class: 'field-note' })
   const launchExe = folderInput({
     id: 'launch-exe',
-    placeholder: 'Empty: Wow.exe in the client folder',
-    dialogTitle: 'Program Launch WoW starts',
+    placeholder: 'Empty: the client’s own program',
+    dialogTitle: 'Program Launch Client starts',
     current: () => draft.clientData.launchExe,
     changed: (path) => {
       draft.clientData.launchExe = path
@@ -239,7 +249,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     // Opens at the program picked now, or in the client folder.
     pick: () =>
       window.api.dialog.pickExe(
-        'Program Launch WoW starts',
+        'Program Launch Client starts',
         draft.clientData.launchExe.trim() || draft.clientData.clientPath.trim()
       )
   })
@@ -285,6 +295,16 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     draft.usage.share = usageBox.checked
     update()
   })
+  const autoUpdateBox = h('input', { type: 'checkbox' })
+  autoUpdateBox.addEventListener('change', () => {
+    draft.pluginUpdates.auto = autoUpdateBox.checked
+    update()
+  })
+  const askOldBox = h('input', { type: 'checkbox' })
+  askOldBox.addEventListener('change', () => {
+    draft.pluginUpdates.askOld = askOldBox.checked
+    update()
+  })
   const closeRunningBox = h('input', { type: 'checkbox' })
   closeRunningBox.addEventListener('change', () => {
     draft.clientData.closeRunningOnLaunch = closeRunningBox.checked
@@ -295,7 +315,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     const path = draft.clientData.clientPath.trim()
     if (!path) {
       clientNote.dataset.kind = ''
-      clientNote.textContent = 'Not set: no 3D models or item icons. Pick the folder with Wow.exe.'
+      clientNote.textContent = 'Not set: no 3D models or item icons. Pick the client folder.'
       return
     }
     const result = await window.api.client.check(path)
@@ -419,6 +439,8 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
     saveToSqlBox.checked = draft.mysql.saveToSql
     clearCacheBox.checked = draft.clientData.clearCacheOnLaunch
     usageBox.checked = draft.usage.share
+    autoUpdateBox.checked = draft.pluginUpdates.auto
+    askOldBox.checked = draft.pluginUpdates.askOld
     closeRunningBox.checked = draft.clientData.closeRunningOnLaunch
     checkDbc()
     checkClient()
@@ -485,6 +507,9 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       const versionChanged = draft.gameVersion.selected !== saved.gameVersion.selected
       await window.api.settings.update('gameVersion', draft.gameVersion)
       await window.api.settings.update('usage', draft.usage)
+      // Only when changed here: "Don't ask again" may have been ticked while this page was open.
+      const updatesChanged = JSON.stringify(draft.pluginUpdates) !== JSON.stringify(saved.pluginUpdates)
+      if (updatesChanged) await window.api.settings.update('pluginUpdates', draft.pluginUpdates)
       await window.api.settings.update('pluginQueries', draft.pluginQueries)
       await saveAll(draft.pluginSettings)
       saved = {
@@ -495,7 +520,8 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
         pluginSettings: (await window.api.settings.get()).pluginSettings,
         pluginQueries: (await window.api.settings.get()).pluginQueries,
         gameVersion: (await window.api.settings.get()).gameVersion,
-        usage: (await window.api.settings.get()).usage
+        usage: (await window.api.settings.get()).usage,
+        pluginUpdates: (await window.api.settings.get()).pluginUpdates
       }
       draft = structuredClone(saved)
       invalidateLookups()
@@ -504,6 +530,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       setStatus(pageStatus, 'ok', fa(faCircleCheck), 'Saved')
       // Every list, index and plugin was made for the other version's tables: the app starts over with the new one.
       if (versionChanged) window.location.reload()
+      else if (updatesChanged) void updatePluginsByThemselves().then(loadPlugins)
       return true
     } catch (err) {
       setStatus(pageStatus, 'error', fa(faCircleXmark), `Could not save: ${errorMessage(err)}`)
@@ -555,7 +582,8 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
       gameVersion: structuredClone(defaultSettings.gameVersion),
       appearance: structuredClone(defaultSettings.appearance),
       pluginSettings: {},
-      usage: structuredClone(draft.usage) // turned off stays off
+      usage: structuredClone(draft.usage), // turned off stays off
+      pluginUpdates: structuredClone(defaultSettings.pluginUpdates)
     }
     applyAppearance(draft.appearance)
     fillInputs()
@@ -1028,6 +1056,11 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
             'The colour of primary buttons, links, selections and highlights. Pick one of the presets or any colour of your own; the default is orange.\n\nIt is kept when you switch between dark and light.',
             [h('div', { class: 'accent-picker' }, accentInput, accentValue, ...accentSwatches, accentReset)],
             'accent-color'
+          ),
+          setting(
+            'Menu Order',
+            'Drag the group icons and the tools in the menu on the left to put them in the order you like. Or select one with the keyboard and move it with Alt and the arrow keys.\n\nThe order is kept when you update. Reset puts back the original one, at once.',
+            [h('div', { class: 'setting-actions' }, resetMenu)]
           )
         )
       ),
@@ -1086,33 +1119,33 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
         panelHeader(
           faHardDrive,
           'Data Settings',
-          'DBC files for names, and the WoW client for 3D models and icons. The server’s maps are under Default Plugins → Editor.'
+          'DBC files for names, and the game client for 3D models and icons. The server’s maps are under Default Plugins → Editor.'
         ),
         h(
           'div',
           { class: 'panel-body setting-list' },
           setting(
             'Client Folder',
-            'The 3.3.5 client folder, with Wow.exe.\n\nIts Data\\*.MPQ archives (and folder patches) supply 3D models, textures and icons; they are only ever read.',
+            'The 3.3.5 client folder, with its program and Data folder.\n\nIts Data\\*.MPQ archives (and folder patches) supply 3D models, textures and icons; they are only ever read.',
             [clientFolder.row, clientNote],
             'client-path'
           ),
           setting(
             'Launch Program',
-            'The program the sidebar’s Launch WoW button starts.\n\nLeave it empty for Wow.exe in the client folder. Pick another .exe for a renamed or patched client, or a launcher. A file name alone (like Wow-patched.exe) is looked for in the client folder.',
+            'The program the sidebar’s Launch Client button starts.\n\nLeave it empty for the client’s own program (Wow.exe). Pick another .exe for a renamed or patched client, or a launcher. A file name alone (like Client-patched.exe) is looked for in the client folder.',
             [launchExe.row],
             'launch-exe'
           ),
-          setting('Launch WoW', 'What the sidebar’s Launch WoW button does first.', [
+          setting('Launch Client', 'What the sidebar’s Launch Client button does first.', [
             check(
               clearCacheBox,
               'Delete the Cache folder every launch',
-              'Deletes the Cache folder in the client folder before Launch WoW starts the game, so the client asks the server again for the creature, item and quest data you changed here.'
+              'Deletes the Cache folder in the client folder before Launch Client starts it, so the client asks the server again for the creature, item and quest data you changed here.'
             ),
             check(
               closeRunningBox,
-              'Close the running WoW before launching',
-              'Before Launch WoW starts the game, closes the WoW already running from this client folder, and the Launch Program if it is running (unsaved game settings in it are lost), so only one is ever open.'
+              'Close the running client before launching',
+              'Before Launch Client starts it, closes the client already running from this folder, and the Launch Program if it is running (unsaved game settings in it are lost), so only one is ever open.'
             )
           ]),
           setting(
@@ -1130,7 +1163,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
         panelHeader(
           faSliders,
           'Other Settings',
-          'Where the app’s exports go, its log files, and the count of used tools.'
+          'Where the app’s exports go, plugin updates, its log files, and the count of used tools.'
         ),
         h(
           'div',
@@ -1147,6 +1180,18 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
             [check(customExportBox, 'Export DBC files to their own folder, outside the Exports folder')]
           ),
           exportFolderRow,
+          setting('Plugin Updates', 'For the plugins you installed, on or off.', [
+            check(
+              autoUpdateBox,
+              'Update plugins automatically',
+              'When Oath Forge starts, newer versions on our website are installed without asking. Your settings, saved data and files you added are kept, but changes you made to a plugin’s own files are replaced.\n\nOff: an Update button shows when there is a newer version.'
+            ),
+            check(
+              askOldBox,
+              'Ask before running plugins made for an older Oath Forge',
+              'They may have issues in this version. You are asked once for each version of a plugin: update it, run it anyway, or leave it off.\n\nOff: they run without asking.'
+            )
+          ]),
           setting(
             'Logs',
             'Every warning and error of the app and its plugins is written to OathForge.log, with the time and where it came from. Send that file along when you report a problem.\n\nPlugins have log files of their own in the plugins folder inside it. A file that reaches 5 MB is kept as .1.log and a new one is started.',
@@ -1182,7 +1227,7 @@ export async function renderSettings(root: HTMLElement): Promise<PageInstance> {
               'div',
               { class: 'field-note' },
               h('strong', {}, 'What is never in a report:'),
-              ' your name, email or account, your files, your database, or anything you make or type. Our website sees your internet address, as every website does, but doesn’t save it with the report.'
+              ' your name, email or account, your files, your database, or anything you make or type. Our website sees your internet address, as every website does, but doesn’t save it with the report. To count several copies on one connection as one user, it keeps a scrambled form of it for the day.'
             )
           ])
         )

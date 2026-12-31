@@ -7,9 +7,9 @@ import { SingleTableRepository } from '../database/single-table'
 import type { SettingsStore } from '../settings/store'
 import { sql } from '../database/queries'
 import { checkEntry, checkName, copySource } from '../database/repository'
+import { askToImport } from './not-imported'
 
 /** MySQL errors that mean the DBC database or its chartitles table isn't there. */
-const MISSING = new Set(['ER_NO_SUCH_TABLE', 'ER_BAD_DB_ERROR'])
 
 /**
  * CharTitles.dbc in the DBC database (settings: mysql.dbcDatabase): list, New, Duplicate,
@@ -87,13 +87,10 @@ export class CharTitleRepository extends SingleTableRepository<CharTitleListItem
   }
 
   private friendly(err: unknown): unknown {
-    const code = (err as { code?: string }).code
-    if (code && MISSING.has(code)) {
-      const db = this.settings.section('mysql').dbcDatabase
-      return new Error(
-        `There is no chartitles table in the ${db} database. Import CharTitles.dbc on the Import/Export tab first.`
-      )
-    }
-    return err
+    const db = this.settings.section('mysql').dbcDatabase
+    return askToImport(
+      err,
+      `There is no chartitles table in the ${db} database. Import CharTitles.dbc on the Import/Export tab first.`
+    )
   }
 }

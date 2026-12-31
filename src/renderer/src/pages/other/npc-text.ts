@@ -278,7 +278,10 @@ export function renderNpcText(root: HTMLElement, tab: OtherTabContext): PageInst
     },
     toListItem: (r) => {
       const entry = Number(r.template.ID)
-      const menus = indexOf('npcText').items().find((t) => t.entry === entry)?.menus ?? 0
+      const menus =
+        indexOf('npcText')
+          .items()
+          .find((t) => t.entry === entry)?.menus ?? 0
       return { entry, name: firstText(r.template).slice(0, 160), menus }
     },
     loadChips: async (id) => [menusText((await api.usage(id)).menus.length)],

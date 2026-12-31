@@ -106,7 +106,7 @@ export const itemTemplate: TableDef = {
     ...resistances(),
     col('delay', 'Speed (ms)', 'u16', 1000, { hint: 'Milliseconds between swings' }),
     col('ammo_type', 'Ammo', 'u8', 0, { control: { kind: 'select', options: E.AMMO_TYPE } }),
-    col('RangedModRange', 'Range modifier', 'float', 0, { hint: 'Bows, guns and crossbows; Blizzard items use 100' }),
+    col('RangedModRange', 'Range modifier', 'float', 0, { hint: 'Bows, guns and crossbows; most items use 100' }),
     ...spells(),
     col('bonding', 'Binding', 'u8', 0, { control: { kind: 'select', options: E.BONDING } }),
     col('description', 'Description', 'text', '', { maxLength: 255, hint: 'Orange text at the bottom of the tooltip' }),

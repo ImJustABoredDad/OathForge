@@ -33,6 +33,7 @@
  * "New Plugin" on the Plugins page writes core.d.ts and a types folder next to the script, so
  * editors such as VS Code complete everything below, in JavaScript too.
  */
+import type { GraphicsSettings } from './graphics'
 import type { Api } from './ipc'
 import type { AppearanceSettings } from './settings'
 import type { LootTableId } from './loot/tables'
@@ -443,7 +444,7 @@ export interface SlotContexts {
   'settings.section': Record<string, never>
   /** The Editor (map) info panel, under the selected creature or object. */
   'map.selection': { kind: 'creature' | 'gameobject'; guid: number; entry: number }
-  /** The sidebar, above Launch WoW. */
+  /** The sidebar, above Launch Client. */
   'sidebar.bottom': Record<string, never>
 }
 export type SlotName = keyof SlotContexts
@@ -512,6 +513,8 @@ export interface ModelViewer {
 /** What the world view draws and how (core.ui.createWorldView().setOptions). */
 export interface WorldViewOptions {
   viewDistance: number
+  /** How much it draws, and how finely (the Editor's Graphics window; all of it is needed). */
+  graphics: GraphicsSettings
   showCreatures: boolean
   showObjects: boolean
   showNames: boolean

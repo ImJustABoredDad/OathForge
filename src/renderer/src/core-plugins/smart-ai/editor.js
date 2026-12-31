@@ -975,6 +975,14 @@ export function createSmartAiEditor(core) {
     }
   }
 
+  /** Height of a row (.list-row in list.css), and the extra ones drawn above and below, so fast scrolling doesn't flash. */
+  const ROW_HEIGHT = 40
+  const OVERSCAN = 8
+  const resize = new ResizeObserver(() => renderListRows())
+  /** The scripts that pass the filter, in the list's order. */
+  let shown = []
+  const shownName = (s) => s.name || (s.entry < 0 ? `Spawn ${-s.entry}` : `${scriptTypeName(s.type)} ${s.entry}`)
+
   function renderList() {
     if (!ui) return
     const text = state.text.trim().toLowerCase()
@@ -983,8 +991,6 @@ export function createSmartAiEditor(core) {
         (state.type === 'all' || s.type === state.type) &&
         (!text || String(s.entry).includes(text) || s.name.toLowerCase().includes(text))
     )
-    const open = state.script
-    const shownName = (s) => s.name || (s.entry < 0 ? `Spawn ${-s.entry}` : `${scriptTypeName(s.type)} ${s.entry}`)
     const compare = {
       entry: (a, b) => a.entry - b.entry || a.type - b.type,
       name: (a, b) => collator.compare(shownName(a), shownName(b)) || a.entry - b.entry,
@@ -998,36 +1004,48 @@ export function createSmartAiEditor(core) {
         ? `${found.length.toLocaleString()} of ${state.list.length.toLocaleString()} scripts`
         : `${found.length.toLocaleString()} script${found.length === 1 ? '' : 's'}`
     ui.reload.classList.toggle('spinning', state.loading)
-    ui.list.replaceChildren(
-      ...kids([
-        ...(state.listError ? [h('div', { class: 'sai-more', style: 'color:var(--error)' }, state.listError)] : []),
-        ...found.map((s) => {
-          const item = h(
-            'button',
-            {
-              class: 'list-row' + (open && open.type === s.type && open.entry === s.entry ? ' active' : ''),
-              type: 'button'
-            },
-            h('span', { class: 'list-entry' }, String(s.entry)),
+    shown = found
+    const note = state.listError
+      ? h('div', { class: 'sai-more', style: 'color:var(--error)' }, state.listError)
+      : !found.length && !state.loading
+        ? h('div', { class: 'sai-more' }, state.list.length ? 'No script matches.' : 'No scripts yet.')
+        : null
+    ui.spacer.style.height = `${found.length * ROW_HEIGHT}px`
+    ui.note.replaceChildren(...kids([note]))
+    renderListRows()
+  }
+
+  /** Draws only the rows in (or near) the visible part of the list: there are thousands of scripts. */
+  function renderListRows() {
+    if (!ui) return
+    const open = state.script
+    const first = Math.max(0, Math.floor(ui.list.scrollTop / ROW_HEIGHT) - OVERSCAN)
+    const last = Math.ceil((ui.list.scrollTop + ui.list.clientHeight) / ROW_HEIGHT) + OVERSCAN
+    ui.layer.style.transform = `translateY(${first * ROW_HEIGHT}px)`
+    ui.layer.replaceChildren(
+      ...shown.slice(first, last).map((s) => {
+        const item = h(
+          'button',
+          {
+            class: 'list-row' + (open && open.type === s.type && open.entry === s.entry ? ' active' : ''),
+            type: 'button'
+          },
+          h('span', { class: 'list-entry' }, String(s.entry)),
+          h(
+            'span',
+            { class: 'list-main' },
+            h('span', { class: 'list-name' }, shownName(s)),
             h(
               'span',
-              { class: 'list-main' },
-              h('span', { class: 'list-name' }, shownName(s)),
-              h(
-                'span',
-                { class: 'list-sub' },
-                `${scriptTypeName(s.type)}${(s.type === 0 && s.ai !== 'SmartAI') || (s.type === 1 && s.ai !== 'SmartGameObjectAI') ? ' · not using SmartAI' : ''}`
-              )
-            ),
-            h('span', { class: 'list-meta' }, h('span', {}, plural(s.events, 'event')))
-          )
-          ui.selection.bind(item, s, () => openScript(s.type, s.entry))
-          return item
-        }),
-        !found.length && !state.loading && !state.listError
-          ? h('div', { class: 'sai-more' }, state.list.length ? 'No script matches.' : 'No scripts yet.')
-          : null
-      ])
+              { class: 'list-sub' },
+              `${scriptTypeName(s.type)}${(s.type === 0 && s.ai !== 'SmartAI') || (s.type === 1 && s.ai !== 'SmartGameObjectAI') ? ' · not using SmartAI' : ''}`
+            )
+          ),
+          h('span', { class: 'list-meta' }, h('span', {}, plural(s.events, 'event')))
+        )
+        ui.selection.bind(item, s, () => openScript(s.type, s.entry))
+        return item
+      })
     )
   }
 
@@ -1289,9 +1307,15 @@ export function createSmartAiEditor(core) {
       },
       icon('rotate')
     )
+    const note = h('div', {})
+    const spacer = h('div', { class: 'list-spacer' })
+    const layer = h('div', { class: 'list-layer' })
     ui = {
       root,
-      list: h('div', { class: 'list-rows' }),
+      list: h('div', { class: 'list-rows' }, note, spacer, layer),
+      note,
+      spacer,
+      layer,
       count: h('span', {}),
       foot: null,
       sortButtons,
@@ -1348,6 +1372,9 @@ export function createSmartAiEditor(core) {
     ui.scroll = h('div', { class: 'sai-scroll' }, ui.body)
     ui.mainFoot = h('div', { class: 'list-footer muted' }, ui.mainCount)
     core.ui.addScrollTop?.(ui.list, ui.foot)
+    ui.list.addEventListener('scroll', renderListRows, { passive: true })
+    resize.disconnect()
+    resize.observe(ui.list)
     core.ui.addScrollTop?.(ui.scroll, ui.mainFoot)
 
     ui.selection = createSelection(
@@ -1418,6 +1445,7 @@ export function createSmartAiEditor(core) {
       dispose() {
         document.removeEventListener('keydown', onKey)
         clearTimeout(checkTimer)
+        resize.disconnect()
         ui = null
       }
     }

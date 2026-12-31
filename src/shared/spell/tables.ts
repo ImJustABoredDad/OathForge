@@ -398,7 +398,16 @@ export interface SpellListItem {
   auras: number[]
   family: number
   icon: number
+  /** The item a crafting spell makes (0: it isn't one): the game shows that item's icon for it. */
+  item: number
 }
+
+/**
+ * The item a crafting spell makes: a trade spell (attribute 0x20) whose first effect is Create Item (24). Most have
+ * the same few icons in Spell.dbc, and the game's crafting window shows the item's icon instead. 0 for other spells.
+ */
+export const craftedItem = (attributes: number, effect: number, item: number): number =>
+  effect === 24 && (attributes & 0x20) !== 0 ? item : 0
 
 /** Rows of the DBC database's small tables that the editor's dropdowns and tooltip texts use. */
 export interface SpellLists {

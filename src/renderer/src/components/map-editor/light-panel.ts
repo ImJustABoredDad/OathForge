@@ -17,7 +17,7 @@ import type { TerrainEditor } from './terrain-editor'
 /**
  * The Lights tool's panels. Left: the map's lights, nearest first (click one; the global light colours everywhere no
  * local light reaches), Add (then click the map), the selected light's radius and fade, Save. Right: the
- * presets (Blizzard's zone lights, light-presets.ts) and its colours over the day, a strip each: pick a colour to set it at the time of day shown, click a strip to go to that
+ * presets (the client's own zone lights, light-presets.ts) and its colours over the day, a strip each: pick a colour to set it at the time of day shown, click a strip to go to that
  * time. The rest (exact position, radii in yards, the LightParams id) is under "Exact values".
  */
 

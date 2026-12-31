@@ -13,6 +13,7 @@ import type { Option } from '@shared/schema'
 import type { MapObject, ObjectDetails } from '@shared/world'
 import type { WorldView } from '../world/world-view'
 import { errorMessage, h } from '../../lib/dom'
+import { copyText } from '../../lib/clipboard'
 import { fa } from '../../lib/icons'
 import { resolveLookup } from '../../lib/lookup-cache'
 import { navigate } from '../../lib/navigation'
@@ -445,9 +446,6 @@ export class InfoPanel {
   }
 
   private copy(text: string): void {
-    void navigator.clipboard.writeText(text).then(
-      () => this.options.onCopied(text),
-      () => {}
-    )
+    void copyText(text).then((ok) => ok && this.options.onCopied(text))
   }
 }

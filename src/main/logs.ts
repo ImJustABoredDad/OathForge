@@ -1,4 +1,4 @@
-import { app, ipcMain, shell } from 'electron'
+import { app, ipcMain } from 'electron'
 import {
   appendFileSync,
   closeSync,
@@ -14,6 +14,7 @@ import { release } from 'node:os'
 import { dirname, join } from 'node:path'
 import { LOG_FILE_NAME, logText, type LogEntry, type LogLevel } from '@shared/logs'
 import { dataFolder } from './folders'
+import { openFolder, openPath } from './open-path'
 
 /**
  * The log files, in a logs folder next to settings.json:
@@ -142,9 +143,7 @@ export function appLog(plugin: string): Writer {
 
 /** Opens the app's log in the program .log files open with, or the logs folder. */
 export async function openLogs(what: 'file' | 'folder'): Promise<void> {
-  mkdirSync(logsFolder(), { recursive: true })
-  const error = await shell.openPath(what === 'file' ? join(logsFolder(), 'OathForge.log') : logsFolder())
-  if (error) throw new Error(error)
+  await (what === 'file' ? openPath(join(logsFolder(), 'OathForge.log')) : openFolder(logsFolder()))
 }
 
 /** The last lines of the app's log, up to `most` bytes of them; '' when there is none. */
@@ -215,7 +214,8 @@ export function startLogging(): void {
       try {
         return await listener(event, ...args)
       } catch (err) {
-        logApp('error', channel, err)
+        // AbortError: the app stopped the work itself (closing, or another game version picked).
+        if (!(err instanceof Error && err.name === 'AbortError')) logApp('error', channel, err)
         throw err
       }
     })

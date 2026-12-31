@@ -19,6 +19,8 @@ export interface ModalOptions {
   /** Called when closed with Escape, the × button or a click outside. */
   onCancel?: () => void
   width?: number
+  /** Added to the overlay's classes, for a window that sits somewhere else or looks different. */
+  className?: string
   /** Shown on the left of the footer, across from the buttons (e.g. a "Don't ask again" box). */
   footerStart?: Node
 }
@@ -75,7 +77,7 @@ export function openModal(options: ModalOptions): Modal {
       : null
   )
   if (options.width) dialog.style.width = `${options.width}px`
-  const overlay = h('div', { class: 'modal-overlay' }, dialog)
+  const overlay = h('div', { class: `modal-overlay ${options.className ?? ''}`.trim() }, dialog)
 
   function setBusy(busy: boolean): void {
     buttons.forEach((b) => (b.el.disabled = busy))

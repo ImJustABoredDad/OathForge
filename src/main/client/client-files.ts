@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { MpqArchive } from './mpq'
@@ -11,6 +12,8 @@ interface Source {
   name: string
   /** undefined: not here; null: deleted by this source. */
   read(file: string): Buffer | null | undefined
+  /** Whether it has the file, without reading it; null: deleted by this source. */
+  has(file: string): boolean | null
   /** The names of the files it holds, as far as it can tell (an archive's (listfile)). */
   names?(): string[]
   close(): void
@@ -40,9 +43,17 @@ class FolderSource implements Source {
     return this.files
   }
 
+  private pathOf(file: string): string | undefined {
+    return this.scan().get(file.toLowerCase().replace(/\//g, '\\'))
+  }
+
   read(file: string): Buffer | undefined {
-    const path = this.scan().get(file.toLowerCase().replace(/\//g, '\\'))
+    const path = this.pathOf(file)
     return path ? readFileSync(path) : undefined
+  }
+
+  has(file: string): boolean {
+    return this.pathOf(file) !== undefined
   }
 
   names(): string[] {
@@ -88,9 +99,56 @@ export class ClientFiles {
     return readdirSync(path).some((f) => /\.mpq$/i.test(f)) ? path : null
   }
 
+  /**
+   * A mark that changes when the client's archives do (their names, sizes and times): what was made from their files
+   * can be kept until then. Of a folder named like an archive, only the files under `prefix` count.
+   */
+  static fingerprint(path: string, prefix: string): string {
+    const data = ClientFiles.dataFolder(path)
+    if (!data) return ''
+    const marks: string[] = []
+    const add = (file: string): void => {
+      const stat = statSync(file)
+      marks.push(`${file.slice(data.length)}:${stat.size}:${stat.mtimeMs}`)
+    }
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isDirectory()) walk(join(dir, entry.name))
+        else add(join(dir, entry.name))
+      }
+    }
+    for (const archive of ClientFiles.archives(data)) {
+      if (!statSync(archive.path).isDirectory()) add(archive.path)
+      else {
+        const dir = join(archive.path, ...prefix.split('\\'))
+        if (existsSync(dir)) walk(dir)
+      }
+    }
+    return createHash('sha1').update(marks.join('\n')).digest('hex')
+  }
+
+  /** The archives of a Data folder (and the folders named like one), highest priority first. */
+  private static archives(data: string): { name: string; path: string; locale: boolean }[] {
+    const found: { name: string; path: string; locale: boolean }[] = []
+    const scan = (dir: string, locale: boolean): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (/\.mpq$/i.test(entry.name)) found.push({ name: entry.name, path: join(dir, entry.name), locale })
+        else if (!locale && entry.isDirectory() && /^[a-z]{2}[A-Z]{2}$/.test(entry.name))
+          scan(join(dir, entry.name), true)
+      }
+    }
+    scan(data, false)
+    return found.sort((a, b) => priority(b.name, b.locale) - priority(a.name, a.locale) || b.name.localeCompare(a.name))
+  }
+
   /** Whether a file exists (and isn't deleted by a patch). */
   has(file: string): boolean {
-    return this.read(file) !== null
+    for (const source of this.open()) {
+      const found = source.has(file)
+      if (found === null) return false
+      if (found) return true
+    }
+    return false
   }
 
   /** The file from the highest-priority archive that has it, or null. */
@@ -146,18 +204,8 @@ export class ClientFiles {
     if (!path) throw new ClientFilesUnavailable('Set the client folder under Settings → Data Settings to see models.')
     if (!data) throw new ClientFilesUnavailable(`No Data folder with .MPQ archives in ${path}.`)
 
-    const found: { name: string; path: string; locale: boolean }[] = []
-    const scan = (dir: string, locale: boolean): void => {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (/\.mpq$/i.test(entry.name)) found.push({ name: entry.name, path: join(dir, entry.name), locale })
-        else if (!locale && entry.isDirectory() && /^[a-z]{2}[A-Z]{2}$/.test(entry.name))
-          scan(join(dir, entry.name), true)
-      }
-    }
-    scan(data, false)
-    found.sort((a, b) => priority(b.name, b.locale) - priority(a.name, a.locale) || b.name.localeCompare(a.name))
     this.failures = []
-    for (const f of found) {
+    for (const f of ClientFiles.archives(data)) {
       try {
         if (statSync(f.path).isDirectory()) this.sources.push(new FolderSource(f.name, f.path))
         else {
@@ -165,6 +213,7 @@ export class ClientFiles {
           this.sources.push({
             name: f.name,
             read: (file) => archive.read(file),
+            has: (file) => archive.has(file),
             names: () => {
               const list = archive.read('(listfile)')
               return list
@@ -178,6 +227,7 @@ export class ClientFiles {
           })
         }
       } catch (err) {
+        console.warn(`Client archive ${f.name}:`, err)
         this.failures.push(`${f.name}: ${errorText(err)}`)
       }
     }

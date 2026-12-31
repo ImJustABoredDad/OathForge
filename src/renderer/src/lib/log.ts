@@ -46,11 +46,14 @@ export function noteCaught(err: unknown): void {
   report('error', 'window', err)
 }
 
-/** An error message shown to the user (a toast, a status text, a dialog's error). */
-export function noteShown(message: string): void {
+/**
+ * An error message shown to the user (a toast, a status text, a dialog's error). `level` is 'info' where they are mostly
+ * hints ("Click on the ground to place it."): what really failed there came through errorMessage, which logs the error.
+ */
+export function noteShown(message: string, level: LogLevel = 'error'): void {
   if (!message.trim() || isRecent(message)) return
   remember(message)
-  writeLog({ level: 'error', source: 'message', text: message })
+  writeLog({ level, source: 'message', text: message })
 }
 
 for (const [method, level] of [

@@ -290,6 +290,33 @@ export interface Spawn {
   rows: number
 }
 
+/** What particles of one texture and blend are drawn with (`shared`: the uniforms all of them have in common). */
+export function createParticleMaterial(
+  blend: number,
+  texture: Texture | null,
+  shared: Record<string, IUniform>
+): ShaderMaterial {
+  const material = new ShaderMaterial({
+    glslVersion: GLSL3,
+    vertexShader: VERTEX,
+    fragmentShader: FRAGMENT,
+    uniforms: {
+      ...shared,
+      map: { value: texture },
+      uHasMap: { value: !!texture },
+      uAlphaTest: { value: blend === 1 ? 0.3 : 0.01 }
+    },
+    transparent: blend !== 0,
+    blending: NormalBlending,
+    depthWrite: false,
+    side: DoubleSide,
+    // One pass: three draws transparent two-sided things twice (back, then front).
+    forceSinglePass: true
+  })
+  if (blend >= 3) makeAdditive(material)
+  return material
+}
+
 /** The particles of every emitter that draws with one texture and blend: one instanced draw. */
 class Batch {
   readonly mesh: Mesh
@@ -307,24 +334,7 @@ class Batch {
   lastDeath = 0
 
   constructor(texture: Texture | null, blend: number, shared: Record<string, IUniform>) {
-    this.material = new ShaderMaterial({
-      glslVersion: GLSL3,
-      vertexShader: VERTEX,
-      fragmentShader: FRAGMENT,
-      uniforms: {
-        ...shared,
-        map: { value: texture },
-        uHasMap: { value: !!texture },
-        uAlphaTest: { value: blend === 1 ? 0.3 : 0.01 }
-      },
-      transparent: blend !== 0,
-      blending: NormalBlending,
-      depthWrite: false,
-      side: DoubleSide,
-      // One pass: three draws transparent two-sided things twice (back, then front).
-      forceSinglePass: true
-    })
-    if (blend >= 3) makeAdditive(this.material)
+    this.material = createParticleMaterial(blend, texture, shared)
     this.geometry.setAttribute('corner', new BufferAttribute(new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1]), 2))
     this.geometry.setIndex([0, 1, 2, 0, 2, 3])
     this.grow(256)

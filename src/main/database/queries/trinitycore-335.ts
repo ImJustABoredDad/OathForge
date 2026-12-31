@@ -292,11 +292,14 @@ WHERE v.ExtendedCost = ? ORDER BY v.entry, v.slot, v.item`,
     "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND EXTRA LIKE '%auto_increment%'",
   'profession.count_abilities': 'SELECT COUNT(*) AS n FROM skilllineability WHERE skill_line = ?',
   'profession.count_races': 'SELECT COUNT(*) AS n FROM skillraceclassinfo WHERE skill_id = ?',
+  'profession.crafting_spells':
+    'SELECT id FROM spell WHERE id IN (?) AND effect_1 = 24 AND effect_item_type_1 > 0 AND (attributes & 32) <> 0',
   'profession.default_rule': `SELECT r.* FROM skillraceclassinfo r JOIN skillline s ON s.id = r.skill_id
     WHERE s.category = 11 ORDER BY r.skill_id, r.id LIMIT 1`,
   'profession.delete_abilities': 'DELETE FROM skilllineability WHERE skill_line = ?',
   'profession.delete_races': 'DELETE FROM skillraceclassinfo WHERE skill_id = ?',
   'profession.delete_skill': 'DELETE FROM skillline WHERE id = ?',
+  'profession.icons': 'SELECT id, icon_id FROM skillline WHERE icon_id > 0',
   'profession.insert_ability': 'INSERT INTO skilllineability SET ?',
   'profession.insert_race': 'INSERT INTO skillraceclassinfo SET ?',
   'profession.insert_skill': 'INSERT INTO skillline SET ?',
@@ -381,6 +384,8 @@ WHERE v.ExtendedCost = ? ORDER BY v.entry, v.slot, v.item`,
   'spell.count_recipes': 'SELECT COUNT(*) AS n FROM skilllineability WHERE spell_id = ?',
   'spell.durations': 'SELECT id, base_duration, per_level, max_duration FROM spellduration ORDER BY id',
   'spell.focus_objects': 'SELECT id, name_enus AS name FROM spellfocusobject ORDER BY id',
+  'spell.crafted_items': `SELECT id, effect_item_type_1 AS item FROM spell
+    WHERE effect_1 = 24 AND effect_item_type_1 > 0 AND (attributes & 32) <> 0`,
   'spell.icons': 'SELECT id, name FROM spellicon ORDER BY id',
   'spell.list': `SELECT id, spell_name_enus, spell_subtext_enus, effect_1, effect_2, effect_3,
     effect_apply_aura_name_1, effect_apply_aura_name_2, effect_apply_aura_name_3, spell_class_set, spell_icon_id

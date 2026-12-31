@@ -24,6 +24,7 @@ import {
 import type { M2Batch, TextureData } from '@shared/model'
 import { LIGHTING_GLSL, type WorldUniforms } from './lighting'
 import type { RequestQueue } from './queue'
+import { worldData } from './world-data'
 
 /**
  * Materials for M2 doodads, WMOs and the sky dome: one shader, lit like the terrain (Noggit's
@@ -296,7 +297,7 @@ export class ModelTextures {
       entry = {
         refs: 0,
         texture: this.queue
-          .run(priority, () => window.api.world.texture({ path, maxSize: this.maxSize }))
+          .run(priority, () => worldData.texture({ path, maxSize: this.maxSize }))
           .then((data) => (data ? makeTexture(data, flags) : null))
           .catch(() => null)
       }

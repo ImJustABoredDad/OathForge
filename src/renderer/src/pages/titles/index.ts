@@ -55,7 +55,9 @@ function findIssues(record: CharTitleRecord): EditorIssue[] {
       'mask_id',
       `Bit index ${mask} is past the ${TITLE_MASK_LIMIT} bits characters have for titles (0–${TITLE_MASK_LIMIT - 1}); nobody could get it.`
     )
-  const same = indexOf('titles').items().filter((t) => t.mask === mask && t.entry !== id)
+  const same = indexOf('titles')
+    .items()
+    .filter((t) => t.mask === mask && t.entry !== id)
   if (same.length)
     add(
       'warning',

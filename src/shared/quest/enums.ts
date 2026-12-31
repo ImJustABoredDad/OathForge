@@ -35,7 +35,7 @@ export const QUEST_FLAGS = optionList([
   [0x10, 'Has condition', 'QUEST_FLAGS_HAS_CONDITION: not used currently'],
   [0x20, 'Hide reward POI', 'QUEST_FLAGS_HIDE_REWARD_POI: not used currently'],
   [0x40, 'Raid', 'QUEST_FLAGS_RAID: can be completed in a raid group'],
-  [0x80, 'TBC', 'QUEST_FLAGS_TBC: not used currently'],
+  [0x80, '2.x', 'QUEST_FLAGS_TBC: not used currently'],
   [0x100, 'No money from XP', 'QUEST_FLAGS_NO_MONEY_FROM_XP: not used currently'],
   [0x200, 'Hidden rewards', 'QUEST_FLAGS_HIDDEN_REWARDS: items and money only shown when turning in'],
   [0x400, 'Tracking', 'QUEST_FLAGS_TRACKING: rewarded automatically on completion, never shown in the quest log'],

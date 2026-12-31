@@ -1,4 +1,9 @@
-import { faCircleExclamation, faTableColumns, faTriangleExclamation, type IconDefinition } from '@fortawesome/free-solid-svg-icons'
+import {
+  faCircleExclamation,
+  faTableColumns,
+  faTriangleExclamation,
+  type IconDefinition
+} from '@fortawesome/free-solid-svg-icons'
 import { col, fieldOf, type FieldDef, type Row, type TableDef, type Value } from '@shared/schema'
 import { h } from '../../lib/dom'
 import { fa } from '../../lib/icons'
@@ -215,7 +220,11 @@ export class RecordEditor<R> {
       id: OTHER_TAB,
       label: 'Other columns',
       icon: faTableColumns,
-      render: (ctx) => [ctx.section({ title: 'Columns with no place of their own', columns }, table, 't', () => this.config.main(this.draft))],
+      render: (ctx) => [
+        ctx.section({ title: 'Columns with no place of their own', columns }, table, 't', () =>
+          this.config.main(this.draft)
+        )
+      ],
       isDirty: (draft, original) => columns.some((c) => this.config.main(draft)[c] !== this.config.main(original)[c])
     }
     this.tabs.add({ id: OTHER_TAB, label: 'Other columns', icon: faTableColumns })

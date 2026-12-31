@@ -113,7 +113,10 @@ export function replaceEngine<N extends EngineName>(
   version++
   listeners.forEach((l) => l())
   return () => {
-    layers.set(name, (layers.get(name) ?? []).filter((l) => l !== layer))
+    layers.set(
+      name,
+      (layers.get(name) ?? []).filter((l) => l !== layer)
+    )
     resolved.delete(name)
     version++
     listeners.forEach((l) => l())

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { M2Model, TextureData } from '@shared/model'
 import type { LiquidFrames, ModelRef, TerrainTile, WorldTextureRequest, WorldWmo } from '@shared/world'
 import { decodeBlp } from '../client/blp'
-import { createClientFiles } from '../client/client-files'
+import { ClientFilesUnavailable, createClientFiles } from '../client/client-files'
 import type { ClientFilesLike } from '../engine'
 import { M2File } from '../client/m2'
 import { readWmo } from '../client/wmo'
@@ -26,8 +26,11 @@ export type WorldJob =
   | { kind: 'areas'; directory: string; tiles: number[]; workFolder?: string }
   /** The highest placement uniqueId (MDDF, MODF) in some tiles (0 when they have none). */
   | { kind: 'uniqueIds'; directory: string; tiles: number[]; workFolder?: string }
+  /** The names of the client's files under a path prefix (all of them, or its terrain textures or models), sorted. */
+  | { kind: 'list'; prefix: string; only?: 'textures' | 'models' }
 
-export type WorldJobResult = TerrainTile | M2Model | WorldWmo | TextureData | LiquidFrames | Uint32Array | number | null
+export type WorldJobResult =
+  TerrainTile | M2Model | WorldWmo | TextureData | LiquidFrames | Uint32Array | string[] | number | null
 
 /** Liquid textures are all this size (a frame is 64 KB; water is seen from afar). */
 const LIQUID_SIZE = 128
@@ -70,7 +73,25 @@ export class WorldLoader {
         return this.areas(job.directory, job.tiles, job.workFolder)
       case 'uniqueIds':
         return this.highestUniqueId(job.directory, job.tiles, job.workFolder)
+      case 'list':
+        return this.list(job.prefix, job.only)
     }
+  }
+
+  /** From the archives' file lists: empty when they have none, or there is no client. */
+  private list(prefix: string, only?: 'textures' | 'models'): string[] {
+    let names: string[]
+    try {
+      names = this.files.list?.(prefix) ?? []
+    } catch (err) {
+      if (err instanceof ClientFilesUnavailable) return []
+      throw err
+    }
+    // Without the specular and height companions, and without the group files of WMOs.
+    if (only === 'textures') names = names.filter((name) => /\.blp$/i.test(name) && !/_[sh]\.blp$/i.test(name))
+    if (only === 'models')
+      names = names.filter((name) => /\.m2$/i.test(name) || (/\.wmo$/i.test(name) && !/_\d{3}\.wmo$/i.test(name)))
+    return names.sort(new Intl.Collator(undefined, { sensitivity: 'base' }).compare)
   }
 
   /** `tiles`: tile indices (y * 64 + x). */
@@ -115,7 +136,7 @@ export class WorldLoader {
     if (!data) throw new Error(`${path} was not found in the client's archives.`)
     const base = path.replace(/\.m2$/i, '')
     const skin = this.files.read(`${base}00.skin`)
-    // A Burning Crusade model (version below 264) has its views inside, and no .skin.
+    // A 2.x model (version below 264) has its views inside, and no .skin.
     if (!skin && data.readUInt32LE(4) >= 264) throw new Error(`${base}00.skin was not found in the client's archives.`)
     const file = new M2File(data, skin, path, NO_NAMES, (id, variation) =>
       this.files.read(`${base}${String(id).padStart(4, '0')}-${String(variation).padStart(2, '0')}.anim`)

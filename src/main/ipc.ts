@@ -1,12 +1,12 @@
-import { BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
-import { mkdirSync } from 'node:fs'
+import { BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron'
 import { readFile, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { decodeGrayPng, encodeGrayPng } from './client/png'
 import { exportFolders } from './exports'
+import { openFolder } from './open-path'
 import { recorder } from './database/recorder'
 import type { GameObjectRepository } from './database/gameobjects'
-import { IpcChannel, RECORD_APIS, recordChannel, type RecordApiName } from '@shared/ipc'
+import { IpcChannel, RECORD_APIS, recordChannel, type ListApiName, type RecordApiName } from '@shared/ipc'
 import type { LookupKind } from '@shared/lookups'
 import type { MySqlSettings, Settings, SettingsSection } from '@shared/settings'
 import { testConnection } from './database/connection-test'
@@ -33,9 +33,11 @@ import type { ModelService } from './client/models'
 import type { Tooltips } from './client/tooltips'
 import type { Lookups } from './lookups'
 import type { WorldService } from './world/service'
-import type { ServerData } from './server-data'
+import type { WorldWorkers } from './world/workers'
+import type { ServerDataThread } from './server-data/thread'
 import type { NavMode } from '@shared/server-data'
 import type { MapObjectRepository } from './world/objects'
+import { serveWorldData } from './world/data-port'
 import type { ModelRef, WorldTextureRequest } from '@shared/world'
 import type { GrayImage, MapLightsEdit, MinimapTile, NewMapOptions, TerrainEdit, WorldEdits } from '@shared/world-edit'
 import type { SettingsStore } from './settings/store'
@@ -43,6 +45,7 @@ import type { CoreBackends } from './core-backends'
 import type { VersionService } from './versions'
 import type { PluginHost } from './plugins/host'
 import type { PluginStore } from './plugins/store'
+import type { AppLinks } from './app-links'
 import type { QueryCatalog } from './database/queries'
 import type { UpdateService } from './updates/service'
 import type { AccountService } from './account/service'
@@ -78,10 +81,12 @@ export interface Services {
   displays: DisplayCatalog
   displayUsers: DisplayRepository
   world: WorldService
-  serverData: ServerData
+  worldWorkers: WorldWorkers
+  serverData: ServerDataThread
   mapObjects: MapObjectRepository
   plugins: PluginHost
   pluginStore: PluginStore
+  links: AppLinks
   updates: UpdateService
   account: AccountService
   usage: UsageService
@@ -90,13 +95,6 @@ export interface Services {
 }
 
 /** Every IPC handler lives here, one per channel in IpcChannel. */
-/** Opens the app's query set folder in Explorer. */
-async function openQueriesFolder(folder: string): Promise<void> {
-  mkdirSync(folder, { recursive: true })
-  const error = await shell.openPath(folder)
-  if (error) throw new Error(error)
-}
-
 export function registerIpc({
   settings,
   backends,
@@ -121,9 +119,11 @@ export function registerIpc({
   displayUsers,
   mapObjects,
   world,
+  worldWorkers,
   serverData,
   plugins,
   pluginStore,
+  links,
   updates,
   account,
   usage,
@@ -138,7 +138,7 @@ export function registerIpc({
     // A core plugin turned off lets go of what its services hold.
     if (section === 'plugins') backends.sync()
     // A plugin turned on or off, or another game version picked: the file readers follow.
-    if (section === 'plugins' || section === 'gameVersion') await versions.sync()
+    if (section === 'plugins' || section === 'pluginUpdates' || section === 'gameVersion') await versions.sync()
     return result
   })
 
@@ -209,6 +209,13 @@ export function registerIpc({
     for (const method of methods) ipcMain.handle(recordChannel(prefix, method), (_e, ...args) => repo[method]!(...args))
   }
 
+  ipcMain.handle(IpcChannel.listText, async (_e, name: ListApiName | 'displays', kind?: string) => {
+    if (name === 'displays') return JSON.stringify(await displayList(kind as DisplayKind))
+    if (!Object.hasOwn(records, name)) throw new Error(`There is no list called ${String(name)}.`)
+    const repo = records[name] as unknown as { list(kind?: string): Promise<unknown[]> }
+    return JSON.stringify(await repo.list(kind))
+  })
+
   ipcMain.handle(IpcChannel.lookupResolve, (_e, kind: LookupKind, ids: (number | string)[]) =>
     lookups.resolve(kind, ids)
   )
@@ -224,6 +231,7 @@ export function registerIpc({
       files.has('(listfile)')
       return { ok: true, archives: files.count(), error: files.problems().join('; ') || undefined }
     } catch (err) {
+      console.warn('Client folder:', err)
       return { ok: false, archives: 0, error: errorText(err) }
     } finally {
       files.close()
@@ -264,13 +272,14 @@ export function registerIpc({
   ipcMain.handle(IpcChannel.displayOutfit, (_e, pieces: OutfitPiece[], options: ItemSceneOptions) =>
     models.outfitScene(pieces, options)
   )
-  ipcMain.handle(IpcChannel.displayList, async (_e, kind: DisplayKind) => {
+  const displayList = async (kind: DisplayKind): Promise<unknown[]> => {
     const list = displays.list(kind)
     if (kind !== 'item') return list
     // Item displays also say what kind of items use them (when the world database can tell).
     const types = await displayUsers.itemTypes().catch(() => null)
     return types ? list.map((item) => ({ ...item, facets: types.get(item.entry) })) : list
-  })
+  }
+  ipcMain.handle(IpcChannel.displayList, (_e, kind: DisplayKind) => displayList(kind))
   ipcMain.handle(IpcChannel.displayDetails, (_e, kind: DisplayKind, id: number) => displays.details(kind, id))
   ipcMain.handle(IpcChannel.displayScene, (_e, kind: DisplayKind, id: number, options: ItemSceneOptions) =>
     displays.scene(kind, id, options)
@@ -279,6 +288,7 @@ export function registerIpc({
     kind === 'spell' ? displays.spellUsers(id) : displayUsers.users(kind, id)
   )
 
+  serveWorldData(world, worldWorkers, mapObjects)
   ipcMain.handle(IpcChannel.worldMaps, () => world.maps())
   ipcMain.handle(IpcChannel.worldMap, (_e, id: number) => world.map(id))
   ipcMain.handle(IpcChannel.worldTile, (_e, mapId: number, x: number, y: number) => world.tile(mapId, x, y))
@@ -287,7 +297,7 @@ export function registerIpc({
   ipcMain.handle(IpcChannel.worldObjectDetails, (_e, kind: 'creature' | 'gameobject', guid: number) =>
     mapObjects.details(kind, guid)
   )
-  ipcMain.handle(IpcChannel.worldAreas, (_e, mapId: number) => world.areas(mapId))
+  ipcMain.handle(IpcChannel.worldAreas, (_e, mapId: number, background?: boolean) => world.areas(mapId, background))
   ipcMain.handle(IpcChannel.worldSpawnTemplate, (_e, kind: 'creature' | 'gameobject', entry: number) =>
     mapObjects.template(kind, entry)
   )
@@ -340,26 +350,29 @@ export function registerIpc({
   )
   ipcMain.handle(IpcChannel.worldLiquid, (_e, pattern: string) => world.liquidFrames(pattern))
 
-  ipcMain.handle(IpcChannel.serverDataStatus, (_e, mapId: number | null) => serverData.status(mapId))
+  ipcMain.handle(IpcChannel.serverDataStatus, (_e, mapId: number | null) => serverData.ask('status', mapId))
   ipcMain.handle(
     IpcChannel.serverDataHeights,
-    (_e, mapId: number, points: [number, number, number][], depth?: number) => serverData.heights(mapId, points, depth)
+    (_e, mapId: number, points: [number, number, number][], depth?: number) =>
+      serverData.ask('heights', mapId, points, depth)
   )
   ipcMain.handle(
     IpcChannel.serverDataPath,
     (_e, mapId: number, from: [number, number, number], to: [number, number, number], mode: NavMode, step?: number) =>
-      serverData.path(mapId, from, to, mode, step)
+      serverData.ask('path', mapId, from, to, mode, step)
   )
   ipcMain.handle(
     IpcChannel.serverDataRaycast,
-    (_e, mapId: number, a: [number, number, number], b: [number, number, number]) => serverData.raycast(mapId, a, b)
+    (_e, mapId: number, a: [number, number, number], b: [number, number, number]) =>
+      serverData.ask('raycast', mapId, a, b)
   )
   ipcMain.handle(IpcChannel.serverDataNavmesh, (_e, mapId: number, gx: number, gy: number) =>
-    serverData.navmesh(mapId, gx, gy)
+    serverData.ask('navmesh', mapId, gx, gy)
   )
   ipcMain.handle(
     IpcChannel.serverDataLineOfSight,
-    (_e, mapId: number, a: [number, number, number], b: [number, number, number]) => serverData.lineOfSight(mapId, a, b)
+    (_e, mapId: number, a: [number, number, number], b: [number, number, number]) =>
+      serverData.ask('lineOfSight', mapId, a, b)
   )
 
   ipcMain.handle(IpcChannel.dbcDbStatus, () => dbcDatabase.status())
@@ -375,11 +388,9 @@ export function registerIpc({
     const refused = on ? await pluginStore.refusal(id) : null
     if (refused) throw new Error(refused)
     await plugins.setEnabled(id, on)
+    await versions.sync() // its engine module comes or goes with it
   })
-  ipcMain.handle(IpcChannel.pluginOpenFolder, async (_e, id?: string) => {
-    const error = await plugins.openFolder(id)
-    if (error) throw new Error(error)
-  })
+  ipcMain.handle(IpcChannel.pluginOpenFolder, (_e, id?: string) => plugins.openFolder(id))
   ipcMain.handle(IpcChannel.pluginCreate, (_e, name: string, template: PluginTemplate) =>
     plugins.create(name, template)
   )
@@ -396,7 +407,7 @@ export function registerIpc({
   ipcMain.handle(IpcChannel.pluginCoreQueryProblem, () => queries.coreProblem())
   ipcMain.handle(IpcChannel.pluginCopyQuerySet, (_e, id: string) => plugins.copyQuerySet(id))
   ipcMain.handle(IpcChannel.pluginQueryFolder, (_e, id: string) =>
-    id in CORE_QUERY_PREFIXES || id === 'app' ? openQueriesFolder(queries.folder) : plugins.openQueryFolder(id)
+    id in CORE_QUERY_PREFIXES || id === 'app' ? openFolder(queries.folder) : plugins.openQueryFolder(id)
   )
   ipcMain.handle(IpcChannel.pluginWriteFile, (_e, id: string, path: string, text: string) =>
     plugins.writeFile(id, path, text)
@@ -413,6 +424,7 @@ export function registerIpc({
   ipcMain.handle(IpcChannel.pluginUninstall, (_e, id: string) => plugins.uninstall(id))
   ipcMain.handle(IpcChannel.pluginRefusal, (_e, id: string) => pluginStore.refusal(id))
   ipcMain.handle(IpcChannel.pluginLapsed, () => pluginStore.lapsed())
+  ipcMain.handle(IpcChannel.pluginTakeLinked, () => links.take())
   ipcMain.handle(IpcChannel.pluginDevTools, (e) => e.sender.openDevTools({ mode: 'detach' }))
 
   // The Record button: writes go to every window as they're recorded.
@@ -428,12 +440,7 @@ export function registerIpc({
   ipcMain.handle(IpcChannel.recordingState, () => recorder.state)
   ipcMain.handle(IpcChannel.recordingStart, () => recorder.start())
   ipcMain.handle(IpcChannel.recordingStop, () => recorder.stop(sessionsFolder()))
-  ipcMain.handle(IpcChannel.recordingOpenFolder, async (_e, path?: string) => {
-    const folder = path || sessionsFolder()
-    mkdirSync(folder, { recursive: true })
-    const error = await shell.openPath(folder)
-    if (error) throw new Error(error)
-  })
+  ipcMain.handle(IpcChannel.recordingOpenFolder, (_e, path?: string) => openFolder(path || sessionsFolder()))
 
   ipcMain.handle(IpcChannel.accountGet, () => account.get())
   ipcMain.handle(IpcChannel.accountRefresh, () => account.refresh())
@@ -462,5 +469,5 @@ export function registerIpc({
   ipcMain.handle(IpcChannel.updateFinished, () => updates.finished())
 
   ipcMain.handle(IpcChannel.queryList, () => queries.list())
-  ipcMain.handle(IpcChannel.queryOpenFolder, () => openQueriesFolder(queries.folder))
+  ipcMain.handle(IpcChannel.queryOpenFolder, () => openFolder(queries.folder))
 }

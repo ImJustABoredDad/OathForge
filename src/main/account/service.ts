@@ -165,8 +165,11 @@ export class AccountService {
         redirect: 'error',
         signal: AbortSignal.timeout(TIMEOUT)
       })
-    } catch {
-      throw new Error('The Oath Forge website could not be reached. Check your internet connection and try again.')
+    } catch (err) {
+      // The cause (no such host, timed out, a bad certificate…) is for the log.
+      throw new Error('The Oath Forge website could not be reached. Check your internet connection and try again.', {
+        cause: err
+      })
     }
     const data = (await response.json().catch(() => null)) as Record<string, unknown> | null
     if (response.ok && data) return data

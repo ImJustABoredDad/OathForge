@@ -57,8 +57,17 @@ const GROUPS: TerrainTool[][] = [
   ['objects', 'light', 'sky']
 ]
 
-/** Each tool's mouse and keys, shown under its name: [input, what it does]. */
-const TOOLS: { id: TerrainTool; label: string; icon: IconDefinition; hint: [string, string][] }[] = [
+/**
+ * Each tool's mouse and keys, shown under its name: [input, what it does]. The list of every shortcut (key-list.ts)
+ * has them too, or `keys` where the panel shows them another way.
+ */
+export const TOOLS: {
+  id: TerrainTool
+  label: string
+  icon: IconDefinition
+  hint: [string, string][]
+  keys?: [string, string][]
+}[] = [
   {
     id: 'raise',
     label: 'Raise / Lower',
@@ -157,7 +166,12 @@ const TOOLS: { id: TerrainTool; label: string; icon: IconDefinition; hint: [stri
     label: 'Ground effects',
     icon: faSeedling,
     // Its Grow, Erase and Pick buttons say it.
-    hint: []
+    hint: [],
+    keys: [
+      ['Drag', 'Grow the picked effect, or swap one for it'],
+      ['Shift+drag', 'Clear whatever grows there'],
+      ['Ctrl+click', 'Pick what grows under the cursor']
+    ]
   },
   {
     id: 'shade',
@@ -204,6 +218,7 @@ const TOOLS: { id: TerrainTool; label: string; icon: IconDefinition; hint: [stri
       ['Click', 'Select a light: its bulb icon or circle'],
       ['Drag', 'Move it by its icon (Ctrl: up and down)'],
       ['Shift+click', 'Move the selected light there'],
+      ['Esc', 'Stop placing a new light'],
       ['Colours', 'On the right, at the time of day shown']
     ]
   },
@@ -329,7 +344,8 @@ export function createTerrainPanel(
       'wheel',
       (e) => {
         e.preventDefault()
-        apply(get() + (e.deltaY < 0 ? step : -step) * (e.shiftKey ? 10 : 1))
+        // With Shift held, Chromium on Windows calls it a sideways turn.
+        apply(get() + ((e.deltaY || e.deltaX) < 0 ? step : -step) * (e.shiftKey ? 10 : 1))
       },
       { passive: false }
     )
@@ -951,7 +967,7 @@ export function createTerrainPanel(
     if (hint.dataset.tool !== current.id) {
       hint.dataset.tool = current.id
       const brush: [string, string][] =
-        !editor.brushTool || editor.tool === 'effects' ? [] : [['Wheel', 'Brush size (Shift: strength) · [ ] too']]
+        !editor.brushTool || editor.tool === 'effects' ? [] : [['Wheel', 'Brush size (Ctrl: strength) · [ ] too']]
       hint.replaceChildren(
         ...[...current.hint, ...brush].flatMap(([key, text]) => [h('dt', {}, key), h('dd', {}, text)])
       )
@@ -1081,7 +1097,7 @@ export function createTerrainPanel(
   refresh()
 
   function setStatus(text: string, kind: 'ok' | 'error' | 'busy' | ''): void {
-    if (kind === 'error') noteShown(text)
+    if (kind === 'error') noteShown(text, 'info')
     status.textContent = text
     status.dataset.kind = kind
     status.hidden = !text

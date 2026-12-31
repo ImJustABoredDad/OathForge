@@ -1,5 +1,14 @@
 import { CHUNK_SIZE, UNIT_SIZE, ZEROPOINT, type ChunkLiquid } from '@shared/world'
-import { DEPTH_PER_YARD, cellExists, chunkOf, gridOf, layerHeights, layerOf, type CellFlags, type LiquidGrid } from '@shared/liquid'
+import {
+  DEPTH_PER_YARD,
+  cellExists,
+  chunkOf,
+  gridOf,
+  layerHeights,
+  layerOf,
+  type CellFlags,
+  type LiquidGrid
+} from '@shared/liquid'
 
 /**
  * Edit mode's water brush, the maths only: it fills the liquid cells of chunks (8 × 8 a chunk, as MH2O has them)
@@ -143,7 +152,8 @@ export class WaterPainter {
         const chunk = (r >> 3) * 16 + (c >> 3)
         const state = { from: tile.water?.[chunk] ?? null, grids: [], painted: new Map<number, CellFlags>() }
         const cell = (r & 7) * 8 + (c & 7)
-        if (state.from?.layers.some((_, l) => this.wetIn(state, l, cell))) cells.push([tile.x * 128 + c, tile.y * 128 + r])
+        if (state.from?.layers.some((_, l) => this.wetIn(state, l, cell)))
+          cells.push([tile.x * 128 + c, tile.y * 128 + r])
       }
     return this.paintCells(stroke, cells, { ...brush, belowGround: false }, false)
   }
@@ -259,12 +269,7 @@ export class WaterPainter {
       stroke.edits.set(index, { tile: index, before: tile.water ? [...tile.water] : null, after: null })
   }
 
-  private state(
-    stroke: WaterStroke,
-    tile: WaterTile,
-    chunk: number,
-    key: number
-  ): ChunkState {
+  private state(stroke: WaterStroke, tile: WaterTile, chunk: number, key: number): ChunkState {
     let state = stroke.chunks.get(key)
     if (!state) stroke.chunks.set(key, (state = { from: tile.water?.[chunk] ?? null, grids: [], painted: new Map() }))
     return state

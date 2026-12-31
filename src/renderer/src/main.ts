@@ -2,6 +2,8 @@ import './lib/log' // first: what goes wrong from here on is in the log
 import type { Dispose } from '@shared/plugin-api'
 import { unsavedChangesModal } from './components/modal'
 import { confirmCloseWhileRecording, recordButton } from './components/record-button'
+import { followPluginLink } from './components/plugin-link'
+import { askAboutOldPlugins, updatePluginsByThemselves } from './components/old-plugins'
 import { subscribersOnly } from './components/plugin-store'
 import { offerUpdate } from './components/update-dialog'
 import { createSidebar } from './layout/sidebar'
@@ -235,10 +237,20 @@ function openMainWindow(): void {
   })
   void versionReady
     .then(loadPlugins)
-    .then(() => sidebar.refresh())
+    .then(() => {
+      sidebar.refresh()
+      void updatePluginsByThemselves()
+      askAboutOldPlugins()
+    })
     .then(stopLapsed)
     .then((reasons) => (reasons.length ? subscribersOnly(reasons.join('\n\n')) : undefined))
     .catch((err) => console.warn('Subscription plugins:', errorMessage(err)))
+    // The website's Install button: the one that started the app, then those pressed while it runs.
+    .then(() => {
+      window.api.plugins.onLinked(() => void followPluginLink())
+      return followPluginLink()
+    })
+    .catch((err) => console.error('Install link:', errorMessage(err)))
 }
 
 async function openWindowContent(target: string, rawArgs: string | null): Promise<void> {

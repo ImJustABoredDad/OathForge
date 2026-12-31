@@ -284,5 +284,5 @@ export async function buildItemTooltip(t: Row, info: ItemTooltipInfo | null): Pr
   if (n(t, 'SellPrice') > 0) lines.push(line('', 'Sell Price: ', money(n(t, 'SellPrice'))))
 
   const icon = await iconCanvas(info?.icon ?? null, 40)
-  return h('div', { class: 'tooltip-wrap' }, icon, h('div', { class: 'wow-tooltip' }, ...lines))
+  return h('div', { class: 'tooltip-wrap' }, icon, h('div', { class: 'game-tooltip' }, ...lines))
 }
